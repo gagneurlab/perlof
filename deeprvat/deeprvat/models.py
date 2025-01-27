@@ -296,6 +296,7 @@ class DeepSetAgg(pl.LightningModule):
         dropout: Optional[float] = None,
         use_sigmoid: bool = False,
         reverse: bool = False,
+        skip_con: bool = False,
     ):
         """
         Initializes the DeepSetAgg module.
@@ -331,6 +332,7 @@ class DeepSetAgg(pl.LightningModule):
             self.dropout = nn.Dropout(p=dropout)
         self.use_sigmoid = use_sigmoid
         self.reverse = reverse
+        self.skip_con = skip_con
 
         # setup of Phi
         input_dim = n_annotations
@@ -343,6 +345,8 @@ class DeepSetAgg(pl.LightningModule):
             phi.append((f"phi_activation_{l}", self.activation))
             input_dim = output_dim
         self.phi = nn.Sequential(OrderedDict(phi))
+
+
 
         # setup permutation-invariant aggregation function
         if pool not in ("sum", "max"):
@@ -364,6 +368,11 @@ class DeepSetAgg(pl.LightningModule):
         # No final non-linear activation function to keep the relationship between
         # gene impairment scores and phenotypes linear
         self.rho = nn.Sequential(OrderedDict(rho))
+
+        if skip_con:
+            self.shortcut_phi = nn.Linear(n_annotations, phi_hidden_dim)
+            
+            self.shortcut_rho = nn.Linear(phi_hidden_dim, 1)
 
     def set_reverse(self, reverse: bool = True):
         """
@@ -388,15 +397,26 @@ class DeepSetAgg(pl.LightningModule):
         :returns: Burden scores
         :rtype: tensor
         """
-        x = self.phi(x.permute((0, 1, 3, 2)))
+
+        x = x.permute((0, 1, 3, 2))    
+        if self.skip_con:
+            x_copy_phi = x.detach().clone()
+        x = self.phi(x)
+        #
+        if self.skip_con:
+            x = x + self.shortcut_phi(x_copy_phi)
         # x.shape = samples x genes x variants x phi_latent
         if self.pool == "sum":
             x = torch.sum(x, dim=2)
         else:
             x = torch.max(x, dim=2).values
+        if self.skip_con:
+            x_copy_rho = x.detach().clone()
         # Now x.shape = samples x genes x phi_latent
         x = self.rho(x)
         # x.shape = samples x genes x 1
+        if self.skip_con:
+            x = x + self.shortcut_rho(x_copy_rho)
         if self.reverse:
             x = -x
         if self.use_sigmoid:
@@ -422,6 +442,7 @@ class DeepSet(BaseModel):
         agg_model: Optional[nn.Module] = None,
         use_sigmoid: bool = False,
         reverse: bool = False,
+        # skip_con: bool = False,
         **kwargs,
     ):
         """
@@ -456,7 +477,8 @@ class DeepSet(BaseModel):
         activation = get_hparam(self, "activation", "LeakyReLU")
         pool = get_hparam(self, "pool", "sum")
         dropout = get_hparam(self, "dropout", None)
-
+        skip_con = get_hparam(self, "skip_con", False)
+        logger.info(f"Using skip connections {skip_con}")
         # self.agg_model compresses a batch
         # from: samples x genes x annotations x variants
         # to: samples x genes
@@ -474,6 +496,7 @@ class DeepSet(BaseModel):
                 dropout=dropout,
                 use_sigmoid=use_sigmoid,
                 reverse=reverse,
+                skip_con = skip_con
             )
         self.agg_model.train(False if self.hparams.stage == "val" else True)
         # afterwards genes are concatenated with covariates
