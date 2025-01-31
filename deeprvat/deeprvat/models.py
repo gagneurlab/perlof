@@ -273,6 +273,23 @@ class BaseModel(pl.LightningModule):
         return [ModelSummary()]
 
 
+class ResidualLinearBlock(nn.Module):
+    def __init__(self, input_dim, output_dim, activation, dropout=None):
+        super().__init__()
+        self.linear = nn.Linear(input_dim, output_dim)
+        self.activation = activation
+        self.dropout_layer = nn.Dropout(p=dropout) if dropout is not None else None
+
+    def forward(self, x):
+        identity = x
+        out = self.linear(x)
+        if self.dropout_layer is not None:
+            out = self.dropout_layer(out)
+        out = self.activation(out)
+        out += identity  # Residual connection
+        return out
+
+
 class DeepSetAgg(pl.LightningModule):
     """
     class contains the gene impairment module used for burden computation.
@@ -296,7 +313,7 @@ class DeepSetAgg(pl.LightningModule):
         dropout: Optional[float] = None,
         use_sigmoid: bool = False,
         reverse: bool = False,
-        skip_con: bool = False,
+        skip_con: bool = False, # New parameter for skip connections
     ):
         """
         Initializes the DeepSetAgg module.
@@ -323,30 +340,35 @@ class DeepSetAgg(pl.LightningModule):
         :type use_sigmoid: bool
         :param reverse: Whether to reverse the burden score (used during association testing). Defaults to False. (optional)
         :type reverse: bool
+        :param skip_con: Whether to use residual connections between layers in Phi and Rho. Defaults to False. (optional)
+        :type skip_con: bool
         """
         super().__init__()
 
         self.output_dim = output_dim
-        self.activation = getattr(nn, activation)()
+        self.activation_func = getattr(nn, activation)() # Store the activation function instance
         if dropout is not None:
-            self.dropout = nn.Dropout(p=dropout)
+            self.dropout_prob = dropout
+        else:
+            self.dropout_prob = None
         self.use_sigmoid = use_sigmoid
         self.reverse = reverse
-        self.skip_con = skip_con
+        self.skip_con = skip_con # Store the new parameter
 
         # setup of Phi
         input_dim = n_annotations
-        phi = []
+        phi_layers_list = []
         for l in range(phi_layers):
             output_dim = phi_hidden_dim
-            phi.append((f"phi_linear_{l}", nn.Linear(input_dim, output_dim)))
-            if dropout is not None:
-                phi.append((f"phi_dropout_{l}", self.dropout))
-            phi.append((f"phi_activation_{l}", self.activation))
+            if self.skip_con:
+                phi_layers_list.append((f"phi_residual_block_{l}", ResidualLinearBlock(input_dim, output_dim, self.activation_func, self.dropout_prob)))
+            else:
+                phi_layers_list.append((f"phi_linear_{l}", nn.Linear(input_dim, output_dim)))
+                if self.dropout_prob is not None:
+                    phi_layers_list.append((f"phi_dropout_{l}", nn.Dropout(p=self.dropout_prob)))
+                phi_layers_list.append((f"phi_activation_{l}", self.activation_func))
             input_dim = output_dim
-        self.phi = nn.Sequential(OrderedDict(phi))
-
-
+        self.phi = nn.Sequential(OrderedDict(phi_layers_list))
 
         # setup permutation-invariant aggregation function
         if pool not in ("sum", "max"):
@@ -354,25 +376,24 @@ class DeepSetAgg(pl.LightningModule):
         self.pool = pool
 
         # setup of Rho
-        rho = []
+        rho_layers_list = []
+        input_dim = phi_hidden_dim # Input to Rho is output of Phi
         for l in range(rho_layers - 1):
             output_dim = rho_hidden_dim
-            rho.append((f"rho_linear_{l}", nn.Linear(input_dim, output_dim)))
-            if dropout is not None:
-                rho.append((f"rho_dropout_{l}", self.dropout))
-            rho.append((f"rho_activation_{l}", self.activation))
+            if self.skip_con:
+                rho_layers_list.append((f"rho_residual_block_{l}", ResidualLinearBlock(input_dim, output_dim, self.activation_func, self.dropout_prob)))
+            else:
+                rho_layers_list.append((f"rho_linear_{l}", nn.Linear(input_dim, output_dim)))
+                if self.dropout_prob is not None:
+                    rho_layers_list.append((f"rho_dropout_{l}", nn.Dropout(p=self.dropout_prob)))
+                rho_layers_list.append((f"rho_activation_{l}", self.activation_func))
             input_dim = output_dim
-        rho.append(
-            (f"rho_linear_{rho_layers - 1}", nn.Linear(input_dim, self.output_dim))
+        rho_layers_list.append(
+            (f"rho_linear_out", nn.Linear(input_dim, self.output_dim)) # No residual and activation on the final layer
         )
         # No final non-linear activation function to keep the relationship between
         # gene impairment scores and phenotypes linear
-        self.rho = nn.Sequential(OrderedDict(rho))
-
-        if skip_con:
-            self.shortcut_phi = nn.Linear(n_annotations, phi_hidden_dim)
-            
-            self.shortcut_rho = nn.Linear(phi_hidden_dim, 1)
+        self.rho = nn.Sequential(OrderedDict(rho_layers_list))
 
     def set_reverse(self, reverse: bool = True):
         """
@@ -397,26 +418,15 @@ class DeepSetAgg(pl.LightningModule):
         :returns: Burden scores
         :rtype: tensor
         """
-
-        x = x.permute((0, 1, 3, 2))    
-        if self.skip_con:
-            x_copy_phi = x.detach().clone()
-        x = self.phi(x)
-        #
-        if self.skip_con:
-            x = x + self.shortcut_phi(x_copy_phi)
+        x = self.phi(x.permute((0, 1, 3, 2)))
         # x.shape = samples x genes x variants x phi_latent
         if self.pool == "sum":
             x = torch.sum(x, dim=2)
         else:
             x = torch.max(x, dim=2).values
-        if self.skip_con:
-            x_copy_rho = x.detach().clone()
         # Now x.shape = samples x genes x phi_latent
         x = self.rho(x)
         # x.shape = samples x genes x 1
-        if self.skip_con:
-            x = x + self.shortcut_rho(x_copy_rho)
         if self.reverse:
             x = -x
         if self.use_sigmoid:
