@@ -143,7 +143,6 @@ class BaseModel(pl.LightningModule):
         :raises RuntimeError: If NaNs are found in the training loss.
         """
         # calls DeepSet.forward()
-        
         y_pred_by_pheno = self(batch)
         results = dict()
         # for all metrics we want to evaluate (specified in config)
@@ -249,64 +248,6 @@ class BaseModel(pl.LightningModule):
         # --> HERE STEP 3 TODO <--
         # Updated for the new hook "on_validation_epoch_end()"
         self.validation_step_outputs.clear()
-
-
-    # def validation_epoch_end(
-    #     self, prediction_y: List[Dict[str, Dict[str, torch.Tensor]]]
-    # ):
-    #     """
-    #     Evaluate accumulated phenotype predictions at the end of the validation epoch.
-
-    #     This function takes a list of dictionaries containing accumulated phenotype predictions
-    #     and corresponding ground truth values obtained during the validation process. It computes
-    #     various metrics based on these predictions and logs the results.
-
-    #     :param prediction_y: A list of dictionaries containing accumulated phenotype predictions
-    #         and corresponding ground truth values obtained during the validation process.
-    #     :type prediction_y: List[Dict[str, Dict[str, torch.Tensor]]]
-
-    #     :return: None
-    #     :rtype: None
-    #     """
-    #     y_pred_by_pheno = dict()
-    #     y_by_pheno = dict()
-    #     for result in prediction_y:
-    #         # create a dict for each phenotype that includes all respective predictions
-    #         pred = result["y_pred_by_pheno"]
-    #         for pheno, ys in pred.items():
-    #             y_pred_by_pheno[pheno] = torch.cat(
-    #                 [
-    #                     y_pred_by_pheno.get(
-    #                         pheno, torch.tensor([], device=self.device)
-    #                     ),
-    #                     ys,
-    #                 ]
-    #             )
-    #         # create a dict for each phenotype that includes the respective ground truth
-    #         target = result["y_by_pheno"]
-    #         for pheno, ys in target.items():
-    #             y_by_pheno[pheno] = torch.cat(
-    #                 [y_by_pheno.get(pheno, torch.tensor([], device=self.device)), ys]
-    #             )
-
-    #     # create a dict for each phenotype that stores the respective loss
-    #     results = dict()
-    #     # for all metrics we want to evaluate (specified in config)
-    #     for name, fn in self.metric_fns.items():
-    #         results[name] = torch.mean(
-    #             torch.stack(
-    #                 [
-    #                     fn(y_pred, y_by_pheno[pheno])
-    #                     for pheno, y_pred in y_pred_by_pheno.items()
-    #                 ]
-    #             )
-    #         )
-    #         self.log(f"val_{name}", results[name])
-    #     # consider all metrics only store the most min/max in self.best_objective
-    #     # to determine if progress was made in the last training epoch.
-    #     self.best_objective = self.objective_operation(
-    #         self.best_objective, results[self.hparams.metrics["objective"]].item()
-    #     )
 
     def test_step(self, batch: dict, batch_idx: int):
         """
