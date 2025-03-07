@@ -370,16 +370,22 @@ class DeepSetAgg(pl.LightningModule):
         self.use_sigmoid = use_sigmoid
         self.reverse = reverse
         self.skip_con = skip_con # Store the new parameter
-
+        
+        # self.input_skip = True
+        # if  self.input_skip:
+        #     self.skip_weights = nn.Parameter(
+        #         torch.tensor([1 if i % 2 == 0 else 0 for i in range(n_annotations)], dtype=torch.float32),
+        #         requires_grad=True
+        #     )
         # setup of Phi
         input_dim = n_annotations
         phi_layers_list = []
         for l in range(phi_layers):
             output_dim = phi_hidden_dim
             if self.skip_con:
-                phi_layers_list.append((f"phi_residual_block_{l}", ResidualLinearBlock(input_dim, output_dim, self.activation_func, self.dropout_prob)))
+                phi_layers_list.append((f"phi_residual_block_{l}", ResidualLinearBlock(input_dim, output_dim, nn.Identity(), self.dropout_prob)))
             else:
-                phi_layers_list.append((f"phi_linear_{l}", nn.Linear(input_dim, output_dim)))
+                phi_layers_list.append((f"phi_linear_{l}", nn.Linear(input_dim, output_dim, bias = False)))
                 if self.dropout_prob is not None:
                     phi_layers_list.append((f"phi_dropout_{l}", nn.Dropout(p=self.dropout_prob)))
                 phi_layers_list.append((f"phi_activation_{l}", self.activation_func))
@@ -397,15 +403,15 @@ class DeepSetAgg(pl.LightningModule):
         for l in range(rho_layers - 1):
             output_dim = rho_hidden_dim
             if self.skip_con:
-                rho_layers_list.append((f"rho_residual_block_{l}", ResidualLinearBlock(input_dim, output_dim, self.activation_func, self.dropout_prob)))
+                rho_layers_list.append((f"rho_residual_block_{l}", ResidualLinearBlock(input_dim, output_dim, nn.Identity(), self.dropout_prob)))
             else:
-                rho_layers_list.append((f"rho_linear_{l}", nn.Linear(input_dim, output_dim)))
+                rho_layers_list.append((f"rho_linear_{l}", nn.Linear(input_dim, output_dim, bias = False)))
                 if self.dropout_prob is not None:
                     rho_layers_list.append((f"rho_dropout_{l}", nn.Dropout(p=self.dropout_prob)))
                 rho_layers_list.append((f"rho_activation_{l}", self.activation_func))
             input_dim = output_dim
         rho_layers_list.append(
-            (f"rho_linear_out", nn.Linear(input_dim, self.output_dim)) # No residual and activation on the final layer
+            (f"rho_linear_out", nn.Linear(input_dim, self.output_dim, bias = False)) # No residual and activation on the final layer
         )
         # No final non-linear activation function to keep the relationship between
         # gene impairment scores and phenotypes linear
@@ -434,8 +440,19 @@ class DeepSetAgg(pl.LightningModule):
         :returns: Burden scores
         :rtype: tensor
         """
+
+        skip_sum = None # Initialize to None in case input_skip is False
+
         x = self.phi(x.permute((0, 1, 3, 2)))
         # x.shape = samples x genes x variants x phi_latent
+
+
+        # if self.input_skip:
+        #     # Apply skip_weights to the *original input* (last dimension - annotations)
+        #     weighted_input = x * self.skip_weights # Broadcasting will handle dimensions
+        #     skip_sum = torch.sum(weighted_input, dim=-1, keepdim=False) # Sum across annotation dimension
+        #     skip_sum = torch.sum(skip_sum, dim=2, keepdim=True) # Sum across variants dimension to get gene-level skip (adjust pooling if needed)
+
         if self.pool == "sum":
             x = torch.sum(x, dim=2)
         else:
@@ -447,6 +464,10 @@ class DeepSetAgg(pl.LightningModule):
             x = -x
         if self.use_sigmoid:
             x = torch.sigmoid(x)
+        
+        # if self.input_skip and skip_sum is not None: # Check if skip_sum was calculated
+        #     x = x + skip_sum # Additive skip
+
         return x
 
 
