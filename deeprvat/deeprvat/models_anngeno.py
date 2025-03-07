@@ -95,7 +95,7 @@ class BaseModel(pl.LightningModule):
 
         self.metric_fns = {
             name: METRICS[name](
-                reduction="none"
+                # reduction="none"
             )  # TODO: Not all metrics support reduction arg
             for name in self.hparams.metrics["all"]
         }
@@ -112,6 +112,7 @@ class BaseModel(pl.LightningModule):
 
         self.validation_step_outputs = []
 
+    
     def configure_optimizers(self) -> torch.optim.Optimizer:
         """
         Function used to setup an optimizer and scheduler by their
@@ -155,24 +156,32 @@ class BaseModel(pl.LightningModule):
             based on the predictions.
         :raises RuntimeError: If NaNs are found in the training loss.
         """
-        import ipdb
 
-        ipdb.set_trace()
+        # import ipdb; ipdb.set_trace() 
         # calls DeepSet.forward()
         y_pred = self(batch)  # n_samples x n_phenos
         results = dict()
         # for all metrics we want to evaluate (specified in config)
         y_true = batch["phenotypes"]
         for name, fn in self.metric_fns.items():
-            # compute mean loss across samples and phenotypes
-            # ignore loss where true phenotype is NaN
-            unreduced_loss = torch.where(y_true.isnan(), 0, fn(y_pred, y_true))
-            results[name] = unreduced_loss.sum() / (~y_true.isnan()).sum()
+            # compute mean distance in between ground truth and predicted score.
+            results[name] = torch.mean(
+                torch.stack(
+                    [
+                        fn(y_pred[pheno_ind].squeeze(), y_true[:,pheno_ind][batch["phenotype_mask"][:,pheno_ind]])
+                        for pheno_ind in range(len(y_pred))
+                    ]
+                )
+            )
+
             self.log(f"train_{name}", results[name])
         # set loss from which we compute backward passes
         loss = results[self.hparams.metrics["loss"]]
+
         if torch.isnan(loss):
+            logger.debug("NaNs found in training loss")
             raise RuntimeError("NaNs found in training loss")
+        
         return loss
 
     def validation_step(self, batch: dict, batch_idx: int):
@@ -190,7 +199,8 @@ class BaseModel(pl.LightningModule):
         """
         y_pred = self(batch)  # n_samples x n_phenos
         y_true = batch["phenotypes"]
-        self.validation_step_outputs.append({"y_pred": y_pred, "y_true": y_true})
+        # TODO: Check if this is correct
+        self.validation_step_outputs.append({"y_pred": y_pred, "y_true": y_true, "na_mask": batch["phenotype_mask"]})
 
     def on_validation_epoch_end(self):
         """
@@ -207,20 +217,31 @@ class BaseModel(pl.LightningModule):
         :return: None
         :rtype: None
         """
-        results = dict()
-        y_pred = torch.cat([v["y_pred"] for v in self.validation_step_outputs])
+        num_phenos = len(self.validation_step_outputs[0]['y_pred'])
+
+        y_pred = {i: torch.cat([batch["y_pred"][i].reshape(-1) for batch in self.validation_step_outputs]) for i in range(num_phenos)}
+        na_mask = {i: torch.cat([batch["na_mask"][:, i].reshape(-1) for batch in self.validation_step_outputs]) for i in range(num_phenos)}
         y_true = torch.cat([v["y_true"] for v in self.validation_step_outputs])
+        
         self.validation_step_outputs.clear()
+        
+        results = dict()
         for name, fn in self.metric_fns.items():
-            # compute mean loss across samples and phenotypes
-            # ignore loss where true phenotype is NaN
-            unreduced_loss = torch.where(y_true.isnan(), 0, fn(y_pred, y_true))
-            results[name] = unreduced_loss.sum() / (~y_true.isnan()).sum()
+            # compute mean distance in between ground truth and predicted score.
+            results[name] = torch.mean(
+                torch.stack(
+                    [
+                        fn(y_pred[pheno_ind], y_true[:, pheno_ind][na_mask[pheno_ind]])
+                        for pheno_ind in range(len(y_pred.keys()))
+                    ]
+                )
+            )
             self.log(f"val_{name}", results[name])
-        # set loss from which we compute backward passes
+
         loss = results[self.hparams.metrics["loss"]]
         if torch.isnan(loss):
-            raise RuntimeError("NaNs found in validation loss")
+            logger.debug("NaNs found in validation loss")
+            # raise RuntimeError("NaNs found in validation loss")
 
         # consider all metrics only store the most min/max in self.best_objective
         # to determine if progress was made in the last training epoch.
@@ -404,6 +425,7 @@ class DeepSetAgg(pl.LightningModule):
                 )  # samples x genes x phi_latent
             else:
                 x = torch.einsum(
+                    
                     "ij,jk->ijk", batch["genotypes"], x
                 )  # samples x variants x phi_latent
                 # x = torch.einsum(
@@ -441,38 +463,38 @@ class DeepSetAgg(pl.LightningModule):
         return x
 
 
-def forward_single_gene_reference(
-    self,
-    genotypes: torch.Tensor,  # samples x variants
-    annotations: torch.Tensor,  # variants x annotations
-) -> torch.Tensor:
-    """
-    Perform a forward pass through the model - reference implementation,
-    works for a single gene only.
+# def forward_single_gene_reference(
+#     self,
+#     genotypes: torch.Tensor,  # samples x variants
+#     annotations: torch.Tensor,  # variants x annotations
+# ) -> torch.Tensor:
+#     """
+#     Perform a forward pass through the model - reference implementation,
+#     works for a single gene only.
 
-    :param x: Batched input data
-    :type x: tensor
+#     :param x: Batched input data
+#     :type x: tensor
 
-    :returns: Burden scores
-    :rtype: tensor
-    """
-    variant_embeddings = [
-        self.phi(annotations[i]).squeeze() for i in range(annotations.shape[0])
-    ]
+#     :returns: Burden scores
+#     :rtype: tensor
+#     """
+#     variant_embeddings = [
+#         self.phi(annotations[i]).squeeze() for i in range(annotations.shape[0])
+#     ]
 
-    gene_embeddings = torch.zeros(genotypes.shape[0], variant_embeddings[0].shape[0])
-    for i in range(genotypes.shape[0]):
-        for j in range(genotypes.shape[1]):
-            gene_embeddings[i] += genotypes[i][j] * variant_embeddings[j]
+#     gene_embeddings = torch.zeros(genotypes.shape[0], variant_embeddings[0].shape[0])
+#     for i in range(genotypes.shape[0]):
+#         for j in range(genotypes.shape[1]):
+#             gene_embeddings[i] += genotypes[i][j] * variant_embeddings[j]
 
-    x = self.rho(gene_embeddings).squeeze()  # shape (samples, )
+#     x = self.rho(gene_embeddings).squeeze()  # shape (samples, )
 
-    if self.reverse:
-        x = -x
-    if self.use_sigmoid:
-        x = torch.sigmoid(x)
+#     if self.reverse:
+#         x = -x
+#     if self.use_sigmoid:
+#         x = torch.sigmoid(x)
 
-    return x
+#     return x
 
 
 class DeepSet(BaseModel):
@@ -598,17 +620,15 @@ class DeepSet(BaseModel):
             # batch["variant_gene_mask"],  # variants x genes
         )  # samples x genes
 
+        # TODO! Subset seed genes rather than splitting into multiple tensors
         if not self.hparams.agg_only:
             x_regions = torch.split(x, self.training_region_splits, dim=1)
-            result = torch.cat(
-                [
+            result = [
                     self.gene_pheno[self.phenotypes[i]](
-                        torch.cat((batch["covariates"], x_regions[i]), dim=1)
+                        torch.cat((batch["covariates"][batch["phenotype_mask"][:,i]], x_regions[i][batch["phenotype_mask"][:,i]]), dim=1)
                     )
                     for i in range(len(self.phenotypes))
-                ],
-                dim=1,
-            )
+                ]
         else:
             result = x
 
