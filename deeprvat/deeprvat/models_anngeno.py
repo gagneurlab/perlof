@@ -58,6 +58,7 @@ class BaseModel(pl.LightningModule):
         n_genes: int,
         # n_phenotypes: int,
         training_regions: Optional[Dict[str, np.ndarray]],
+        regions: List,
         agg_only: bool = False,
         stage: str = "train",
         **kwargs,
@@ -514,6 +515,7 @@ class DeepSet(BaseModel):
         # n_phenotypes: int,
         # gene_covariatephenotype_mask: Optional[torch.Tensor] = None,
         training_regions: Optional[Dict[str, np.ndarray]],
+        regions: List,#newly added 
         agg_model: Optional[nn.Module] = None,
         # use_sigmoid: bool = False,
         reverse: bool = False,
@@ -546,13 +548,14 @@ class DeepSet(BaseModel):
             n_annotations,
             n_covariates,
             n_genes,
-            training_regions,  # n_phenotypes,
+            training_regions,  # n_phenotypes, 
+            regions,           
             **kwargs,
         )
 
         logger.info("Initializing DeepSet model with parameters:")
         pprint(self.hparams)
-
+        regions = np.array(regions)
         activation = get_hparam(self, "activation", "LeakyReLU")
         pool = get_hparam(self, "pool", "sum")
         dropout = get_hparam(self, "dropout", None)
@@ -582,10 +585,13 @@ class DeepSet(BaseModel):
 
         if training_regions is not None:
             self.phenotypes = list(training_regions.keys())
-            self.training_region_splits = [
-                regions.shape[0] for regions in training_regions.values()
-            ]
+            # self.training_region_splits = [
+            #     regions.shape[0] for regions in training_regions.values()
+            # ]
+            
+            # Get the index of the training gene ids in the regions 
 
+            self.training_regions_mask = [np.isin(regions, this_training_regions) for this_training_regions in training_regions.values()]
             # # Use phenotype_mask to only train the weights relevant for each phenotype
             # self.gene_pheno = MaskedLinear(
             #     self.hparams.n_covariates + self.hparams.n_genes,
@@ -622,10 +628,11 @@ class DeepSet(BaseModel):
 
         # TODO! Subset seed genes rather than splitting into multiple tensors
         if not self.hparams.agg_only:
-            x_regions = torch.split(x, self.training_region_splits, dim=1)
+            # x_regions = torch.split(x, self.training_region_splits, dim=1)
             result = [
                     self.gene_pheno[self.phenotypes[i]](
-                        torch.cat((batch["covariates"][batch["phenotype_mask"][:,i]], x_regions[i][batch["phenotype_mask"][:,i]]), dim=1)
+                        torch.cat((batch["covariates"][batch["phenotype_mask"][:,i]], 
+                                   x[:, self.training_regions_mask[i]][batch["phenotype_mask"][:,i]]), dim=1)
                     )
                     for i in range(len(self.phenotypes))
                 ]
