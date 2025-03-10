@@ -96,7 +96,7 @@ class BaseModel(pl.LightningModule):
 
         self.metric_fns = {
             name: METRICS[name](
-                # reduction="none"
+                reduction="none"
             )  # TODO: Not all metrics support reduction arg
             for name in self.hparams.metrics["all"]
         }
@@ -145,110 +145,99 @@ class BaseModel(pl.LightningModule):
 
     def training_step(self, batch: dict, batch_idx: int) -> torch.Tensor:
         """
-        Function called by trainer during training and returns the loss used
-        to update weights and biases.
-
-        :param batch: A dictionary containing the batch data.
-        :type batch: dict
-        :param batch_idx: The index of the current batch.
-        :type batch_idx: int
-
-        :returns: torch.Tensor: The loss value computed to update weights and biases
-            based on the predictions.
-        :raises RuntimeError: If NaNs are found in the training loss.
+        Training step using torch.vmap for vectorized phenotype metric calculation,
+        optimized for stacked y_pred, y_true, and phenotype_mask of shape [n_samples, n_phenotypes].
         """
-        # calls DeepSet.forward()
-        y_pred = self(batch)  # n_samples x n_phenos
+        y_pred = self(batch)  # tensor of shape [n_samples, n_phenotypes]
         results = dict()
-        # for all metrics we want to evaluate (specified in config)
-        y_true = batch["phenotypes"]
+        y_true = batch["phenotypes"]  # (n_samples, n_phenos) - should now be [n_samples, n_phenotypes]
+        phenotype_mask = batch["phenotype_mask"]  # (n_samples, n_phenos) - should now be [n_samples, n_phenotypes]
+
         for name, fn in self.metric_fns.items():
-            # compute mean distance in between ground truth and predicted score.
-            results[name] = torch.mean(
-                torch.stack(
-                    [
-                        fn(y_pred[pheno_ind].squeeze(), y_true[:,pheno_ind][batch["phenotype_mask"][:,pheno_ind]])
-                        for pheno_ind in range(len(y_pred))
-                    ]
-                )
-            )
+            # Define the function to be vmapped (metric calculation for a single phenotype *column*)
+            def metric_fn_single_phenotype_column(preds_pheno_col, true_pheno_col, mask_pheno_col):
+                # Apply mask to select valid true and predicted values
+                masked_true_pheno = torch.nan_to_num(true_pheno_col, nan=0.0)
+                masked_preds_pheno = preds_pheno_col*mask_pheno_col
 
+                if masked_true_pheno.numel() > 0: # Check for valid values after masking
+                    loss = fn(masked_preds_pheno, masked_true_pheno)
+                    return loss/sum(mask_pheno_col)
+                else:
+                    return torch.tensor(0.0, device=true_pheno_col.device) # Handle no valid values
+
+            # Vectorize the metric calculation across phenotypes (columns) using vmap
+            # in_dims=(1, 1, 1): Map over dimension 1 (phenotype dimension) of all inputs
+            vectorized_metric_fn = torch.vmap(metric_fn_single_phenotype_column, in_dims=(1, 1, 1), out_dims=0)
+
+            # Calculate metric values for all phenotypes in a vectorized manner
+            # Pass y_pred, y_true, phenotype_mask directly. vmap will iterate over dim=1.
+            metric_values = vectorized_metric_fn(y_pred, y_true, phenotype_mask) # Shape (n_phenos,)
+
+            # Compute mean across phenotypes
+            results[name] = torch.mean(metric_values)
             self.log(f"train_{name}", results[name])
-        # set loss from which we compute backward passes
-        loss = results[self.hparams.metrics["loss"]]
 
+        loss = results[self.hparams.metrics["loss"]]
         if torch.isnan(loss):
             logger.debug("NaNs found in training loss")
             raise RuntimeError("NaNs found in training loss")
-        
+
         return loss
 
     def validation_step(self, batch: dict, batch_idx: int):
         """
-        During validation, we do not compute backward passes, such that we can accumulate
-        phenotype predictions and evaluate them afterward as a whole.
-
-        :param batch: A dictionary containing the validation batch data.
-        :type batch: dict
-        :param batch_idx: The index of the current validation batch.
-        :type batch_idx: int
-
-        :returns: dict: A dictionary containing phenotype predictions ("y_pred_by_pheno")
-            and corresponding ground truth values ("y_by_pheno").
+        Validation step adapted for stacked y_pred [n_samples, n_phenotypes].
         """
-        y_pred = self(batch)  # n_samples x n_phenos
-        y_true = batch["phenotypes"]
-        # TODO: Check if this is correct
-        self.validation_step_outputs.append({"y_pred": y_pred, "y_true": y_true, "na_mask": batch["phenotype_mask"]})
+        y_pred = self(batch)  # tensor of shape [n_samples, n_phenotypes]
+        y_true = batch["phenotypes"] # tensor of shape [n_samples, n_phenotypes]
+        phenotype_mask = batch["phenotype_mask"] # tensor of shape [n_samples, n_phenotypes]
+
+        self.validation_step_outputs.append({
+            "y_pred": y_pred,
+            "y_true": y_true,
+            "phenotype_mask": phenotype_mask,
+        })
+
 
     def on_validation_epoch_end(self):
         """
-        Evaluate accumulated phenotype predictions at the end of the validation epoch.
-
-        This function takes a list of dictionaries containing accumulated phenotype predictions
-        and corresponding ground truth values obtained during the validation process. It computes
-        various metrics based on these predictions and logs the results.
-
-        :param prediction_y: A list of dictionaries containing accumulated phenotype predictions
-            and corresponding ground truth values obtained during the validation process.
-        :type prediction_y: List[Dict[str, Dict[str, torch.Tensor]]]
-
-        :return: None
-        :rtype: None
+        Evaluate accumulated phenotype predictions at the end of the validation epoch,
+        adapted for stacked y_pred [n_samples, n_phenotypes] and vmap-based metrics.
         """
-        num_phenos = len(self.validation_step_outputs[0]['y_pred'])
+        all_y_pred = torch.cat([batch["y_pred"] for batch in self.validation_step_outputs], dim=0) # Concatenate along sample dimension
+        all_y_true = torch.cat([batch["y_true"] for batch in self.validation_step_outputs], dim=0)
+        all_phenotype_mask = torch.cat([batch["phenotype_mask"] for batch in self.validation_step_outputs], dim=0)
 
-        y_pred = {i: torch.cat([batch["y_pred"][i].reshape(-1) for batch in self.validation_step_outputs]) for i in range(num_phenos)}
-        na_mask = {i: torch.cat([batch["na_mask"][:, i].reshape(-1) for batch in self.validation_step_outputs]) for i in range(num_phenos)}
-        y_true = torch.cat([v["y_true"] for v in self.validation_step_outputs])
-        
         self.validation_step_outputs.clear()
-        
+
         results = dict()
         for name, fn in self.metric_fns.items():
-            # compute mean distance in between ground truth and predicted score.
-            results[name] = torch.mean(
-                torch.stack(
-                    [
-                        fn(y_pred[pheno_ind], y_true[:, pheno_ind][na_mask[pheno_ind]])
-                        for pheno_ind in range(len(y_pred.keys()))
-                    ]
-                )
-            )
+            # Define vmap-compatible metric function (same as in training_step)
+            def metric_fn_single_phenotype_column(preds_pheno_col, true_pheno_col, mask_pheno_col):
+                masked_true_pheno = torch.nan_to_num(true_pheno_col, nan=0.0)
+                masked_preds_pheno = preds_pheno_col*mask_pheno_col
+
+                if masked_true_pheno.numel() > 0:
+                    unreduced_loss = fn(masked_preds_pheno, masked_true_pheno) # Apply mask to fn inputs
+                    return unreduced_loss/sum(mask_pheno_col)
+                else:
+                    return torch.tensor(0.0, device=true_pheno_col.device)
+
+
+            vectorized_metric_fn = torch.vmap(metric_fn_single_phenotype_column, in_dims=(1, 1, 1), out_dims=0)
+            metric_values = vectorized_metric_fn(all_y_pred, all_y_true, all_phenotype_mask) # Shape (n_phenos,)
+
+            results[name] = torch.mean(metric_values)
             self.log(f"val_{name}", results[name])
 
         loss = results[self.hparams.metrics["loss"]]
         if torch.isnan(loss):
             logger.debug("NaNs found in validation loss")
-            # raise RuntimeError("NaNs found in validation loss")
 
-        # consider all metrics only store the most min/max in self.best_objective
-        # to determine if progress was made in the last training epoch.
         self.best_objective = self.objective_operation(
             self.best_objective, results[self.hparams.metrics["objective"]].item()
         )
-
-        # return loss
 
     def test_step(self, batch: dict, batch_idx: int):
         """
@@ -586,8 +575,8 @@ class DeepSet(BaseModel):
             # self.training_region_splits = [
             #     regions.shape[0] for regions in training_regions.values()
             # ]
-            
-            # Get the index of the training gene ids in the regions 
+
+            # Get the index of the training gene ids in the regions
 
             self.training_regions_mask = [np.isin(regions, this_training_regions) for this_training_regions in training_regions.values()]
             # # Use phenotype_mask to only train the weights relevant for each phenotype
@@ -628,12 +617,18 @@ class DeepSet(BaseModel):
         if not self.hparams.agg_only:
             # x_regions = torch.split(x, self.training_region_splits, dim=1)
             result = [
-                    self.gene_pheno[self.phenotypes[i]](
-                        torch.cat((batch["covariates"][batch["phenotype_mask"][:,i]], 
-                                   x[:, self.training_regions_mask[i]][batch["phenotype_mask"][:,i]]), dim=1)
+                self.gene_pheno[self.phenotypes[i]](
+                    torch.cat(
+                        (
+                            batch["covariates"],  # [batch["phenotype_mask"][:,i]],
+                            x[:, self.training_regions_mask[i]], # [batch["phenotype_mask"][:,i]]))
+                        ),
+                        dim=1,  
                     )
-                    for i in range(len(self.phenotypes))
-                ]
+                )
+                for i in range(len(self.phenotypes))
+            ]
+            result = torch.stack(result, dim=1).squeeze()
         else:
             result = x
 
