@@ -161,10 +161,10 @@ class BaseModel(pl.LightningModule):
                 masked_preds_pheno = preds_pheno_col*mask_pheno_col
 
                 if masked_true_pheno.numel() > 0: # Check for valid values after masking
-                    loss = fn(masked_preds_pheno, masked_true_pheno)
-                    return loss/sum(mask_pheno_col)
+                    unreduced_loss = fn(masked_preds_pheno, masked_true_pheno)
+                    return unreduced_loss.sum() / mask_pheno_col.sum()
                 else:
-                    return torch.tensor(0.0, device=true_pheno_col.device) # Handle no valid values
+                    return torch.tensor(np.inf, device=true_pheno_col.device) # Handle no valid values
 
             # Vectorize the metric calculation across phenotypes (columns) using vmap
             # in_dims=(1, 1, 1): Map over dimension 1 (phenotype dimension) of all inputs
@@ -220,9 +220,9 @@ class BaseModel(pl.LightningModule):
 
                 if masked_true_pheno.numel() > 0:
                     unreduced_loss = fn(masked_preds_pheno, masked_true_pheno) # Apply mask to fn inputs
-                    return unreduced_loss/sum(mask_pheno_col)
+                    return unreduced_loss.sum() / mask_pheno_col.sum()
                 else:
-                    return torch.tensor(0.0, device=true_pheno_col.device)
+                    return torch.tensor(np.inf, device=true_pheno_col.device)
 
 
             vectorized_metric_fn = torch.vmap(metric_fn_single_phenotype_column, in_dims=(1, 1, 1), out_dims=0)
