@@ -18,7 +18,7 @@ from deeprvat.metrics import (
 
 logging.basicConfig(
     format="[%(asctime)s] %(levelname)s:%(name)s: %(message)s",
-    level="INFO",
+    level=logging.INFO,
     stream=sys.stdout,
 )
 logger = logging.getLogger(__name__)
@@ -44,8 +44,7 @@ def get_hparam(module: pl.LightningModule, param: str, default: Any):
 
 class BaseModel(pl.LightningModule):
     """
-    Base class containing functions that will be called by PyTorch Lightning in the
-    background by default.
+    Base class containing functions that will be called by PyTorch Lightning in the background by default.
     """
 
     def __init__(
@@ -95,6 +94,10 @@ class BaseModel(pl.LightningModule):
             self.objective_operation = min
         else:
             raise ValueError("Unknown objective_mode configuration parameter")
+        
+        # --> HERE STEP 1 TODO <--
+        # Updated for the new hook "on_validation_epoch_end()"
+        self.validation_step_outputs = []
 
     def configure_optimizers(self) -> torch.optim.Optimizer:
         """
@@ -173,11 +176,18 @@ class BaseModel(pl.LightningModule):
         :returns: dict: A dictionary containing phenotype predictions ("y_pred_by_pheno")
             and corresponding ground truth values ("y_by_pheno").
         """
-        y_by_pheno = {pheno: pheno_batch["y"] for pheno, pheno_batch in batch.items()}
-        return {"y_pred_by_pheno": self(batch), "y_by_pheno": y_by_pheno}
+        # y_by_pheno = {pheno: pheno_batch["y"] for pheno, pheno_batch in batch.items()}
+        # return {"y_pred_by_pheno": self(batch), "y_by_pheno": y_by_pheno}
 
-    def validation_epoch_end(
-        self, prediction_y: List[Dict[str, Dict[str, torch.Tensor]]]
+        # --> HERE STEP 2 TODO <--
+        # Updated for the new hook "on_validation_epoch_end()"
+        y_by_pheno = {pheno: pheno_batch["y"] for pheno, pheno_batch in batch.items()}
+        output = {"y_pred_by_pheno": self(batch), "y_by_pheno": y_by_pheno}
+        self.validation_step_outputs.append(output)
+        return output
+
+    def on_validation_epoch_end(
+            self
     ):
         """
         Evaluate accumulated phenotype predictions at the end of the validation epoch.
@@ -195,7 +205,8 @@ class BaseModel(pl.LightningModule):
         """
         y_pred_by_pheno = dict()
         y_by_pheno = dict()
-        for result in prediction_y:
+        # for result in prediction_y:
+        for result in self.validation_step_outputs:
             # create a dict for each phenotype that includes all respective predictions
             pred = result["y_pred_by_pheno"]
             for pheno, ys in pred.items():
@@ -232,6 +243,11 @@ class BaseModel(pl.LightningModule):
         self.best_objective = self.objective_operation(
             self.best_objective, results[self.hparams.metrics["objective"]].item()
         )
+
+        # free up the memory
+        # --> HERE STEP 3 TODO <--
+        # Updated for the new hook "on_validation_epoch_end()"
+        self.validation_step_outputs.clear()
 
     def test_step(self, batch: dict, batch_idx: int):
         """
@@ -273,6 +289,23 @@ class BaseModel(pl.LightningModule):
         return [ModelSummary()]
 
 
+class ResidualLinearBlock(nn.Module):
+    def __init__(self, input_dim, output_dim, activation, dropout=None):
+        super().__init__()
+        self.linear = nn.Linear(input_dim, output_dim)
+        self.activation = activation
+        self.dropout_layer = nn.Dropout(p=dropout) if dropout is not None else None
+
+    def forward(self, x):
+        identity = x
+        out = self.linear(x)
+        if self.dropout_layer is not None:
+            out = self.dropout_layer(out)
+        out = self.activation(out)
+        out += identity  # Residual connection
+        return out
+
+
 class DeepSetAgg(pl.LightningModule):
     """
     class contains the gene impairment module used for burden computation.
@@ -296,6 +329,7 @@ class DeepSetAgg(pl.LightningModule):
         dropout: Optional[float] = None,
         use_sigmoid: bool = False,
         reverse: bool = False,
+        skip_con: bool = False, # New parameter for skip connections
     ):
         """
         Initializes the DeepSetAgg module.
@@ -322,27 +356,41 @@ class DeepSetAgg(pl.LightningModule):
         :type use_sigmoid: bool
         :param reverse: Whether to reverse the burden score (used during association testing). Defaults to False. (optional)
         :type reverse: bool
+        :param skip_con: Whether to use residual connections between layers in Phi and Rho. Defaults to False. (optional)
+        :type skip_con: bool
         """
         super().__init__()
 
         self.output_dim = output_dim
-        self.activation = getattr(nn, activation)()
+        self.activation_func = getattr(nn, activation)() # Store the activation function instance
         if dropout is not None:
-            self.dropout = nn.Dropout(p=dropout)
+            self.dropout_prob = dropout
+        else:
+            self.dropout_prob = None
         self.use_sigmoid = use_sigmoid
         self.reverse = reverse
-
+        self.skip_con = skip_con # Store the new parameter
+        
+        # self.input_skip = True
+        # if  self.input_skip:
+        #     self.skip_weights = nn.Parameter(
+        #         torch.tensor([1 if i % 2 == 0 else 0 for i in range(n_annotations)], dtype=torch.float32),
+        #         requires_grad=True
+        #     )
         # setup of Phi
         input_dim = n_annotations
-        phi = []
+        phi_layers_list = []
         for l in range(phi_layers):
             output_dim = phi_hidden_dim
-            phi.append((f"phi_linear_{l}", nn.Linear(input_dim, output_dim)))
-            if dropout is not None:
-                phi.append((f"phi_dropout_{l}", self.dropout))
-            phi.append((f"phi_activation_{l}", self.activation))
+            if self.skip_con:
+                phi_layers_list.append((f"phi_residual_block_{l}", ResidualLinearBlock(input_dim, output_dim, nn.Identity(), self.dropout_prob)))
+            else:
+                phi_layers_list.append((f"phi_linear_{l}", nn.Linear(input_dim, output_dim, bias = False)))
+                if self.dropout_prob is not None:
+                    phi_layers_list.append((f"phi_dropout_{l}", nn.Dropout(p=self.dropout_prob)))
+                phi_layers_list.append((f"phi_activation_{l}", self.activation_func))
             input_dim = output_dim
-        self.phi = nn.Sequential(OrderedDict(phi))
+        self.phi = nn.Sequential(OrderedDict(phi_layers_list))
 
         # setup permutation-invariant aggregation function
         if pool not in ("sum", "max"):
@@ -350,20 +398,24 @@ class DeepSetAgg(pl.LightningModule):
         self.pool = pool
 
         # setup of Rho
-        rho = []
+        rho_layers_list = []
+        input_dim = phi_hidden_dim # Input to Rho is output of Phi
         for l in range(rho_layers - 1):
             output_dim = rho_hidden_dim
-            rho.append((f"rho_linear_{l}", nn.Linear(input_dim, output_dim)))
-            if dropout is not None:
-                rho.append((f"rho_dropout_{l}", self.dropout))
-            rho.append((f"rho_activation_{l}", self.activation))
+            if self.skip_con:
+                rho_layers_list.append((f"rho_residual_block_{l}", ResidualLinearBlock(input_dim, output_dim, nn.Identity(), self.dropout_prob)))
+            else:
+                rho_layers_list.append((f"rho_linear_{l}", nn.Linear(input_dim, output_dim, bias = False)))
+                if self.dropout_prob is not None:
+                    rho_layers_list.append((f"rho_dropout_{l}", nn.Dropout(p=self.dropout_prob)))
+                rho_layers_list.append((f"rho_activation_{l}", self.activation_func))
             input_dim = output_dim
-        rho.append(
-            (f"rho_linear_{rho_layers - 1}", nn.Linear(input_dim, self.output_dim))
+        rho_layers_list.append(
+            (f"rho_linear_out", nn.Linear(input_dim, self.output_dim, bias = False)) # No residual and activation on the final layer
         )
         # No final non-linear activation function to keep the relationship between
         # gene impairment scores and phenotypes linear
-        self.rho = nn.Sequential(OrderedDict(rho))
+        self.rho = nn.Sequential(OrderedDict(rho_layers_list))
 
     def set_reverse(self, reverse: bool = True):
         """
@@ -388,8 +440,19 @@ class DeepSetAgg(pl.LightningModule):
         :returns: Burden scores
         :rtype: tensor
         """
+
+        skip_sum = None # Initialize to None in case input_skip is False
+
         x = self.phi(x.permute((0, 1, 3, 2)))
         # x.shape = samples x genes x variants x phi_latent
+
+
+        # if self.input_skip:
+        #     # Apply skip_weights to the *original input* (last dimension - annotations)
+        #     weighted_input = x * self.skip_weights # Broadcasting will handle dimensions
+        #     skip_sum = torch.sum(weighted_input, dim=-1, keepdim=False) # Sum across annotation dimension
+        #     skip_sum = torch.sum(skip_sum, dim=2, keepdim=True) # Sum across variants dimension to get gene-level skip (adjust pooling if needed)
+
         if self.pool == "sum":
             x = torch.sum(x, dim=2)
         else:
@@ -401,6 +464,10 @@ class DeepSetAgg(pl.LightningModule):
             x = -x
         if self.use_sigmoid:
             x = torch.sigmoid(x)
+        
+        # if self.input_skip and skip_sum is not None: # Check if skip_sum was calculated
+        #     x = x + skip_sum # Additive skip
+
         return x
 
 
@@ -422,6 +489,7 @@ class DeepSet(BaseModel):
         agg_model: Optional[nn.Module] = None,
         use_sigmoid: bool = False,
         reverse: bool = False,
+        # skip_con: bool = False,
         **kwargs,
     ):
         """
@@ -456,7 +524,8 @@ class DeepSet(BaseModel):
         activation = get_hparam(self, "activation", "LeakyReLU")
         pool = get_hparam(self, "pool", "sum")
         dropout = get_hparam(self, "dropout", None)
-
+        skip_con = get_hparam(self, "skip_con", False)
+        logger.info(f"Using skip connections {skip_con}")
         # self.agg_model compresses a batch
         # from: samples x genes x annotations x variants
         # to: samples x genes
@@ -474,6 +543,7 @@ class DeepSet(BaseModel):
                 dropout=dropout,
                 use_sigmoid=use_sigmoid,
                 reverse=reverse,
+                skip_con = skip_con
             )
         self.agg_model.train(False if self.hparams.stage == "val" else True)
         # afterwards genes are concatenated with covariates
