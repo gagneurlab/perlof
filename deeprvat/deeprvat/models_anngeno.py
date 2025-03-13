@@ -55,10 +55,10 @@ class BaseModel(pl.LightningModule):
         config: dict,
         n_annotations: int,
         n_covariates: int,
-        n_genes: int,
+        n_genes: Dict[str, int],
         # n_phenotypes: int,
-        training_regions: Optional[Dict[str, np.ndarray]],
-        regions: List,
+        # training_regions: Optional[Dict[str, np.ndarray]],
+        # regions: List,
         agg_only: bool = False,
         stage: str = "train",
         **kwargs,
@@ -92,7 +92,6 @@ class BaseModel(pl.LightningModule):
             "agg_only",
             "stage",
         )
-        self.training_regions = training_regions
 
         self.metric_fns = {
             name: METRICS[name](
@@ -113,7 +112,7 @@ class BaseModel(pl.LightningModule):
 
         self.validation_step_outputs = []
 
-    
+
     def configure_optimizers(self) -> torch.optim.Optimizer:
         """
         Function used to setup an optimizer and scheduler by their
@@ -498,11 +497,11 @@ class DeepSet(BaseModel):
         config: dict,
         n_annotations: int,
         n_covariates: int,
-        n_genes: int,
+        n_genes: Dict[str, int],
         # n_phenotypes: int,
         # gene_covariatephenotype_mask: Optional[torch.Tensor] = None,
-        training_regions: Optional[Dict[str, np.ndarray]],
-        regions: List,#newly added 
+        # training_regions: Optional[Dict[str, np.ndarray]],
+        # regions: List,#newly added 
         agg_model: Optional[nn.Module] = None,
         # use_sigmoid: bool = False,
         reverse: bool = False,
@@ -535,14 +534,14 @@ class DeepSet(BaseModel):
             n_annotations,
             n_covariates,
             n_genes,
-            training_regions,  # n_phenotypes, 
-            regions,           
+            # training_regions,  # n_phenotypes, 
+            # regions,           
             **kwargs,
         )
-
+    
         logger.info("Initializing DeepSet model with parameters:")
         pprint(self.hparams)
-        regions = np.array(regions)
+        self.n_covariates = n_covariates
         activation = get_hparam(self, "activation", "LeakyReLU")
         pool = get_hparam(self, "pool", "sum")
         dropout = get_hparam(self, "dropout", None)
@@ -569,28 +568,20 @@ class DeepSet(BaseModel):
         self.agg_model.train(True if self.hparams.stage == "train" else False)
         # afterwards genes are concatenated with covariates
         # to: samples x (genes + covariates)
-
-        if training_regions is not None:
-            self.phenotypes = list(training_regions.keys())
-            # self.training_region_splits = [
-            #     regions.shape[0] for regions in training_regions.values()
-            # ]
-
-            # Get the index of the training gene ids in the regions
-
-            self.training_regions_mask = [np.isin(regions, this_training_regions) for this_training_regions in training_regions.values()]
-            # # Use phenotype_mask to only train the weights relevant for each phenotype
-            # self.gene_pheno = MaskedLinear(
-            #     self.hparams.n_covariates + self.hparams.n_genes,
-            #     self.hparams.n_phenotypes,
-            #     gene_covariatephenotype_mask,
-            # )
-            self.gene_pheno = nn.ModuleDict(
+        self.gene_pheno = nn.ModuleDict(
                 {
-                    pheno: nn.Linear(n_covariates + regions.shape[0], 1)
-                    for pheno, regions in training_regions.items()
+                    pheno: nn.Linear(n_covariates + self.hparams.n_genes[pheno], 1)
+                    for pheno in self.hparams.n_genes.keys()
                 }
             )
+
+    def set_training_regions(self, regions, training_regions):
+        # set training regions: 
+        if training_regions is not None:
+            self.phenotypes = list(training_regions.keys())
+
+            self.training_regions_mask = [np.isin(regions, this_training_regions) for this_training_regions in training_regions.values()]
+
 
     def forward(self, batch) -> Union[torch.Tensor, Dict[str, torch.Tensor]]:
         """
