@@ -292,9 +292,11 @@ class DeepSetAgg(pl.LightningModule):
         self,
         n_annotations: int,
         phi_layers: int,
-        phi_hidden_dim: int,
+        # phi_hidden_dim: int,
+        phi_dim_multiplier: float, #Changed for hyperopt
         rho_layers: int,
-        rho_hidden_dim: int,
+        # rho_hidden_dim: int,
+        rho_dim_multiplier: float, #Changed for hyperopt
         activation: str,
         pool: str,
         output_dim: int = 1,
@@ -339,6 +341,7 @@ class DeepSetAgg(pl.LightningModule):
 
         # setup of Phi
         input_dim = n_annotations
+        phi_hidden_dim = int(input_dim*phi_dim_multiplier) #Changed for hyperopt
         phi = []
         for l in range(phi_layers):
             output_dim = phi_hidden_dim
@@ -355,6 +358,8 @@ class DeepSetAgg(pl.LightningModule):
         self.pool = pool
 
         # setup of Rho
+        input_dim = phi_hidden_dim # Input to Rho is output of Phi #Changed for hyperopt
+        rho_hidden_dim = int(input_dim*rho_dim_multiplier) #Changed for hyperopt
         rho = []
         for l in range(rho_layers - 1):
             output_dim = rho_hidden_dim
@@ -556,9 +561,9 @@ class DeepSet(BaseModel):
             self.agg_model = DeepSetAgg(
                 self.hparams.n_annotations,
                 self.hparams.phi_layers,
-                self.hparams.phi_hidden_dim,
+                self.hparams.phi_dim_multiplier, #Changed for hyperopt
                 self.hparams.rho_layers,
-                self.hparams.rho_hidden_dim,
+                self.hparams.rho_dim_multiplier, #Changed for hyperopt
                 activation,
                 pool,
                 dropout=dropout,
