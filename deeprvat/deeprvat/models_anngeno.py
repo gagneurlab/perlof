@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Self, Union
 
 import torch
 import torch.nn as nn
-import pytorch_lightning as pl
+import pytorch_lightning as lt
 from pytorch_lightning.callbacks import ModelSummary
 
 from deeprvat.metrics import (
@@ -37,14 +37,14 @@ METRICS = {
 }
 
 
-def get_hparam(module: pl.LightningModule, param: str, default: Any):
+def get_hparam(module: lt.LightningModule, param: str, default: Any):
     if hasattr(module.hparams, param):
         return getattr(module.hparams, param)
     else:
         return default
 
 
-class BaseModel(pl.LightningModule):
+class BaseModel(lt.LightningModule):
     """
     Base class containing functions that will be called by PyTorch Lightning in the
     background by default.
@@ -278,7 +278,7 @@ class BaseModel(pl.LightningModule):
         return [ModelSummary()]
 
 
-class DeepSetAgg(pl.LightningModule):
+class DeepSetAgg(lt.LightningModule):
     """
     class contains the gene impairment module used for burden computation.
 
@@ -526,7 +526,7 @@ class DeepSet(BaseModel):
         :param phenotypes: Contains the phenotypes used during training.
         :type phenotypes: List[str]
         :param agg_model: Model used for burden computation. If not provided, it will be initialized. (optional)
-        :type agg_model: Optional[pl.LightningModule / nn.Module]
+        :type agg_model: Optional[lt.LightningModule / nn.Module]
         :param use_sigmoid: Determines if burden scores should be projected to [0, 1]. Acts as a linear activation
             function to mimic association testing during training.
         :type use_sigmoid: bool
@@ -686,7 +686,7 @@ class DeepSet(BaseModel):
         return result
 
 
-class LinearAgg(pl.LightningModule):
+class LinearAgg(lt.LightningModule):
     """
     To capture only linear effect, this model can be used as it only uses a single
     linear layer without a non-linear activation function.
