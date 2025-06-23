@@ -10,6 +10,7 @@ import torch
 import torch.nn as nn
 import pytorch_lightning as lt
 from pytorch_lightning.callbacks import ModelSummary
+import time
 
 from deeprvat.metrics import (
     PearsonCorr,
@@ -20,10 +21,11 @@ from deeprvat.metrics import (
 
 logging.basicConfig(
     format="[%(asctime)s] %(levelname)s:%(name)s: %(message)s",
-    level="INFO",
+    # level="INFO",
     stream=sys.stdout,
 )
 logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
 
 METRICS = {
     "Huber": nn.SmoothL1Loss,
@@ -147,6 +149,8 @@ class BaseModel(lt.LightningModule):
         Training step using torch.vmap for vectorized phenotype metric calculation,
         optimized for stacked y_pred, y_true, and phenotype_mask of shape [n_samples, n_phenotypes].
         """
+        start_time = time.process_time()
+
         y_pred = self(batch)  # tensor of shape [n_samples, n_phenotypes]
         results = dict()
         y_true = batch["phenotypes"]  # (n_samples, n_phenos) - should now be [n_samples, n_phenotypes]
@@ -181,7 +185,9 @@ class BaseModel(lt.LightningModule):
         if torch.isnan(loss):
             logger.debug("NaNs found in training loss")
             raise RuntimeError("NaNs found in training loss")
-
+        
+        elapsed_time = time.process_time() - start_time  # End timing
+        logger.info(f"training step execution time: {elapsed_time:.4f} seconds")
         return loss
 
     def validation_step(self, batch: dict, batch_idx: int):
