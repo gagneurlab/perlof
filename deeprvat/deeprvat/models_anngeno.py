@@ -410,7 +410,7 @@ class DeepSetAgg(lt.LightningModule):
         if self.pool == "sum":
             if batch["variant_gene_mask"] is None:
                 x = torch.matmul(
-                    batch["genotypes"], x
+                    batch["genotypes"].T, x
                 )  # samples x variants x phi_latent
                 x = x.reshape(
                     (x.shape[0], 1, x.shape[1])
@@ -418,7 +418,7 @@ class DeepSetAgg(lt.LightningModule):
             else:
                 x = torch.einsum(
                     
-                    "ij,jk->ijk", batch["genotypes"], x
+                    "ij,jk->ijk", batch["genotypes"].T, x
                 )  # samples x variants x phi_latent
                 # x = torch.einsum(
                 #     "ijk,jl->ilk", x, batch["variant_gene_mask"]
@@ -655,7 +655,7 @@ class DeepSet(BaseModel):
         ]
 
         genotypes_by_gene = torch.split(
-            batch["genotypes"], batch["region_widths"], dim=1
+            batch["genotypes"], batch["region_widths"], dim=0
         )
         annotations_by_gene = torch.split(
             batch["annotations"], batch["region_widths"], dim=0
