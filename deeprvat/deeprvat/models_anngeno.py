@@ -194,6 +194,7 @@ class BaseModel(lt.LightningModule):
         """
         Validation step adapted for stacked y_pred [n_samples, n_phenotypes].
         """
+        print(f"Validation step {batch_idx} started, {batch['genotypes'].shape}")
         y_pred = self(batch)  # tensor of shape [n_samples, n_phenotypes]
         y_true = batch["phenotypes"] # tensor of shape [n_samples, n_phenotypes]
         phenotype_mask = batch["phenotype_mask"] # tensor of shape [n_samples, n_phenotypes]
