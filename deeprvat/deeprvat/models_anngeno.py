@@ -149,7 +149,6 @@ class BaseModel(lt.LightningModule):
         Training step using torch.vmap for vectorized phenotype metric calculation,
         optimized for stacked y_pred, y_true, and phenotype_mask of shape [n_samples, n_phenotypes].
         """
-        start_time = time.process_time()
 
         y_pred = self(batch)  # tensor of shape [n_samples, n_phenotypes]
         results = dict()
@@ -186,15 +185,13 @@ class BaseModel(lt.LightningModule):
             logger.debug("NaNs found in training loss")
             raise RuntimeError("NaNs found in training loss")
         
-        elapsed_time = time.process_time() - start_time  # End timing
-        logger.info(f"training step execution time: {elapsed_time:.4f} seconds")
         return loss
 
     def validation_step(self, batch: dict, batch_idx: int):
         """
         Validation step adapted for stacked y_pred [n_samples, n_phenotypes].
         """
-        print(f"Validation step {batch_idx} started, {batch['genotypes'].shape}")
+        # print(f"Validation step {batch_idx} started, {batch['genotypes'].shape}")
         y_pred = self(batch)  # tensor of shape [n_samples, n_phenotypes]
         y_true = batch["phenotypes"] # tensor of shape [n_samples, n_phenotypes]
         phenotype_mask = batch["phenotype_mask"] # tensor of shape [n_samples, n_phenotypes]
