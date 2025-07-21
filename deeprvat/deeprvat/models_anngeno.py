@@ -530,7 +530,6 @@ class DeepSet(BaseModel):
         self,
         config: dict,
         n_annotations: int,
-        n_covariates: int,
         n_genes: Dict[str, int],
         # n_phenotypes: int,
         # gene_covariatephenotype_mask: Optional[torch.Tensor] = None,
@@ -539,6 +538,7 @@ class DeepSet(BaseModel):
         agg_model: Optional[nn.Module] = None,
         # use_sigmoid: bool = False,
         reverse: bool = False,
+        n_covariates: int = 0,
         **kwargs,
     ):
         """
@@ -604,6 +604,7 @@ class DeepSet(BaseModel):
         self.agg_model.train(True if self.hparams.stage == "train" else False)
         # afterwards genes are concatenated with covariates
         # to: samples x (genes + covariates)
+
         self.gene_pheno = nn.ModuleDict(
                 {
                     pheno: nn.Linear(n_covariates + self.hparams.n_genes[pheno], 1)
@@ -611,12 +612,27 @@ class DeepSet(BaseModel):
                 }
             )
 
-    def set_training_regions(self, regions, training_regions):
+
+    def set_training_regions(self, regions, training_regions, betas:dict = None):
         # set training regions: 
         if training_regions is not None:
             self.phenotypes = list(training_regions.keys())
 
             self.training_regions_mask = [np.isin(regions, this_training_regions) for this_training_regions in training_regions.values()]
+            if betas is not None:
+                self.gene_pheno = nn.ModuleDict(
+                    {
+                        pheno: nn.Linear(self.hparams.n_genes[pheno], 1)
+                        for pheno in self.hparams.n_genes.keys()
+                    }
+                )
+                for linear in self.gene_pheno.values():
+                    for param in linear.parameters():
+                        param.requires_grad = False
+                with torch.no_grad():
+                    for pheno, linear in self.gene_pheno.items():
+                        linear.weight.data.copy_(torch.from_numpy(betas[pheno]).float().unsqueeze(0))
+                        linear.bias.fill_(0.0)    # Example: set bias to 0
 
 
     def forward(self, batch) -> Union[torch.Tensor, Dict[str, torch.Tensor]]:
@@ -647,7 +663,7 @@ class DeepSet(BaseModel):
                 self.gene_pheno[self.phenotypes[i]](
                     torch.cat(
                         (
-                            batch["covariates"],  # [batch["phenotype_mask"][:,i]],
+                            # batch["covariates"],  # [batch["phenotype_mask"][:,i]],
                             x[:, self.training_regions_mask[i]], # [batch["phenotype_mask"][:,i]]))
                         ),
                         dim=1,  
@@ -843,6 +859,7 @@ class TwoLayer(BaseModel):
                 for pheno in self.hparams.phenotypes
             }
         )
+        
 
     def forward(self, batch):
         """
