@@ -307,6 +307,7 @@ class DeepSetAgg(lt.LightningModule):
         dropout: Optional[float] = None,
         use_sigmoid: bool = False,
         reverse: bool = False,
+        use_skip_connection: bool = False,
     ):
         """
         Initializes the DeepSetAgg module.
@@ -335,26 +336,30 @@ class DeepSetAgg(lt.LightningModule):
         :type reverse: bool
         """
         super().__init__()
-
+        logger.info(f"use skip connection: {use_skip_connection}")
         self.output_dim = output_dim
         self.activation = getattr(nn, activation)()
         if dropout is not None:
             self.dropout = nn.Dropout(p=dropout)
         self.use_sigmoid = use_sigmoid
         self.reverse = reverse
+        self.use_skip_connection = use_skip_connection
+        logger.info(f"Using skip connection: {self.use_skip_connection}")
 
         # setup of Phi
-        input_dim = n_annotations
-        phi_hidden_dim = int(input_dim*phi_dim_multiplier) #Changed for hyperopt
-        phi = []
+        phi_input_dim = n_annotations
+        phi_hidden_dim = int(phi_input_dim * phi_dim_multiplier)
+        
+        self.phi_layers = nn.ModuleList()
         for l in range(phi_layers):
-            output_dim = phi_hidden_dim
-            phi.append((f"phi_linear_{l}", nn.Linear(input_dim, output_dim)))
+            layer = nn.ModuleDict({
+                "linear": nn.Linear(phi_input_dim, phi_hidden_dim),
+                "activation": self.activation,
+            })
             if dropout is not None:
-                phi.append((f"phi_dropout_{l}", self.dropout))
-            phi.append((f"phi_activation_{l}", self.activation))
-            input_dim = output_dim
-        self.phi = nn.Sequential(OrderedDict(phi))
+                layer["dropout"] = nn.Dropout(p=dropout)
+            self.phi_layers.append(layer)
+            phi_input_dim = phi_hidden_dim  # update for next layer
 
         # setup permutation-invariant aggregation function
         if pool not in ("sum", "max"):
@@ -362,22 +367,21 @@ class DeepSetAgg(lt.LightningModule):
         self.pool = pool
 
         # setup of Rho
-        input_dim = phi_hidden_dim # Input to Rho is output of Phi #Changed for hyperopt
-        rho_hidden_dim = int(input_dim*rho_dim_multiplier) #Changed for hyperopt
-        rho = []
+        rho_input_dim = phi_hidden_dim
+        rho_hidden_dim = int(rho_input_dim * rho_dim_multiplier)
+        self.rho_layers = nn.ModuleList()
         for l in range(rho_layers - 1):
-            output_dim = rho_hidden_dim
-            rho.append((f"rho_linear_{l}", nn.Linear(input_dim, output_dim)))
+            layer = nn.ModuleDict({
+                "linear": nn.Linear(rho_input_dim, rho_hidden_dim),
+                "activation": self.activation,
+            })
             if dropout is not None:
-                rho.append((f"rho_dropout_{l}", self.dropout))
-            rho.append((f"rho_activation_{l}", self.activation))
-            input_dim = output_dim
-        rho.append(
-            (f"rho_linear_{rho_layers - 1}", nn.Linear(input_dim, self.output_dim))
-        )
-        # No final non-linear activation function to keep the relationship between
-        # gene impairment scores and phenotypes linear
-        self.rho = nn.Sequential(OrderedDict(rho))
+                layer["dropout"] = nn.Dropout(p=dropout)
+            self.rho_layers.append(layer)
+            rho_input_dim = rho_hidden_dim
+
+        # Final Rho output layer
+        self.rho_output = nn.Linear(rho_input_dim, self.output_dim)
 
     def set_reverse(self, reverse: bool = True):
         """
@@ -408,7 +412,17 @@ class DeepSetAgg(lt.LightningModule):
         :returns: Burden scores
         :rtype: tensor
         """
-        x = self.phi(batch["annotations"])  # variants x phi_latent
+        # x = self.phi(batch["annotations"])  # variants x phi_latent
+        x_phi = batch["annotations"]
+        for i, layer in enumerate(self.phi_layers):
+            residual = x_phi
+            x_phi = layer["linear"](x_phi)
+            if "dropout" in layer:
+                x_phi = layer["dropout"](x_phi)
+            x_phi = layer["activation"](x_phi)
+            if (x_phi.shape == residual.shape) and self.use_skip_connection:
+                x_phi = x_phi + residual
+        x = x_phi  # variants x phi_latent
 
         # TODO: test both cases for correctness
         if self.pool == "sum":
@@ -449,7 +463,18 @@ class DeepSetAgg(lt.LightningModule):
                 torch.einsum("ijl,lk->ijkl", batch["genotypes"], x) + max_mask, dim=1
             ).values
 
-        x = self.rho(x).squeeze(dim=2)  # samples x genes
+
+        for layer in self.rho_layers:
+            residual = x
+            x = layer["linear"](x)
+            if "dropout" in layer:
+                x = layer["dropout"](x)
+            x = layer["activation"](x)
+            if (x.shape == residual.shape) and self.use_skip_connection:
+                x = x + residual
+
+        x = self.rho_output(x).squeeze(dim=2)
+        # x = self.rho(x).squeeze(dim=2)  # samples x genes
 
         if self.reverse:
             x = -x
@@ -555,7 +580,8 @@ class DeepSet(BaseModel):
         pool = get_hparam(self, "pool", "sum")
         dropout = get_hparam(self, "dropout", None)
         use_sigmoid = get_hparam(self, "use_sigmoid", False)
-
+        use_skip_connection = get_hparam(self, "use_skip_connection", False)
+        print(f'Using skip connection: {use_skip_connection}')
         # self.agg_model compresses a batch
         # from: samples x genes x annotations x variants
         # to: samples x genes
@@ -572,6 +598,7 @@ class DeepSet(BaseModel):
                 pool,
                 dropout=dropout,
                 use_sigmoid=use_sigmoid,
+                use_skip_connection=use_skip_connection,
                 reverse=reverse,
             )
         self.agg_model.train(True if self.hparams.stage == "train" else False)
