@@ -83,8 +83,10 @@ class BaseModel(lt.LightningModule):
         :param kwargs: Additional keyword arguments.
         """
         super().__init__()
+        #caution changed the order here (used to be first kwargs then config)
+        #have to check if this is an issue!! 
+        self.save_hyperparameters(kwargs) 
         self.save_hyperparameters(config)
-        self.save_hyperparameters(kwargs)
         self.save_hyperparameters(
             "n_annotations",
             "n_covariates",
@@ -296,11 +298,9 @@ class DeepSetAgg(lt.LightningModule):
         self,
         n_annotations: int,
         phi_layers: int,
-        # phi_hidden_dim: int,
-        phi_dim_multiplier: float, #Changed for hyperopt
+        phi_hidden_dim: int,
         rho_layers: int,
-        # rho_hidden_dim: int,
-        rho_dim_multiplier: float, #Changed for hyperopt
+        rho_hidden_dim: int,
         activation: str,
         pool: str,
         output_dim: int = 1,
@@ -308,6 +308,7 @@ class DeepSetAgg(lt.LightningModule):
         use_sigmoid: bool = False,
         reverse: bool = False,
         use_skip_connection: bool = False,
+        use_batchnorm: Union[bool, dict] = False,
     ):
         """
         Initializes the DeepSetAgg module.
@@ -344,11 +345,15 @@ class DeepSetAgg(lt.LightningModule):
         self.use_sigmoid = use_sigmoid
         self.reverse = reverse
         self.use_skip_connection = use_skip_connection
-        logger.info(f"Using skip connection: {self.use_skip_connection}")
-
+        if isinstance(use_batchnorm, dict): 
+            # todo change this! the type of use_batchnorm shouldn't be variable (dict or bool)
+            affine = use_batchnorm.get("affine", True)
+            use_batchnorm = True
+        else:
+            use_batchnorm = bool(use_batchnorm)
+            affine = True
         # setup of Phi
         phi_input_dim = n_annotations
-        phi_hidden_dim = int(phi_input_dim * phi_dim_multiplier)
         
         self.phi_layers = nn.ModuleList()
         for l in range(phi_layers):
@@ -356,6 +361,8 @@ class DeepSetAgg(lt.LightningModule):
                 "linear": nn.Linear(phi_input_dim, phi_hidden_dim),
                 "activation": self.activation,
             })
+            if use_batchnorm:
+                layer["batchnorm"] = nn.BatchNorm1d(phi_hidden_dim, affine=affine)
             if dropout is not None:
                 layer["dropout"] = nn.Dropout(p=dropout)
             self.phi_layers.append(layer)
@@ -368,18 +375,19 @@ class DeepSetAgg(lt.LightningModule):
 
         # setup of Rho
         rho_input_dim = phi_hidden_dim
-        rho_hidden_dim = int(rho_input_dim * rho_dim_multiplier)
         self.rho_layers = nn.ModuleList()
         for l in range(rho_layers - 1):
             layer = nn.ModuleDict({
                 "linear": nn.Linear(rho_input_dim, rho_hidden_dim),
                 "activation": self.activation,
             })
+            # if use_batchnorm:
+            #     layer["batchnorm"] = nn.BatchNorm1d(rho_hidden_dim)
             if dropout is not None:
                 layer["dropout"] = nn.Dropout(p=dropout)
             self.rho_layers.append(layer)
             rho_input_dim = rho_hidden_dim
-
+    
         # Final Rho output layer
         self.rho_output = nn.Linear(rho_input_dim, self.output_dim)
 
@@ -417,6 +425,8 @@ class DeepSetAgg(lt.LightningModule):
         for i, layer in enumerate(self.phi_layers):
             residual = x_phi
             x_phi = layer["linear"](x_phi)
+            if "batchnorm" in layer:
+                x_phi = layer["batchnorm"](x_phi)
             if "dropout" in layer:
                 x_phi = layer["dropout"](x_phi)
             x_phi = layer["activation"](x_phi)
@@ -463,15 +473,17 @@ class DeepSetAgg(lt.LightningModule):
                 torch.einsum("ijl,lk->ijkl", batch["genotypes"], x) + max_mask, dim=1
             ).values
 
-
         for layer in self.rho_layers:
             residual = x
             x = layer["linear"](x)
+            # if "batchnorm" in layer:
+            #     x = layer["batchnorm"](x)
             if "dropout" in layer:
                 x = layer["dropout"](x)
             x = layer["activation"](x)
             if (x.shape == residual.shape) and self.use_skip_connection:
                 x = x + residual
+
 
         x = self.rho_output(x).squeeze(dim=2)
         # x = self.rho(x).squeeze(dim=2)  # samples x genes
@@ -581,7 +593,9 @@ class DeepSet(BaseModel):
         dropout = get_hparam(self, "dropout", None)
         use_sigmoid = get_hparam(self, "use_sigmoid", False)
         use_skip_connection = get_hparam(self, "use_skip_connection", False)
-        print(f'Using skip connection: {use_skip_connection}')
+        use_batchnorm = get_hparam(self, "use_batchnorm", False)
+        logger.info(f'Using skip connection: {use_skip_connection}')
+
         # self.agg_model compresses a batch
         # from: samples x genes x annotations x variants
         # to: samples x genes
@@ -591,14 +605,15 @@ class DeepSet(BaseModel):
             self.agg_model = DeepSetAgg(
                 self.hparams.n_annotations,
                 self.hparams.phi_layers,
-                self.hparams.phi_dim_multiplier, #Changed for hyperopt
+                self.hparams.phi_hidden_dim, 
                 self.hparams.rho_layers,
-                self.hparams.rho_dim_multiplier, #Changed for hyperopt
+                self.hparams.rho_hidden_dim, 
                 activation,
                 pool,
                 dropout=dropout,
                 use_sigmoid=use_sigmoid,
                 use_skip_connection=use_skip_connection,
+                use_batchnorm=use_batchnorm,
                 reverse=reverse,
             )
         self.agg_model.train(True if self.hparams.stage == "train" else False)
@@ -613,7 +628,7 @@ class DeepSet(BaseModel):
             )
 
 
-    def set_training_regions(self, regions, training_regions, betas:dict = None):
+    def set_training_regions(self, regions, training_regions, betas:dict = None, fix_betas:bool = False):
         # set training regions: 
         if training_regions is not None:
             self.phenotypes = list(training_regions.keys())
@@ -626,9 +641,11 @@ class DeepSet(BaseModel):
                         for pheno in self.hparams.n_genes.keys()
                     }
                 )
-                for linear in self.gene_pheno.values():
-                    for param in linear.parameters():
-                        param.requires_grad = False
+                if fix_betas:
+                    for linear in self.gene_pheno.values():
+                        for param in linear.parameters():
+                            param.requires_grad = False
+                # import ipdb; ipdb.set_trace()
                 with torch.no_grad():
                     for pheno, linear in self.gene_pheno.items():
                         linear.weight.data.copy_(torch.from_numpy(betas[pheno]).float().unsqueeze(0))
