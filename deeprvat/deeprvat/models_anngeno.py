@@ -85,8 +85,8 @@ class BaseModel(lt.LightningModule):
         super().__init__()
         #caution changed the order here (used to be first kwargs then config)
         #have to check if this is an issue!! 
-        self.save_hyperparameters(kwargs) 
         self.save_hyperparameters(config)
+        self.save_hyperparameters(kwargs)
         self.save_hyperparameters(
             "n_annotations",
             "n_covariates",
@@ -96,7 +96,6 @@ class BaseModel(lt.LightningModule):
             "agg_only",
             "stage",
         )
-
         self.metric_fns = {
             name: METRICS[name](
                 reduction="none"
@@ -194,12 +193,14 @@ class BaseModel(lt.LightningModule):
         Validation step adapted for stacked y_pred [n_samples, n_phenotypes].
         """
         # print(f"Validation step {batch_idx} started, {batch['genotypes'].shape}")
+        b_pred = self.agg_model(batch)
         y_pred = self(batch)  # tensor of shape [n_samples, n_phenotypes]
         y_true = batch["phenotypes"] # tensor of shape [n_samples, n_phenotypes]
         phenotype_mask = batch["phenotype_mask"] # tensor of shape [n_samples, n_phenotypes]
 
         self.validation_step_outputs.append({
             "y_pred": y_pred,
+            "b_pred": b_pred,
             "y_true": y_true,
             "phenotype_mask": phenotype_mask,
         })
@@ -214,6 +215,7 @@ class BaseModel(lt.LightningModule):
         all_y_true = torch.cat([batch["y_true"] for batch in self.validation_step_outputs], dim=0)
         all_phenotype_mask = torch.cat([batch["phenotype_mask"] for batch in self.validation_step_outputs], dim=0)
 
+        all_b_pred = torch.cat([batch["b_pred"] for batch in self.validation_step_outputs], dim=0) # Concatenate along sample dimension
         self.validation_step_outputs.clear()
 
         results = dict()
@@ -235,6 +237,21 @@ class BaseModel(lt.LightningModule):
 
             results[name] = torch.mean(metric_values)
             self.log(f"val_{name}", results[name])
+
+        all_corrs = []
+        for i, p in enumerate(self.phenotypes):
+            this_b = all_b_pred[:, self.training_regions_mask[i]][all_phenotype_mask[:,i]]
+
+            this_y = all_y_true[:, i][all_phenotype_mask[:,i]]
+            stacked_tensors = torch.cat([this_b, this_y.unsqueeze(1)], dim=1)
+            full_corr_matrix = torch.corrcoef(stacked_tensors.T)
+            corrs = torch.abs(full_corr_matrix[:-1, -1])
+            all_corrs.append(corrs)
+        all_corrs = torch.cat(all_corrs)
+        
+        name = "avg_correlation"
+        results[name] = all_corrs.mean(dim=0)
+        self.log(f"val_{name}", results[name])
 
         loss = results[self.hparams.metrics["loss"]]
         if torch.isnan(loss):
