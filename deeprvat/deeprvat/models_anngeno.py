@@ -5,12 +5,14 @@ import sys
 from collections import OrderedDict
 from pprint import pprint
 from typing import Any, Dict, List, Optional, Self, Union
+import pickle
 
 import torch
 import torch.nn as nn
 import pytorch_lightning as lt
 from pytorch_lightning.callbacks import ModelSummary
 import time
+import os
 
 from deeprvat.metrics import (
     PearsonCorr,
@@ -247,6 +249,12 @@ class BaseModel(lt.LightningModule):
             full_corr_matrix = torch.corrcoef(stacked_tensors.T)
             corrs = torch.abs(full_corr_matrix[:-1, -1])
             all_corrs.append(corrs)
+        corr_dict = dict(zip(self.phenotypes, all_corrs))
+        model_path = self.trainer.checkpoint_callback.dirpath
+        if not os.path.exists(model_path):
+            os.makedirs(model_path, exist_ok=True)
+        with open(f"{model_path}/val_correlation{self.current_epoch}.pkl", "wb") as f:
+            pickle.dump(corr_dict, f)
         all_corrs = torch.cat(all_corrs)
         
         name = "avg_correlation"
@@ -362,13 +370,13 @@ class DeepSetAgg(lt.LightningModule):
         self.use_sigmoid = use_sigmoid
         self.reverse = reverse
         self.use_skip_connection = use_skip_connection
-        if isinstance(use_batchnorm, dict): 
-            # todo change this! the type of use_batchnorm shouldn't be variable (dict or bool)
-            affine = use_batchnorm.get("affine", True)
-            use_batchnorm = True
-        else:
-            use_batchnorm = bool(use_batchnorm)
-            affine = True
+        # if isinstance(use_batchnorm, dict): 
+        #     # todo change this! the type of use_batchnorm shouldn't be variable (dict or bool)
+        #     affine = use_batchnorm.get("affine", True)
+        #     use_batchnorm = True
+        # else:
+        use_batchnorm = bool(use_batchnorm)
+            # affine = True
         # setup of Phi
         phi_input_dim = n_annotations
         
@@ -379,7 +387,7 @@ class DeepSetAgg(lt.LightningModule):
                 "activation": self.activation,
             })
             if use_batchnorm:
-                layer["batchnorm"] = nn.BatchNorm1d(phi_hidden_dim, affine=affine)
+                layer["batchnorm"] = nn.BatchNorm1d(phi_hidden_dim)#, affine=affine)
             if dropout is not None:
                 layer["dropout"] = nn.Dropout(p=dropout)
             self.phi_layers.append(layer)
@@ -658,10 +666,10 @@ class DeepSet(BaseModel):
                         for pheno in self.hparams.n_genes.keys()
                     }
                 )
-                if fix_betas:
-                    for linear in self.gene_pheno.values():
-                        for param in linear.parameters():
-                            param.requires_grad = False
+                # if fix_betas:
+                for linear in self.gene_pheno.values():
+                    for param in linear.parameters():
+                        param.requires_grad = False
                 # import ipdb; ipdb.set_trace()
                 with torch.no_grad():
                     for pheno, linear in self.gene_pheno.items():
