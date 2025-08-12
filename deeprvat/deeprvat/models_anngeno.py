@@ -265,9 +265,15 @@ class BaseModel(lt.LightningModule):
         if torch.isnan(loss):
             logger.debug("NaNs found in validation loss")
 
+        previous_best = self.best_objective
         self.best_objective = self.objective_operation(
             self.best_objective, results[self.hparams.metrics["objective"]].item()
         )
+        if self.best_objective != previous_best:
+            for name, value in results.items():
+                self.log(f"best_{name}", value)
+            self.log("best_epoch", self.current_epoch)
+            logger.info(f"New best objective: {self.best_objective}")
 
     def test_step(self, batch: dict, batch_idx: int):
         """
