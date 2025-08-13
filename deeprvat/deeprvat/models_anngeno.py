@@ -672,15 +672,15 @@ class DeepSet(BaseModel):
                         for pheno in self.hparams.n_genes.keys()
                     }
                 )
-                # if fix_betas:
-                for linear in self.gene_pheno.values():
-                    for param in linear.parameters():
-                        param.requires_grad = False
-                # import ipdb; ipdb.set_trace()
-                with torch.no_grad():
-                    for pheno, linear in self.gene_pheno.items():
-                        linear.weight.data.copy_(torch.from_numpy(betas[pheno]).float().unsqueeze(0))
-                        linear.bias.fill_(0.0)    # Example: set bias to 0
+                if fix_betas:
+                    for linear in self.gene_pheno.values():
+                        for param in linear.parameters():
+                            param.requires_grad = False
+                    # import ipdb; ipdb.set_trace()
+                    with torch.no_grad():
+                        for pheno, linear in self.gene_pheno.items():
+                            linear.weight.data.copy_(torch.from_numpy(betas[pheno]).float().unsqueeze(0))
+                            linear.bias.fill_(0.0)    # Example: set bias to 0
 
 
     def forward(self, batch) -> Union[torch.Tensor, Dict[str, torch.Tensor]]:
