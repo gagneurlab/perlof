@@ -251,10 +251,10 @@ class BaseModel(lt.LightningModule):
             all_corrs.append(corrs)
         corr_dict = dict(zip(self.phenotypes, all_corrs))
         model_path = self.trainer.checkpoint_callback.dirpath
-        if not os.path.exists(model_path):
-            os.makedirs(model_path, exist_ok=True)
-        with open(f"{model_path}/val_correlation{self.current_epoch}.pkl", "wb") as f:
-            pickle.dump(corr_dict, f)
+        # if not os.path.exists(model_path):
+        #     os.makedirs(model_path, exist_ok=True)
+        # with open(f"{model_path}/val_correlation{self.current_epoch}.pkl", "wb") as f:
+        #     pickle.dump(corr_dict, f)
         all_corrs = torch.cat(all_corrs)
         
         name = "avg_correlation"
@@ -269,11 +269,13 @@ class BaseModel(lt.LightningModule):
         self.best_objective = self.objective_operation(
             self.best_objective, results[self.hparams.metrics["objective"]].item()
         )
-        if self.best_objective != previous_best:
-            for name, value in results.items():
-                self.log(f"best_{name}", value)
-            self.log("best_epoch", self.current_epoch)
-            logger.info(f"New best objective: {self.best_objective}")
+        ## for some reason this doesn't work as expected
+        ## best_objective is not logged to wandb
+        # if self.best_objective != previous_best:
+        #     for name, value in results.items():
+        #         self.log(f"best_{name}", value)
+        #     self.log("best_epoch", self.current_epoch)
+        #     logger.info(f"New best objective: {self.best_objective}")
 
     def test_step(self, batch: dict, batch_idx: int):
         """
@@ -394,7 +396,7 @@ class DeepSetAgg(lt.LightningModule):
             })
             if use_batchnorm:
                 layer["batchnorm"] = nn.BatchNorm1d(phi_hidden_dim)#, affine=affine)
-            if dropout is not None:
+            if (dropout is not None) & (dropout > 0):
                 layer["dropout"] = nn.Dropout(p=dropout)
             self.phi_layers.append(layer)
             phi_input_dim = phi_hidden_dim  # update for next layer
