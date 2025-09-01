@@ -1,18 +1,13 @@
 import logging
 import numpy as np
-import torch.nn.functional as F
 import sys
-from collections import OrderedDict
 from pprint import pprint
-from typing import Any, Dict, List, Optional, Self, Union
-import pickle
+from typing import Any, Dict, List, Optional, Union
 
 import torch
 import torch.nn as nn
 import pytorch_lightning as lt
 from pytorch_lightning.callbacks import ModelSummary
-import time
-import os
 
 from deeprvat.metrics import (
     PearsonCorr,
@@ -85,8 +80,8 @@ class BaseModel(lt.LightningModule):
         :param kwargs: Additional keyword arguments.
         """
         super().__init__()
-        #caution changed the order here (used to be first kwargs then config)
-        #have to check if this is an issue!! 
+        # caution changed the order here (used to be first kwargs then config)
+        # have to check if this is an issue!!
         self.save_hyperparameters(config)
         self.save_hyperparameters(kwargs)
         self.save_hyperparameters(
@@ -116,7 +111,6 @@ class BaseModel(lt.LightningModule):
             raise ValueError("Unknown objective_mode configuration parameter")
 
         self.validation_step_outputs = []
-
 
     def configure_optimizers(self) -> torch.optim.Optimizer:
         """
@@ -155,29 +149,43 @@ class BaseModel(lt.LightningModule):
 
         y_pred = self(batch)  # tensor of shape [n_samples, n_phenotypes]
         results = dict()
-        y_true = batch["phenotypes"]  # (n_samples, n_phenos) - should now be [n_samples, n_phenotypes]
-        phenotype_mask = batch["phenotype_mask"]  # (n_samples, n_phenos) - should now be [n_samples, n_phenotypes]
+        y_true = batch[
+            "phenotypes"
+        ]  # (n_samples, n_phenos) - should now be [n_samples, n_phenotypes]
+        phenotype_mask = batch[
+            "phenotype_mask"
+        ]  # (n_samples, n_phenos) - should now be [n_samples, n_phenotypes]
 
         for name, fn in self.metric_fns.items():
             # Define the function to be vmapped (metric calculation for a single phenotype *column*)
-            def metric_fn_single_phenotype_column(preds_pheno_col, true_pheno_col, mask_pheno_col):
+            def metric_fn_single_phenotype_column(
+                preds_pheno_col, true_pheno_col, mask_pheno_col
+            ):
                 # Apply mask to select valid true and predicted values
                 masked_true_pheno = torch.nan_to_num(true_pheno_col, nan=0.0)
-                masked_preds_pheno = preds_pheno_col*mask_pheno_col
+                masked_preds_pheno = preds_pheno_col * mask_pheno_col
 
-                if masked_true_pheno.numel() > 0: # Check for valid values after masking
+                if (
+                    masked_true_pheno.numel() > 0
+                ):  # Check for valid values after masking
                     unreduced_loss = fn(masked_preds_pheno, masked_true_pheno)
                     return unreduced_loss.sum() / mask_pheno_col.sum()
                 else:
-                    return torch.tensor(np.inf, device=true_pheno_col.device) # Handle no valid values
+                    return torch.tensor(
+                        np.inf, device=true_pheno_col.device
+                    )  # Handle no valid values
 
             # Vectorize the metric calculation across phenotypes (columns) using vmap
             # in_dims=(1, 1, 1): Map over dimension 1 (phenotype dimension) of all inputs
-            vectorized_metric_fn = torch.vmap(metric_fn_single_phenotype_column, in_dims=(1, 1, 1), out_dims=0)
+            vectorized_metric_fn = torch.vmap(
+                metric_fn_single_phenotype_column, in_dims=(1, 1, 1), out_dims=0
+            )
 
             # Calculate metric values for all phenotypes in a vectorized manner
             # Pass y_pred, y_true, phenotype_mask directly. vmap will iterate over dim=1.
-            metric_values = vectorized_metric_fn(y_pred, y_true, phenotype_mask) # Shape (n_phenos,)
+            metric_values = vectorized_metric_fn(
+                y_pred, y_true, phenotype_mask
+            )  # Shape (n_phenos,)
 
             # Compute mean across phenotypes
             results[name] = torch.mean(metric_values)
@@ -187,7 +195,7 @@ class BaseModel(lt.LightningModule):
         if torch.isnan(loss):
             logger.debug("NaNs found in training loss")
             raise RuntimeError("NaNs found in training loss")
-        
+
         return loss
 
     def validation_step(self, batch: dict, batch_idx: int):
@@ -197,66 +205,80 @@ class BaseModel(lt.LightningModule):
         # print(f"Validation step {batch_idx} started, {batch['genotypes'].shape}")
         b_pred = self.agg_model(batch)
         y_pred = self(batch)  # tensor of shape [n_samples, n_phenotypes]
-        y_true = batch["phenotypes"] # tensor of shape [n_samples, n_phenotypes]
-        phenotype_mask = batch["phenotype_mask"] # tensor of shape [n_samples, n_phenotypes]
+        y_true = batch["phenotypes"]  # tensor of shape [n_samples, n_phenotypes]
+        phenotype_mask = batch[
+            "phenotype_mask"
+        ]  # tensor of shape [n_samples, n_phenotypes]
 
-        self.validation_step_outputs.append({
-            "y_pred": y_pred,
-            "b_pred": b_pred,
-            "y_true": y_true,
-            "phenotype_mask": phenotype_mask,
-        })
-
+        self.validation_step_outputs.append(
+            {
+                "y_pred": y_pred,
+                "b_pred": b_pred,
+                "y_true": y_true,
+                "phenotype_mask": phenotype_mask,
+            }
+        )
 
     def on_validation_epoch_end(self):
         """
         Evaluate accumulated phenotype predictions at the end of the validation epoch,
         adapted for stacked y_pred [n_samples, n_phenotypes] and vmap-based metrics.
         """
-        all_y_pred = torch.cat([batch["y_pred"] for batch in self.validation_step_outputs], dim=0) # Concatenate along sample dimension
-        all_y_true = torch.cat([batch["y_true"] for batch in self.validation_step_outputs], dim=0)
-        all_phenotype_mask = torch.cat([batch["phenotype_mask"] for batch in self.validation_step_outputs], dim=0)
+        all_y_pred = torch.cat(
+            [batch["y_pred"] for batch in self.validation_step_outputs], dim=0
+        )  # Concatenate along sample dimension
+        all_y_true = torch.cat(
+            [batch["y_true"] for batch in self.validation_step_outputs], dim=0
+        )
+        all_phenotype_mask = torch.cat(
+            [batch["phenotype_mask"] for batch in self.validation_step_outputs], dim=0
+        )
 
-        all_b_pred = torch.cat([batch["b_pred"] for batch in self.validation_step_outputs], dim=0) # Concatenate along sample dimension
+        all_b_pred = torch.cat(
+            [batch["b_pred"] for batch in self.validation_step_outputs], dim=0
+        )  # Concatenate along sample dimension
         self.validation_step_outputs.clear()
 
         results = dict()
         for name, fn in self.metric_fns.items():
             # Define vmap-compatible metric function (same as in training_step)
-            def metric_fn_single_phenotype_column(preds_pheno_col, true_pheno_col, mask_pheno_col):
+            def metric_fn_single_phenotype_column(
+                preds_pheno_col, true_pheno_col, mask_pheno_col
+            ):
                 masked_true_pheno = torch.nan_to_num(true_pheno_col, nan=0.0)
-                masked_preds_pheno = preds_pheno_col*mask_pheno_col
+                masked_preds_pheno = preds_pheno_col * mask_pheno_col
 
                 if masked_true_pheno.numel() > 0:
-                    unreduced_loss = fn(masked_preds_pheno, masked_true_pheno) # Apply mask to fn inputs
+                    unreduced_loss = fn(
+                        masked_preds_pheno, masked_true_pheno
+                    )  # Apply mask to fn inputs
                     return unreduced_loss.sum() / mask_pheno_col.sum()
                 else:
                     return torch.tensor(np.inf, device=true_pheno_col.device)
 
-
-            vectorized_metric_fn = torch.vmap(metric_fn_single_phenotype_column, in_dims=(1, 1, 1), out_dims=0)
-            metric_values = vectorized_metric_fn(all_y_pred, all_y_true, all_phenotype_mask) # Shape (n_phenos,)
+            vectorized_metric_fn = torch.vmap(
+                metric_fn_single_phenotype_column, in_dims=(1, 1, 1), out_dims=0
+            )
+            metric_values = vectorized_metric_fn(
+                all_y_pred, all_y_true, all_phenotype_mask
+            )  # Shape (n_phenos,)
 
             results[name] = torch.mean(metric_values)
             self.log(f"val_{name}", results[name])
 
         all_corrs = []
         for i, p in enumerate(self.phenotypes):
-            this_b = all_b_pred[:, self.training_regions_mask[i]][all_phenotype_mask[:,i]]
+            this_b = all_b_pred[:, self.training_regions_mask[i]][
+                all_phenotype_mask[:, i]
+            ]
 
-            this_y = all_y_true[:, i][all_phenotype_mask[:,i]]
+            this_y = all_y_true[:, i][all_phenotype_mask[:, i]]
             stacked_tensors = torch.cat([this_b, this_y.unsqueeze(1)], dim=1)
             full_corr_matrix = torch.corrcoef(stacked_tensors.T)
             corrs = torch.abs(full_corr_matrix[:-1, -1])
             all_corrs.append(corrs)
-        corr_dict = dict(zip(self.phenotypes, all_corrs))
-        model_path = self.trainer.checkpoint_callback.dirpath
-        # if not os.path.exists(model_path):
-        #     os.makedirs(model_path, exist_ok=True)
-        # with open(f"{model_path}/val_correlation{self.current_epoch}.pkl", "wb") as f:
-        #     pickle.dump(corr_dict, f)
         all_corrs = torch.cat(all_corrs)
-        
+
         name = "avg_correlation"
         results[name] = all_corrs.mean(dim=0)
         self.log(f"val_{name}", results[name])
@@ -265,7 +287,6 @@ class BaseModel(lt.LightningModule):
         if torch.isnan(loss):
             logger.debug("NaNs found in validation loss")
 
-        previous_best = self.best_objective
         self.best_objective = self.objective_operation(
             self.best_objective, results[self.hparams.metrics["objective"]].item()
         )
@@ -378,24 +399,26 @@ class DeepSetAgg(lt.LightningModule):
         self.use_sigmoid = use_sigmoid
         self.reverse = reverse
         self.use_skip_connection = use_skip_connection
-        # if isinstance(use_batchnorm, dict): 
+        # if isinstance(use_batchnorm, dict):
         #     # todo change this! the type of use_batchnorm shouldn't be variable (dict or bool)
         #     affine = use_batchnorm.get("affine", True)
         #     use_batchnorm = True
         # else:
         use_batchnorm = bool(use_batchnorm)
-            # affine = True
+        # affine = True
         # setup of Phi
         phi_input_dim = n_annotations
-        
+
         self.phi_layers = nn.ModuleList()
-        for l in range(phi_layers):
-            layer = nn.ModuleDict({
-                "linear": nn.Linear(phi_input_dim, phi_hidden_dim),
-                "activation": self.activation,
-            })
+        for i in range(phi_layers):
+            layer = nn.ModuleDict(
+                {
+                    "linear": nn.Linear(phi_input_dim, phi_hidden_dim),
+                    "activation": self.activation,
+                }
+            )
             if use_batchnorm:
-                layer["batchnorm"] = nn.BatchNorm1d(phi_hidden_dim)#, affine=affine)
+                layer["batchnorm"] = nn.BatchNorm1d(phi_hidden_dim)  # , affine=affine)
             if (dropout is not None) & (dropout > 0):
                 layer["dropout"] = nn.Dropout(p=dropout)
             self.phi_layers.append(layer)
@@ -409,18 +432,20 @@ class DeepSetAgg(lt.LightningModule):
         # setup of Rho
         rho_input_dim = phi_hidden_dim
         self.rho_layers = nn.ModuleList()
-        for l in range(rho_layers - 1):
-            layer = nn.ModuleDict({
-                "linear": nn.Linear(rho_input_dim, rho_hidden_dim),
-                "activation": self.activation,
-            })
+        for i in range(rho_layers - 1):
+            layer = nn.ModuleDict(
+                {
+                    "linear": nn.Linear(rho_input_dim, rho_hidden_dim),
+                    "activation": self.activation,
+                }
+            )
             # if use_batchnorm:
             #     layer["batchnorm"] = nn.BatchNorm1d(rho_hidden_dim)
             if dropout is not None:
                 layer["dropout"] = nn.Dropout(p=dropout)
             self.rho_layers.append(layer)
             rho_input_dim = rho_hidden_dim
-    
+
         # Final Rho output layer
         self.rho_output = nn.Linear(rho_input_dim, self.output_dim)
 
@@ -478,7 +503,6 @@ class DeepSetAgg(lt.LightningModule):
                 )  # samples x genes x phi_latent
             else:
                 x = torch.einsum(
-                    
                     "ij,jk->ijk", batch["genotypes"].T, x
                 )  # samples x variants x phi_latent
                 # x = torch.einsum(
@@ -516,7 +540,6 @@ class DeepSetAgg(lt.LightningModule):
             x = layer["activation"](x)
             if (x.shape == residual.shape) and self.use_skip_connection:
                 x = x + residual
-
 
         x = self.rho_output(x).squeeze(dim=2)
         # x = self.rho(x).squeeze(dim=2)  # samples x genes
@@ -579,7 +602,7 @@ class DeepSet(BaseModel):
         # n_phenotypes: int,
         # gene_covariatephenotype_mask: Optional[torch.Tensor] = None,
         # training_regions: Optional[Dict[str, np.ndarray]],
-        # regions: List,#newly added 
+        # regions: List,#newly added
         agg_model: Optional[nn.Module] = None,
         # use_sigmoid: bool = False,
         reverse: bool = False,
@@ -613,21 +636,24 @@ class DeepSet(BaseModel):
             n_annotations,
             n_covariates,
             n_genes,
-            # training_regions,  # n_phenotypes, 
-            # regions,           
+            # training_regions,  # n_phenotypes,
+            # regions,
             **kwargs,
         )
-    
+
         logger.info("Initializing DeepSet model with parameters:")
         pprint(self.hparams)
-        self.n_covariates = n_covariates
+        if n_covariates > 0:
+            raise NotImplementedError(
+                "Covariate handling is currently not implemented. Regress out all covariates"
+            )
         activation = get_hparam(self, "activation", "LeakyReLU")
         pool = get_hparam(self, "pool", "sum")
         dropout = get_hparam(self, "dropout", None)
         use_sigmoid = get_hparam(self, "use_sigmoid", False)
         use_skip_connection = get_hparam(self, "use_skip_connection", False)
         use_batchnorm = get_hparam(self, "use_batchnorm", False)
-        logger.info(f'Using skip connection: {use_skip_connection}')
+        logger.info(f"Using skip connection: {use_skip_connection}")
 
         # self.agg_model compresses a batch
         # from: samples x genes x annotations x variants
@@ -638,9 +664,9 @@ class DeepSet(BaseModel):
             self.agg_model = DeepSetAgg(
                 self.hparams.n_annotations,
                 self.hparams.phi_layers,
-                self.hparams.phi_hidden_dim, 
+                self.hparams.phi_hidden_dim,
                 self.hparams.rho_layers,
-                self.hparams.rho_hidden_dim, 
+                self.hparams.rho_hidden_dim,
                 activation,
                 pool,
                 dropout=dropout,
@@ -654,36 +680,45 @@ class DeepSet(BaseModel):
         # to: samples x (genes + covariates)
 
         self.gene_pheno = nn.ModuleDict(
-                {
-                    pheno: nn.Linear(n_covariates + self.hparams.n_genes[pheno], 1)
-                    for pheno in self.hparams.n_genes.keys()
-                }
-            )
+            {
+                pheno: nn.Linear(self.hparams.n_genes[pheno], 1)
+                for pheno in self.hparams.n_genes.keys()
+            }
+        )
 
-
-    def set_training_regions(self, regions, training_regions, betas:dict = None, fix_betas:bool = False):
-        # set training regions: 
+    # TODO should we just make this part of the init function?
+    def set_training_regions(
+        self,
+        regions,
+        training_regions,
+        betas: dict = None,
+        fix_betas: bool = False,
+        freeze_betas_for_epochs: int = float("inf"),
+    ):
+        # set training regions:
         if training_regions is not None:
             self.phenotypes = list(training_regions.keys())
 
-            self.training_regions_mask = [np.isin(regions, this_training_regions) for this_training_regions in training_regions.values()]
+            self.training_regions_mask = [
+                np.isin(regions, this_training_regions)
+                for this_training_regions in training_regions.values()
+            ]
             if betas is not None:
-                self.gene_pheno = nn.ModuleDict(
-                    {
-                        pheno: nn.Linear(self.hparams.n_genes[pheno], 1)
-                        for pheno in self.hparams.n_genes.keys()
-                    }
-                )
+                with torch.no_grad():
+                    for pheno, linear in self.gene_pheno.items():
+                        linear.weight.data.copy_(
+                            torch.from_numpy(betas[pheno]).float().unsqueeze(0)
+                        )
+                        linear.bias.fill_(0.0)
                 if fix_betas:
                     for linear in self.gene_pheno.values():
                         for param in linear.parameters():
                             param.requires_grad = False
-                    # import ipdb; ipdb.set_trace()
-                    with torch.no_grad():
-                        for pheno, linear in self.gene_pheno.items():
-                            linear.weight.data.copy_(torch.from_numpy(betas[pheno]).float().unsqueeze(0))
-                            linear.bias.fill_(0.0)    # Example: set bias to 0
-
+                        self._betas_currently_frozen = True
+                    self.freeze_betas_for_epochs = freeze_betas_for_epochs
+                    logger.info(
+                        f"Freezing betas for {self.freeze_betas_for_epochs} epochs"
+                    )
 
     def forward(self, batch) -> Union[torch.Tensor, Dict[str, torch.Tensor]]:
         """
@@ -714,9 +749,11 @@ class DeepSet(BaseModel):
                     torch.cat(
                         (
                             # batch["covariates"],  # [batch["phenotype_mask"][:,i]],
-                            x[:, self.training_regions_mask[i]], # [batch["phenotype_mask"][:,i]]))
+                            x[
+                                :, self.training_regions_mask[i]
+                            ],  # [batch["phenotype_mask"][:,i]]))
                         ),
-                        dim=1,  
+                        dim=1,
                     )
                 )
                 for i in range(len(self.phenotypes))
@@ -727,60 +764,70 @@ class DeepSet(BaseModel):
 
         return result
 
-    def forward_reference(
-        self, batch, training_regions: Dict[str, np.ndarray]
-    ) -> Union[torch.Tensor, Dict[str, torch.Tensor]]:
-        """
-        Forward pass through the model - reference implementation.
+    # def forward_reference(
+    #     self, batch, training_regions: Dict[str, np.ndarray]
+    # ) -> Union[torch.Tensor, Dict[str, torch.Tensor]]:
+    #     """
+    #     Forward pass through the model - reference implementation.
 
-        :param batch: Dictionary of phenotypes, each containing the following keys:
-            - indices (tensor): Indices for the underlying dataframe.
-            - covariates (tensor): Covariates of samples, e.g., age. Content: samples x covariates.
-            - rare_variant_annotations (tensor): Annotated genomic variants. Content: samples x genes x annotations x variants.
-            - y (tensor): Actual phenotypes (ground truth data).
-        :type batch: dict
+    #     :param batch: Dictionary of phenotypes, each containing the following keys:
+    #         - indices (tensor): Indices for the underlying dataframe.
+    #         - covariates (tensor): Covariates of samples, e.g., age. Content: samples x covariates.
+    #         - rare_variant_annotations (tensor): Annotated genomic variants. Content: samples x genes x annotations x variants.
+    #         - y (tensor): Actual phenotypes (ground truth data).
+    #     :type batch: dict
 
-        :returns: Dictionary containing predicted phenotypes
-        :rtype: dict
-        """
-        assert batch["regions"] == np.concatenate(list(training_regions.values()))
-        assert len(batch["regions"]) == len(batch["region_widths"])
-        assert len(batch["region_widths"]) == len(training_regions)
-        assert [
-            x == len(y)
-            for x, y in zip(batch["region_widths"], training_regions.values())
-        ]
+    #     :returns: Dictionary containing predicted phenotypes
+    #     :rtype: dict
+    #     """
+    #     assert batch["regions"] == np.concatenate(list(training_regions.values()))
+    #     assert len(batch["regions"]) == len(batch["region_widths"])
+    #     assert len(batch["region_widths"]) == len(training_regions)
+    #     assert [
+    #         x == len(y)f
+    #         for x, y in zip(batch["region_widths"], training_regions.values())
+    #     ]
 
-        genotypes_by_gene = torch.split(
-            batch["genotypes"], batch["region_widths"], dim=0
-        )
-        annotations_by_gene = torch.split(
-            batch["annotations"], batch["region_widths"], dim=0
-        )
-        gene_scores = torch.cat(
-            [
-                self.agg_model.forward_single_gene_reference(g, a)
-                for g, a in zip(genotypes_by_gene, annotations_by_gene)
-            ]
-        )
+    #     genotypes_by_gene = torch.split(
+    #         batch["genotypes"], batch["region_widths"], dim=0
+    #     )
+    #     annotations_by_gene = torch.split(
+    #         batch["annotations"], batch["region_widths"], dim=0
+    #     )
+    #     gene_scores = torch.cat(
+    #         [
+    #             self.agg_model.forward_single_gene_reference(g, a)
+    #             for g, a in zip(genotypes_by_gene, annotations_by_gene)
+    #         ]
+    #     )
 
-        if not self.hparams.agg_only:
-            # TODO: Split gene_scores, compute for each phenotype
+    #     if not self.hparams.agg_only:
+    #         # TODO: Split gene_scores, compute for each phenotype
 
-            x_regions = torch.split(x, self.training_region_splits, dim=1)
-            result = torch.cat(
-                [
-                    self.gene_pheno[self.phenotypes[i]](
-                        torch.cat((batch["covariates"], x_regions[i]), dim=1)
-                    )
-                    for i in range(len(self.phenotypes))
-                ],
-                dim=1,
-            )
-        else:
-            result = x
+    #         x_regions = torch.split(x, self.training_region_splits, dim=1)
+    #         result = torch.cat(
+    #             [
+    #                 self.gene_pheno[self.phenotypes[i]](
+    #                     torch.cat((batch["covariates"], x_regions[i]), dim=1)
+    #                 )
+    #                 for i in range(len(self.phenotypes))
+    #             ],
+    #             dim=1,
+    #         )
+    #     else:
+    #         result = x
 
-        return result
+    #     return result
+
+    def on_train_epoch_start(self):
+        # Unfreeze when we reach the target epoch
+        if (
+            self._betas_currently_frozen
+            and self.current_epoch >= self.freeze_betas_for_epochs
+        ):
+            logger.info("unfreezing betas")
+            for p in self.gene_pheno.parameters():
+                p.requires_grad = True
 
 
 class LinearAgg(lt.LightningModule):
@@ -808,7 +855,6 @@ class LinearAgg(lt.LightningModule):
         self.output_dim = output_dim
         self.pool = pool
 
-        input_dim = n_annotations
         self.linear = nn.Linear(n_annotations, self.output_dim)
         self.reverse = reverse
 
@@ -909,7 +955,6 @@ class TwoLayer(BaseModel):
                 for pheno in self.hparams.phenotypes
             }
         )
-        
 
     def forward(self, batch):
         """
