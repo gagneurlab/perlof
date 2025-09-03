@@ -122,6 +122,7 @@ class BaseModel(lt.LightningModule):
         optimizer = optimizer_class(
             self.parameters(), **optimizer_config.get("config", {})
         )
+        logger.info(f"Using optimizer: {optimizer}")
 
         lrsched_config = optimizer_config.get("lr_scheduler", None)
         if lrsched_config is not None:
@@ -148,6 +149,7 @@ class BaseModel(lt.LightningModule):
         """
 
         y_pred = self(batch)  # tensor of shape [n_samples, n_phenotypes]
+        # b_pred = self.agg_model(batch)
         results = dict()
         y_true = batch[
             "phenotypes"
@@ -191,6 +193,26 @@ class BaseModel(lt.LightningModule):
             results[name] = torch.mean(metric_values)
             self.log(f"train_{name}", results[name])
 
+        ## correlation loss doesn't seem to work so commenting it out to save time
+        # all_corrs = []
+        # # TODO think about normalization
+        # b_pred = (b_pred - b_pred.mean(0, keepdim=True)) / (b_pred.std(0, keepdim=True) + 1e-6)
+        # for i, p in enumerate(self.phenotypes):
+        #     this_b = b_pred[:, self.training_regions_mask[i]][
+        #         batch['phenotype_mask'][:, i]
+        #     ]
+        #     this_y = y_true[:, i][batch['phenotype_mask'][:, i]]
+        #     stacked_tensors = torch.cat([this_b, this_y.unsqueeze(1)], dim=1)
+        #     full_corr_matrix = torch.corrcoef(stacked_tensors.T)
+        #     corrs = full_corr_matrix[:-1, -1]
+        #     corrs = corrs**2
+        #     # corrs = torch.abs(full_corr_matrix[:-1, -1])
+        #     all_corrs.append(corrs)
+        # all_corrs = torch.cat(all_corrs)
+
+        # name = "avg_correlation"
+        # results[name] = all_corrs.mean(dim=0) #TODO make correlation negative or change adam direction
+        # self.log(f"train_{name}", results[name])
         loss = results[self.hparams.metrics["loss"]]
         if torch.isnan(loss):
             logger.debug("NaNs found in training loss")
@@ -271,7 +293,6 @@ class BaseModel(lt.LightningModule):
             this_b = all_b_pred[:, self.training_regions_mask[i]][
                 all_phenotype_mask[:, i]
             ]
-
             this_y = all_y_true[:, i][all_phenotype_mask[:, i]]
             stacked_tensors = torch.cat([this_b, this_y.unsqueeze(1)], dim=1)
             full_corr_matrix = torch.corrcoef(stacked_tensors.T)
@@ -282,7 +303,6 @@ class BaseModel(lt.LightningModule):
         name = "avg_correlation"
         results[name] = all_corrs.mean(dim=0)
         self.log(f"val_{name}", results[name])
-
         loss = results[self.hparams.metrics["loss"]]
         if torch.isnan(loss):
             logger.debug("NaNs found in validation loss")
@@ -703,6 +723,7 @@ class DeepSet(BaseModel):
                 np.isin(regions, this_training_regions)
                 for this_training_regions in training_regions.values()
             ]
+            self._betas_currently_frozen = False
             if betas is not None:
                 with torch.no_grad():
                     for pheno, linear in self.gene_pheno.items():
@@ -828,6 +849,7 @@ class DeepSet(BaseModel):
             logger.info("unfreezing betas")
             for p in self.gene_pheno.parameters():
                 p.requires_grad = True
+            self._betas_currently_frozen = False
 
 
 class LinearAgg(lt.LightningModule):
