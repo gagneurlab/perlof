@@ -147,8 +147,19 @@ class BaseModel(lt.LightningModule):
         Training step using torch.vmap for vectorized phenotype metric calculation,
         optimized for stacked y_pred, y_true, and phenotype_mask of shape [n_samples, n_phenotypes].
         """
+        # if torch.cuda.is_available():
+        #         mem_before_forward = torch.cuda.memory_allocated()
+        #         mem_before_reserved = torch.cuda.memory_reserved()
+        #         print(f"Memory all train step start: {mem_before_forward / (1024**3)} GB")
+        #         print(f"Memory reserved all train step start: {mem_before_reserved / (1024**3)} GB")
 
         y_pred = self(batch)  # tensor of shape [n_samples, n_phenotypes]
+        # if torch.cuda.is_available():
+        #         mem_before_forward = torch.cuda.memory_allocated()
+        #         mem_before_reserved = torch.cuda.memory_reserved()
+        #         print(f"Memory all train step done: {mem_before_forward / (1024**3)} GB")
+        #         print(f"Memory reserved all train step done: {mem_before_reserved / (1024**3)} GB")
+        # import ipdb;ipdb.set_trace()
         # b_pred = self.agg_model(batch)
         results = dict()
         y_true = batch[
@@ -755,6 +766,7 @@ class DeepSet(BaseModel):
         :returns: Dictionary containing predicted phenotypes
         :rtype: dict
         """
+
         x = self.agg_model(
             batch
             # batch["genotypes"],  # samples x variants
