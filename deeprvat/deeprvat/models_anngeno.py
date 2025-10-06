@@ -450,8 +450,9 @@ class DeepSetAgg(lt.LightningModule):
             )
             if use_batchnorm:
                 layer["batchnorm"] = nn.BatchNorm1d(phi_hidden_dim)  # , affine=affine)
-            if (dropout is not None) & (dropout > 0):
-                layer["dropout"] = nn.Dropout(p=dropout)
+            if dropout is not None:
+                if dropout > 0:
+                    layer["dropout"] = nn.Dropout(p=dropout)
             self.phi_layers.append(layer)
             phi_input_dim = phi_hidden_dim  # update for next layer
 
@@ -674,10 +675,10 @@ class DeepSet(BaseModel):
 
         logger.info("Initializing DeepSet model with parameters:")
         pprint(self.hparams)
-        if n_covariates > 0:
-            raise NotImplementedError(
-                "Covariate handling is currently not implemented. Regress out all covariates"
-            )
+        # if n_covariates > 0:
+        #     raise NotImplementedError(
+        #         "Covariate handling is currently not implemented. Regress out all covariates"
+        #     )
         activation = get_hparam(self, "activation", "LeakyReLU")
         pool = get_hparam(self, "pool", "sum")
         dropout = get_hparam(self, "dropout", None)
