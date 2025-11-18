@@ -1,0 +1,489 @@
+anngeno_dir: ${PERLOF_DATA}/project/deeprvat_wgs/input_data/annotations/genebass_1e6_metadata_only.ag
+annotation_specs:
+  # chrom:
+  #   - 0
+  # pos:
+  #   - 0
+  # id:
+  #   - 0
+  # ref:
+  #   - 0
+  # alt:
+  #   - 0
+  # qual:
+  #   - 0
+  # filter:
+  #   - 0
+  # info:
+  #   - 0
+  # location:
+  #   - 0
+  # allele:
+  #   - 0
+  # gene:
+  #   - 0
+  # feature:
+  #   - 0
+  # feature_type:
+  #   - 0
+  # consequence:
+  #   - 0
+  # cdna_position:
+  #   - 0
+  # cds_position:
+  #   - 0
+  # protein_position:
+  #   - 0
+  # amino_acids:
+  #   - 0
+  # codons:
+  #   - 0
+  # existing_variation:
+  #   - 0
+  # impact:
+  #   - 0
+  # distance:
+  #   - 0
+  # strand:
+  #   - 0
+  # flags:
+  #   - 0
+  # biotype:
+  #   - 0
+  # canonical:
+  #   - 0
+  # ensp:
+  #   - 0
+  sift:
+    - 1
+  polyphen:
+    - 0
+  # gnomade_af:
+  #   - 0
+  # gnomade_afr_af:
+  #   - 0
+  # gnomade_amr_af:
+  #   - 0
+  # gnomade_asj_af:
+  #   - 0
+  # gnomade_eas_af:
+  #   - 0
+  # gnomade_fin_af:
+  #   - 0
+  # gnomade_mid_af:
+  #   - 0
+  # gnomade_nfe_af:
+  #   - 0
+  # gnomade_remaining_af:
+  #   - 0
+  # gnomade_sas_af:
+  #   - 0
+  # gnomadg_af:
+  #   - 0
+  # gnomadg_afr_af:
+  #   - 0
+  # gnomadg_ami_af:
+  #   - 0
+  # gnomadg_amr_af:
+  #   - 0
+  # gnomadg_asj_af:
+  #   - 0
+  # gnomadg_eas_af:
+  #   - 0
+  # gnomadg_fin_af:
+  #   - 0
+  # gnomadg_mid_af:
+  #   - 0
+  # gnomadg_nfe_af:
+  #   - 0
+  # gnomadg_remaining_af:
+  #   - 0
+  # gnomadg_sas_af:
+  #   - 0
+  # clin_sig:
+  #   - 0
+  # somatic:
+  #   - 0
+  # pheno:
+  #   - 0
+  # check_ref:
+  #   - 0
+  cadd_phred: #TODO
+    - 0
+  cadd_raw:
+    - 0.28051 #Median
+  # am_class:
+  #   - 0
+  am_pathogenicity:
+    - 0
+  spliceai_pred:
+    - 0
+  # lof:
+  #   - 0
+  # lof_filter:
+  #   - 0
+  # lof_flags:
+  #   - 0
+  # lof_info:
+  #   - 0
+  # existing_inframe_oorfs:
+  #   - 0
+  # existing_outofframe_oorfs:
+  #   - 0
+  # existing_uorfs:
+  #   - 0
+  five_prime_utr_variant_annotation:
+    - 0
+  five_prime_utr_variant_consequence:
+    - 0
+  consequence_3_prime_utr_variant:
+    - 0
+  consequence_5_prime_utr_variant:
+    - 0
+  consequence_coding_sequence_variant:
+    - 0
+  consequence_downstream_gene_variant:
+    - 0
+  consequence_frameshift_variant:
+    - 0
+  consequence_incomplete_terminal_codon_variant:
+    - 0
+  consequence_inframe_deletion:
+    - 0
+  consequence_inframe_insertion:
+    - 0
+  consequence_intron_variant:
+    - 0
+  consequence_missense_variant:
+    - 0
+  consequence_protein_altering_variant:
+    - 0
+  consequence_splice_acceptor_variant:
+    - 0
+  consequence_splice_donor_5th_base_variant:
+    - 0
+  consequence_splice_donor_region_variant:
+    - 0
+  consequence_splice_donor_variant:
+    - 0
+  consequence_splice_polypyrimidine_tract_variant:
+    - 0
+  consequence_splice_region_variant:
+    - 0
+  consequence_start_lost:
+    - 0
+  consequence_start_retained_variant:
+    - 0
+  consequence_stop_gained:
+    - 0
+  consequence_stop_lost:
+    - 0
+  consequence_stop_retained_variant:
+    - 0
+  consequence_synonymous_variant:
+    - 0
+  consequence_upstream_gene_variant:
+    - 0
+  loftee_hc:
+    - 0
+  loftee_hc_is_nan:
+    - 0
+  loftee_lc:
+    - 0
+  loftee_lc_is_nan:
+    - 0
+  relative_cds_position:
+    - 0
+  next_in_frame_relative:
+    - 0
+  spliceai_delta_score:
+    - 0
+  pangolin_score:
+    - 0
+  delta_score:
+    - 0
+  absplice_dna_max:
+    - 0
+  absplice2_max:
+    - 0
+  five_prime_utr_variant_consequence_uaug_gained:
+    - 0
+  five_prime_utr_variant_consequence_uaug_lost:
+    - 0
+  five_prime_utr_variant_consequence_uframeshift:
+    - 0
+  five_prime_utr_variant_consequence_ustop_gained:
+    - 0
+  five_prime_utr_variant_consequence_ustop_lost:
+    - 0
+  variant_length:
+    - 0 # will anyways not be missing
+  gpn_score: #median across all precomputed scores
+    - -1.41
+  promoterai:
+    - 0
+  score_pai3d:
+    - 0
+  abexp_adipose_subcutaneous:
+    - 0
+  abexp_adipose_visceral__omentum:
+    - 0
+  abexp_adrenal_gland:
+    - 0
+  abexp_artery_aorta:
+    - 0
+  abexp_artery_coronary:
+    - 0
+  abexp_artery_tibial:
+    - 0
+  abexp_brain_amygdala:
+    - 0
+  abexp_brain_anterior_cingulate_cortex__ba24:
+    - 0
+  abexp_brain_caudate__basal_ganglia:
+    - 0
+  abexp_brain_cerebellar_hemisphere:
+    - 0
+  abexp_brain_cerebellum:
+    - 0
+  abexp_brain_cortex:
+    - 0
+  abexp_brain_frontal_cortex__ba9:
+    - 0
+  abexp_brain_hippocampus:
+    - 0
+  abexp_brain_hypothalamus:
+    - 0
+  abexp_brain_nucleus_accumbens__basal_ganglia:
+    - 0
+  abexp_brain_putamen__basal_ganglia:
+    - 0
+  abexp_brain_spinal_cord__cervical_c-1:
+    - 0
+  abexp_brain_substantia_nigra:
+    - 0
+  abexp_breast_mammary_tissue:
+    - 0
+  abexp_cells_cultured_fibroblasts:
+    - 0
+  abexp_cells_ebv-transformed_lymphocytes:
+    - 0
+  abexp_colon_sigmoid:
+    - 0
+  abexp_colon_transverse:
+    - 0
+  abexp_esophagus_gastroesophageal_junction:
+    - 0
+  abexp_esophagus_mucosa:
+    - 0
+  abexp_esophagus_muscularis:
+    - 0
+  abexp_heart_atrial_appendage:
+    - 0
+  abexp_heart_left_ventricle:
+    - 0
+  abexp_kidney_cortex:
+    - 0
+  abexp_liver:
+    - 0
+  abexp_lung:
+    - 0
+  abexp_minor_salivary_gland:
+    - 0
+  abexp_muscle_skeletal:
+    - 0
+  abexp_nerve_tibial:
+    - 0
+  abexp_ovary:
+    - 0
+  abexp_pancreas:
+    - 0
+  abexp_pituitary:
+    - 0
+  abexp_prostate:
+    - 0
+  abexp_skin_not_sun_exposed__suprapubic:
+    - 0
+  abexp_skin_sun_exposed__lower_leg:
+    - 0
+  abexp_small_intestine_terminal_ileum:
+    - 0
+  abexp_spleen:
+    - 0
+  abexp_stomach:
+    - 0
+  abexp_testis:
+    - 0
+  abexp_thyroid:
+    - 0
+  abexp_uterus:
+    - 0
+  abexp_vagina:
+    - 0
+  abexp_whole_blood:
+    - 0
+  abexp_abs_max:
+    - 0
+  gene_length: #remove genes with no length from annotation data frame
+    - 0
+  dist_to_tss:
+    - 0 #checked
+  aparent2:
+    - 0 #checked
+  cdspos: #Do not use in DeepRVAT!
+    - 0 #checked
+  cpg:
+    - 0 #checked
+  dst2splice:
+    - 0 #checked
+  esmscoreframeshift:
+    - 0 #checked
+  esmscoreinframe:
+    - 0 #checked
+  esmscoremissense:
+    - 0 #checked
+  gc:
+    - 0 #checked, not missing for anything
+  gerpn:
+    - 0.291 #median across cadd precomputed, missing for almost no variant
+  # gerprs:
+  #   - 0
+  # gerprspval:
+  # - 0
+  gerps:
+    - 0.116 #median across cadd precomputed, missing for almost no variant
+  grantham:
+    - 0 #checked, is for AA chemical distance, higher = worse
+  remapoverlapcl:
+    - 0 #checked, is overlap of tfs
+  remapoverlaptf:
+    - 0 #checked, is overlap of tfs
+  roulette-ar:
+    - 0 #missing for  96% percent of the variants, set to 0
+  roulette-mr:
+    - 0.041 #median across cadd precomputed, missing for 7%
+  zoopriphylop: #median across cadd precomputed, missing for almost no variant
+    - 0.016
+  # zoorocc: Don't use, mostly missing and hard to impute
+  #   - 0
+  zoouce: #ultra conserved elements
+    - 0
+  zooverphylop:
+    - 0.133 #median across cadd precomputed, missing for almost no variant
+  bstatistic:
+    - 850 #median across cadd precomputed, missing for almost no variant
+  cdnapos: #Do not use in DeepRVAT!
+    - 0
+  dbscsnv-ada_score:
+    - 0 #checked
+  dbscsnv-rf_score:
+    - 0 #checked
+  mamphcons:
+    - 0.002 #median across cadd precomputed, missing for almost no variant
+  mamphylop:
+    - 0.129
+  mindisttse:
+    - 0 # checked  (not-null anywhere)
+  mindisttss:
+    - 0 # checked (not-null anywhere)
+  mirsvr-aln:
+    - 0 # checked, too many missing
+  mirsvr-e:
+    - 0 # checked, too many missing
+  mirsvr-score:
+    - 0 # checked, too many missing
+  motifdist:
+    - 0 # checked
+  motifecount:
+    - 0 # checked
+  motifehipos:
+    - 0 # checked
+  motifescorechng:
+    - 0 # checked
+  priphcons:
+    - 0.045 #median across cadd precomputed, missing for almost no variant
+  priphylop:
+    - 0.295 #median across cadd precomputed, missing for almost no variant
+  relcdspos:
+    - 1 #checked
+  relprotpos:
+    - 1 #checked
+  relcdnapos:
+    - 1 #checked
+  toverlapmotifs:
+    - 0 #checked
+  targetscan:
+    - 0 #checked
+  verphcons:
+    - 0.002 #median across cadd precomputed, missing for almost no variant
+  verphylop:
+    - 0.129 #median across cadd precomputed, missing for almost no variant
+  # domain:
+  #   - 0
+  # ensembleregulatoryfeature:
+  #   - 0
+
+deeprvat_base_cols:
+  - chrom
+  - pos
+  - id
+  - ref
+  - alt
+  - region
+  - ukb_af
+  - ukb_maf
+  - gnomade_af
+
+gene_filters:
+  biotypes:
+    - protein_coding
+  genes_to_keep_file: ${PERLOF_DATA}/project/deeprvat/wgs_preprocessing_rap/annotation/rerun/genebass_sig_genes_p1e06.parquet
+
+cadd_columns:
+  - Aparent2
+  - CDSpos
+  - CpG
+  - Dst2Splice
+  - EsmScoreFrameshift
+  - EsmScoreInFrame
+  - EsmScoreMissense
+  - GC
+  - GerpN
+  - GerpRS
+  - GerpRSpval
+  - GerpS
+  - Grantham
+  - RemapOverlapCL
+  - RemapOverlapTF
+  - Roulette-AR
+  - Roulette-MR
+  - ZooPriPhyloP
+  - ZooRoCC
+  - ZooUCE
+  - ZooVerPhyloP
+  - bStatistic
+  - cDNApos
+  - dbscSNV-ada_score
+  - dbscSNV-rf_score
+  - mamPhCons
+  - mamPhyloP
+  - minDistTSE
+  - minDistTSS
+  - mirSVR-Aln
+  - mirSVR-E
+  - mirSVR-Score
+  - motifDist
+  - motifECount
+  - motifEHIPos
+  - motifEScoreChng
+  - priPhCons
+  - priPhyloP
+  - relCDSpos
+  - relProtPos
+  - relcDNApos
+  - tOverlapMotifs
+  - targetScan
+  - verPhCons
+  - verPhyloP
+  - Domain
+  - EnsembleRegulatoryFeature
