@@ -260,9 +260,9 @@ deeprvat_base_cols:
   - ref
   - alt
   - region
-  - ukb_af
-  - ukb_maf
-  - gnomade_af
+  # - ukb_af
+  # - ukb_maf
+  # - gnomade_af
 
 gene_filters:
   biotypes:
