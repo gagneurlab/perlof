@@ -1,7 +1,7 @@
 import logging
 import sys
 from pprint import pprint
-from typing import Any, Dict, Optional, Union
+from typing import Any, Optional, Union
 
 import torch
 import torch.nn as nn
@@ -106,17 +106,23 @@ class DeepSetAgg(lt.LightningModule):
         # Final Rho output layer
         self.rho_output = nn.Linear(rho_input_dim, self.output_dim)
 
-    def forward(
-        self,
-        batch: Dict[str, torch.Tensor],
-    ) -> torch.Tensor:
+    def forward(self, batch) -> torch.Tensor:
         """
-        Perform a forward pass through the model.
+        Fully vectorized forward:
+        - φ: per-variant MLP
+        - pooling: sum over variants per (sample, gene)
+        - ρ: per-gene MLP in batch
+        Returns:
+            gene_scores: [S, G] tensor (S = #samples, G = #genes)
         """
-        x_phi = batch[
-            "annotations"
-        ]  # all_unique_variants (x2 for homoz) x n_annotations
-        for i, layer in enumerate(self.phi_layers):
+
+        # ----------------------
+        # 1) φ-network on all variants at once
+        # ----------------------
+        x_phi = batch["annotations"]  # [V, d_in], V = #variants
+        device = x_phi.device
+
+        for layer in self.phi_layers:
             residual = x_phi
             x_phi = layer["linear"](x_phi)
             if "batchnorm" in layer:
@@ -124,44 +130,63 @@ class DeepSetAgg(lt.LightningModule):
             if "dropout" in layer:
                 x_phi = layer["dropout"](x_phi)
             x_phi = layer["activation"](x_phi)
-            if (x_phi.shape == residual.shape) and self.use_skip_connection:
+            if self.use_skip_connection and (x_phi.shape == residual.shape):
                 x_phi = x_phi + residual
-        x = x_phi  # all_unique_variants (x2 for homoz) x d
 
-        region_splits = torch.split(x, batch["region_widths"], dim=0)
-        gene_scores = []
-        for i, region in enumerate(region_splits):
-            sample_splits = torch.split(region, batch["nested_sample_splits"][i], dim=0)
-            if self.pool == "sum":
-                gene_embed = torch.stack(
-                    [torch.sum(split, dim=0, keepdim=True) for split in sample_splits]
-                )
-                # samples_g x phi_latent
+        x = x_phi  # [V, d_phi]
 
-            # check batch norm
-            for layer in self.rho_layers:
-                residual = gene_embed
-                gene_embed = layer["linear"](gene_embed)
-                if "dropout" in layer:
-                    gene_embed = layer["dropout"](gene_embed)
-                gene_embed = layer["activation"](gene_embed)
-                if (gene_embed.shape == residual.shape) and self.use_skip_connection:
-                    gene_embed = gene_embed + residual
+        # ----------------------
+        # 2) Pool variants → (sample, gene) embeddings (sum)
+        # ----------------------
+        # Required: global indices for each variant
+        #   variant_sample_idx: [V] in [0, S-1]
+        #   variant_gene_idx:   [V] in [0, G-1]
+        variant_sample_idx = batch["variant_sample_idx"].to(device).long()  # [V]
+        variant_gene_idx = batch["variant_gene_idx"].to(device).long()  # [V]
 
-            x = self.rho_output(gene_embed).squeeze()  # samples_g x 1
-            gene_scores.append(x)
-        return gene_scores  # List of [samples_g x 1] per gene (length G_total)
+        # Infer dimensions
+        S = batch["phenotypes"].shape[0]  # number of samples
+        G = batch["phenotypes"].shape[1]  # number of genes  (or self.n_genes)
+        V, d_phi = x.shape
 
+        # Flatten (sample, gene) into a single index: flat = sample * G + gene
+        # only for observed pairs
+        flat_idx = variant_sample_idx * G + variant_gene_idx  # [V]
 
-def get_full_score_matrix(batch, gene_scores_list):
-    region_sample_masks = batch["region_sample_masks"]
-    G_total = len(gene_scores_list)
-    device = gene_scores_list[0].device
-    S = batch["phenotypes"].shape[0]
-    all_scores = torch.zeros(S, G_total, device=device, dtype=gene_scores_list[0].dtype)
-    for i in range(G_total):
-        all_scores[region_sample_masks[i], i] = gene_scores_list[i]
-    return all_scores
+        # Allocate pooled embedding for every (sample, gene)
+        gene_sample_embed = x.new_zeros(S * G, d_phi)  # [S*G, d_phi]
+
+        # Sum embeddings of all variants belonging to the same (sample, gene)
+        gene_sample_embed.index_add_(0, flat_idx, x)  # pooled sum
+
+        # # Reshape back to [S, G, d_phi]
+        gene_sample_embed = gene_sample_embed.view(S, G, d_phi)  # [S, G, d_phi]
+
+        # ----------------------
+        # 3) ρ-network over [S, G, d_phi] in batch
+
+        counts = x.new_zeros(S * G)
+        counts.index_add_(0, flat_idx, torch.ones_like(flat_idx, dtype=x.dtype))
+        has_variant = counts.view(S, G) > 0  # boolean mask: True where ≥1 variant
+        # ----------------------
+        h = gene_sample_embed  # [S, G, d_phi]
+
+        for layer in self.rho_layers:
+            residual = h
+            h = layer["linear"](
+                h
+            )  # Linear works on last dim: [..., d_in] -> [..., d_out]
+            if "dropout" in layer:
+                h = layer["dropout"](h)
+            h = layer["activation"](h)
+            if self.use_skip_connection and (h.shape == residual.shape):
+                h = h + residual
+
+        # Final output: per (sample, gene) score
+        gene_scores = self.rho_output(h).squeeze(-1)
+        gene_scores = gene_scores * has_variant
+
+        return gene_scores
 
 
 # --- DeeprSet Class (Integrated) ---
@@ -294,8 +319,8 @@ class DeepSet(lt.LightningModule):
         Validation step adapted for stacked y_pred [n_samples, n_phenotypes].
         """
         # Call the DeepSetAgg model's forward pass
-        gene_scores_list = self.agg_model(batch)
-        all_scores = get_full_score_matrix(batch, gene_scores_list)
+        all_scores = self.agg_model(batch)
+        # all_scores = get_full_score_matrix(batch, gene_scores_list)
 
         y_true = batch["phenotypes"]
         phenotype_mask = batch["phenotype_mask"]
@@ -373,9 +398,9 @@ class DeepSet(lt.LightningModule):
         MSE and Biologically Informed Regularization terms.
         """
 
-        gene_scores_list = self.agg_model(batch)
+        all_scores = self.agg_model(batch)
 
-        all_scores = get_full_score_matrix(batch, gene_scores_list)
+        # all_scores = get_full_score_matrix(batch, gene_scores_list)
 
         phenotype_mask = batch["phenotype_mask"]
         y_true = batch["phenotypes"]
