@@ -180,7 +180,7 @@ class DeepSet(lt.LightningModule):
         stage: str = "train",
         # DeepSet params
         agg_model: Optional[nn.Module] = None,
-        lambda_plof: float = 0,
+        # lambda_plof: float = 0,
         fix_betas: bool = False,
         **kwargs,
     ):
@@ -192,9 +192,7 @@ class DeepSet(lt.LightningModule):
         # --- BaseModel INIT: Hyperparameter Saving & Metric Setup ---
         self.save_hyperparameters(config)
         self.save_hyperparameters(kwargs)
-        self.save_hyperparameters(
-            "n_annotations", "n_genes", "agg_only", "stage", "lambda_plof"
-        )
+        self.save_hyperparameters("n_annotations", "n_genes", "agg_only", "stage")
 
         self.metric_fns = {
             name: METRICS[name](reduction="none")
@@ -212,9 +210,6 @@ class DeepSet(lt.LightningModule):
             raise ValueError("Unknown objective_mode configuration parameter")
 
         self.validation_step_outputs = []
-
-        # Retrieve DeepSet specific parameters
-        self.lambda_plof = lambda_plof
 
         logger.info("Initializing DeepSet model with parameters:")
         pprint(self.hparams)
