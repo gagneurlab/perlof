@@ -91,7 +91,9 @@ class DeepSetAgg(lt.LightningModule):
         # setup of Rho
         rho_input_dim = phi_hidden_dim
         self.rho_layers = nn.ModuleList()
+        print("rho_layers:", rho_layers)
         for i in range(rho_layers - 1):
+            print("Adding rho layer", i)
             layer = nn.ModuleDict(
                 {
                     "linear": nn.Linear(rho_input_dim, rho_hidden_dim),
@@ -145,8 +147,12 @@ class DeepSetAgg(lt.LightningModule):
         variant_gene_idx = batch["variant_gene_idx"].to(device).long()  # [V]
 
         # Infer dimensions
-        S = batch["phenotypes"].shape[0]  # number of samples
-        G = batch["phenotypes"].shape[1]  # number of genes  (or self.n_genes)
+        if "phenotypes" in batch.keys():
+            S = batch["phenotypes"].shape[0]  # number of samples
+            G = batch["phenotypes"].shape[1]  # number of genes  (or self.n_genes)
+        else:
+            S = batch["n_samples"]
+            G = batch["n_genes"]
         V, d_phi = x.shape
 
         # Flatten (sample, gene) into a single index: flat = sample * G + gene
@@ -181,7 +187,6 @@ class DeepSetAgg(lt.LightningModule):
             h = layer["activation"](h)
             if self.use_skip_connection and (h.shape == residual.shape):
                 h = h + residual
-
         # Final output: per (sample, gene) score
         gene_scores = self.rho_output(h).squeeze(-1)
         gene_scores = gene_scores * has_variant
@@ -206,7 +211,7 @@ class DeepSet(lt.LightningModule):
         # DeepSet params
         agg_model: Optional[nn.Module] = None,
         # lambda_plof: float = 0,
-        fix_betas: bool = False,
+        betas=None,
         **kwargs,
     ):
         """
@@ -267,10 +272,10 @@ class DeepSet(lt.LightningModule):
         # Determine total number of genes (G_total)
         total_genes = self.hparams.n_genes
         # 2. Single-Gene Prediction Parameters (Beta_j^(p) and Bias)
-        if fix_betas:
-            self.gene_weights_beta = nn.Parameter(
-                torch.ones(total_genes), requires_grad=False
-            )
+        if betas is not None:
+            logger.info(f"fixing betas: {betas}")
+            assert betas.shape[0] == total_genes
+            self.gene_weights_beta = nn.Parameter(betas, requires_grad=False)
             self.bias_single_gene = nn.Parameter(
                 torch.zeros(total_genes), requires_grad=False
             )
@@ -360,7 +365,10 @@ class DeepSet(lt.LightningModule):
             y_pred = all_scores[:, i][phenotype_mask]
 
             if y_true.numel() < 2:
-                corrs.append(torch.tensor(float("nan"), device=y_true.device))
+                logger.warning(
+                    f"Not enough samples with phenotype for gene index {i} to compute correlation."
+                )
+                # corrs.append(torch.tensor(float("nan"), device=y_true.device))
                 continue
             mat = torch.stack([y_true, y_pred], dim=0)
             corr = torch.corrcoef(mat)[0, 1]
