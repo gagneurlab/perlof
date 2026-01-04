@@ -194,6 +194,141 @@ class DeepSetAgg(lt.LightningModule):
         return gene_scores
 
 
+# --- DeepSetAgg Class (Retained) ---
+class DeepSetAggPhiOnly(lt.LightningModule):
+    """
+    Class containing the gene impairmenDt module (Psi) used for burden computation.
+
+    Variants (annotations) are embedded (Phi), aggregated (Pool), and scored (Rho).
+    """
+
+    def __init__(
+        self,
+        n_annotations: int,
+        phi_layers: int,
+        phi_hidden_dim: int,
+        activation: str,
+        pool: str,
+        output_dim: int = 1,
+        dropout: Optional[float] = None,
+        use_skip_connection: bool = False,
+        use_batchnorm: Union[bool, dict] = False,
+    ):
+        """
+        Initializes the DeepSetAgg module.
+        """
+        super().__init__()
+        logger.info(f"use skip connection: {use_skip_connection}")
+        self.output_dim = output_dim
+        self.activation = getattr(nn, activation)()
+        if dropout is not None:
+            self.dropout = nn.Dropout(p=dropout)
+        self.use_skip_connection = use_skip_connection
+        use_batchnorm = bool(use_batchnorm)
+        # setup of Phi
+        phi_input_dim = n_annotations
+
+        self.phi_layers = nn.ModuleList()
+        for i in range(phi_layers - 1):
+            print("adding phi layer")
+            layer = nn.ModuleDict(
+                {
+                    "linear": nn.Linear(phi_input_dim, phi_hidden_dim),
+                    "activation": self.activation,
+                }
+            )
+            if use_batchnorm:
+                layer["batchnorm"] = nn.BatchNorm1d(phi_hidden_dim)
+            if dropout is not None:
+                if dropout > 0:
+                    layer["dropout"] = nn.Dropout(p=dropout)
+            self.phi_layers.append(layer)
+            phi_input_dim = phi_hidden_dim  # update for next layer
+
+        # setup permutation-invariant aggregation function
+        if pool not in ("sum", "max"):
+            raise ValueError(f"Unknown pooling operation {pool}")
+        print("adding final phi layer")
+        self.phi_output = nn.Linear(phi_input_dim, self.output_dim)
+        print(self.phi_layers)
+
+        self.pool = pool
+
+    def forward(self, batch) -> torch.Tensor:
+        """
+        Fully vectorized forward:
+        - φ: per-variant MLP
+        - pooling: sum over variants per (sample, gene)
+        - ρ: per-gene MLP in batch
+        Returns:
+            gene_scores: [S, G] tensor (S = #samples, G = #genes)
+        """
+
+        # ----------------------
+        # 1) φ-network on all variants at once
+        # ----------------------
+        x_phi = batch["annotations"]  # [V, d_in], V = #variants
+        device = x_phi.device
+
+        for layer in self.phi_layers:
+            print("applying phi layer")
+            residual = x_phi
+            x_phi = layer["linear"](x_phi)
+            if "batchnorm" in layer:
+                x_phi = layer["batchnorm"](x_phi)
+            if "dropout" in layer:
+                x_phi = layer["dropout"](x_phi)
+            x_phi = layer["activation"](x_phi)
+            if self.use_skip_connection and (x_phi.shape == residual.shape):
+                x_phi = x_phi + residual
+
+        x = x_phi  # [V, d_phi]
+        x = self.phi_output(x)
+        # ----------------------
+        # 2) Pool variants → (sample, gene) embeddings (sum)
+        # ----------------------
+        # Required: global indices for each variant
+        #   variant_sample_idx: [V] in [0, S-1]
+        #   variant_gene_idx:   [V] in [0, G-1]
+        variant_sample_idx = batch["variant_sample_idx"].to(device).long()  # [V]
+        variant_gene_idx = batch["variant_gene_idx"].to(device).long()  # [V]
+
+        # Infer dimensions
+        if "phenotypes" in batch.keys():
+            S = batch["phenotypes"].shape[0]  # number of samples
+            G = batch["phenotypes"].shape[1]  # number of genes  (or self.n_genes)
+        else:
+            S = batch["n_samples"]
+            G = batch["n_genes"]
+        V, d_phi = x.shape
+
+        # Flatten (sample, gene) into a single index: flat = sample * G + gene
+        # only for observed pairs
+        flat_idx = variant_sample_idx * G + variant_gene_idx  # [V]
+
+        # Allocate pooled embedding for every (sample, gene)
+        gene_sample_embed = x.new_zeros(S * G, d_phi)  # [S*G, d_phi]
+
+        # Sum embeddings of all variants belonging to the same (sample, gene)
+        gene_sample_embed.index_add_(0, flat_idx, x)  # pooled sum
+
+        # # Reshape back to [S, G, d_phi]
+        gene_sample_embed = gene_sample_embed.view(S, G, d_phi)  # [S, G, d_phi]
+        gene_sample_embed = gene_sample_embed.squeeze(-1)
+
+        # ----------------------
+        # 3) ρ-network over [S, G, d_phi] in batch
+
+        counts = x.new_zeros(S * G)
+        counts.index_add_(0, flat_idx, torch.ones_like(flat_idx, dtype=x.dtype))
+        has_variant = counts.view(S, G) > 0  # boolean mask: True where ≥1 variant
+        # ----------------------
+
+        gene_scores = gene_sample_embed * has_variant
+
+        return gene_scores
+
+
 # --- DeeprSet Class (Integrated) ---
 class DeepSet(lt.LightningModule):
     """
@@ -212,6 +347,7 @@ class DeepSet(lt.LightningModule):
         agg_model: Optional[nn.Module] = None,
         # lambda_plof: float = 0,
         betas=None,
+        phi_only: bool = False,
         **kwargs,
     ):
         """
@@ -254,6 +390,17 @@ class DeepSet(lt.LightningModule):
         # 1. Initialize Aggregation Model (Psi) - Using DeepSetAgg
         if agg_model is not None:
             self.agg_model = agg_model
+        elif phi_only:
+            self.agg_model = DeepSetAggPhiOnly(
+                self.hparams.n_annotations,
+                self.hparams.phi_layers,
+                self.hparams.phi_hidden_dim,
+                activation,
+                pool,
+                dropout=dropout,
+                use_skip_connection=use_skip_connection,
+                use_batchnorm=use_batchnorm,
+            )
         else:
             self.agg_model = DeepSetAgg(
                 self.hparams.n_annotations,
@@ -276,9 +423,10 @@ class DeepSet(lt.LightningModule):
             logger.info(f"fixing betas: {betas}")
             assert betas.shape[0] == total_genes
             self.gene_weights_beta = nn.Parameter(betas, requires_grad=False)
-            self.bias_single_gene = nn.Parameter(
-                torch.zeros(total_genes), requires_grad=False
-            )
+            # self.bias_single_gene = nn.Parameter(
+            #     torch.zeros(total_genes), requires_grad=False
+            # )
+            self.bias_single_gene = nn.Parameter(torch.randn(total_genes) * 0.01)
         else:
             self.gene_weights_beta = nn.Parameter(torch.randn(total_genes) * 0.01)
             self.bias_single_gene = nn.Parameter(torch.zeros(total_genes))
