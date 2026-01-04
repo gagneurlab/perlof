@@ -271,7 +271,6 @@ class DeepSetAggPhiOnly(lt.LightningModule):
         device = x_phi.device
 
         for layer in self.phi_layers:
-            print("applying phi layer")
             residual = x_phi
             x_phi = layer["linear"](x_phi)
             if "batchnorm" in layer:
