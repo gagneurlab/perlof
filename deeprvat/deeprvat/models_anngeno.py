@@ -227,7 +227,6 @@ class DeepSetAggPhiOnly(lt.LightningModule):
         use_batchnorm = bool(use_batchnorm)
         # setup of Phi
         phi_input_dim = n_annotations
-
         self.phi_layers = nn.ModuleList()
         for i in range(phi_layers - 1):
             print("adding phi layer")
@@ -238,7 +237,7 @@ class DeepSetAggPhiOnly(lt.LightningModule):
                 }
             )
             if use_batchnorm:
-                layer["batchnorm"] = nn.BatchNorm1d(phi_hidden_dim)
+                layer["batchnorm"] = nn.LayerNorm(phi_hidden_dim)
             if dropout is not None:
                 if dropout > 0:
                     layer["dropout"] = nn.Dropout(p=dropout)
@@ -251,7 +250,6 @@ class DeepSetAggPhiOnly(lt.LightningModule):
         print("adding final phi layer")
         self.phi_output = nn.Linear(phi_input_dim, self.output_dim)
         print(self.phi_layers)
-
         self.pool = pool
 
     def forward(self, batch) -> torch.Tensor:
@@ -269,7 +267,6 @@ class DeepSetAggPhiOnly(lt.LightningModule):
         # ----------------------
         x_phi = batch["annotations"]  # [V, d_in], V = #variants
         device = x_phi.device
-
         for layer in self.phi_layers:
             residual = x_phi
             x_phi = layer["linear"](x_phi)
