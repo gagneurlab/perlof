@@ -16,12 +16,12 @@ annotation_specs:
     - 0
   loftee_hc:
     - 0
-  loftee_hc_is_nan:
-    - 0
+  # loftee_hc_is_na:
+  #   - 0
   loftee_lc:
     - 0
-  loftee_lc_is_nan:
-    - 0
+  # loftee_lc_is_na:
+  #   - 0
   relative_cds_position:
     - 0
   next_in_frame_relative:
