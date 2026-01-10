@@ -544,12 +544,18 @@ class DeepSet(lt.LightningModule):
         x = self.agg_model(batch)
         return x
 
+    def _move_batch_to_device(self, batch, device):
+        for k, v in batch.items():
+            if torch.is_tensor(v):
+                batch[k] = v.to(device)
+        return batch
+
     def training_step(self, batch: dict, batch_idx: int) -> torch.Tensor:
         """
         Calculates the Single-Gene Training Objective (L_Single, Total) including
         MSE and Biologically Informed Regularization terms.
         """
-
+        batch = self._move_batch_to_device(batch, self.device)
         all_scores = self.agg_model(batch)
 
         # all_scores = get_full_score_matrix(batch, gene_scores_list)
@@ -589,7 +595,11 @@ class DeepSet(lt.LightningModule):
         )
         # self.log("train_L_plof_reg", L_plof, on_step=True, on_epoch=True)
         self.log(
-            f"train_{self.hparams.metrics['loss']}", loss, on_step=True, on_epoch=True
+            f"train_{self.hparams.metrics['loss']}",
+            loss,
+            on_step=True,
+            on_epoch=True,
+            batch_size=batch["n_samples"],
         )
 
         if torch.isnan(loss):
