@@ -76,7 +76,7 @@ class DeepSetAgg(lt.LightningModule):
                 }
             )
             if use_batchnorm:
-                layer["batchnorm"] = nn.BatchNorm1d(phi_hidden_dim)
+                layer["batchnorm"] = nn.LayerNorm(phi_hidden_dim)
             if dropout is not None:
                 if dropout > 0:
                     layer["dropout"] = nn.Dropout(p=dropout)
@@ -100,6 +100,8 @@ class DeepSetAgg(lt.LightningModule):
                     "activation": self.activation,
                 }
             )
+            if use_batchnorm:
+                layer["batchnorm"] = nn.LayerNorm(rho_hidden_dim)
             if dropout is not None:
                 layer["dropout"] = nn.Dropout(p=dropout)
             self.rho_layers.append(layer)
@@ -182,6 +184,8 @@ class DeepSetAgg(lt.LightningModule):
             h = layer["linear"](
                 h
             )  # Linear works on last dim: [..., d_in] -> [..., d_out]
+            if "batchnorm" in layer:
+                h = layer["batchnorm"](h)
             if "dropout" in layer:
                 h = layer["dropout"](h)
             h = layer["activation"](h)
