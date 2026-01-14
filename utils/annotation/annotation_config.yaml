@@ -1,4 +1,6 @@
-anngeno_dir: ${PERLOF_DATA}/project/deeprvat_wgs/input_data/annotations/genebass_1e6_metadata_only.ag
+# annotation_dir: ${PERLOF_DATA}/project/deeprvat_wgs/input_data/annotations/genebass_1e6_metadata_only.ag
+annotation_dir: ${PERLOF_DATA}/project/deeprvat/ukb_gym/variant_files/qced_maf1e-3_loftee_olink_genes_unique_variants
+
 annotation_specs:
   sift:
     - 1
@@ -260,6 +262,7 @@ deeprvat_base_cols:
   - ref
   - alt
   - region
+  - mac
   # - ukb_af
   # - ukb_maf
   # - gnomade_af
@@ -267,7 +270,7 @@ deeprvat_base_cols:
 gene_filters:
   biotypes:
     - protein_coding
-  genes_to_keep_file: ${PERLOF_DATA}/project/deeprvat/wgs_preprocessing_rap/annotation/rerun/genebass_sig_genes_p1e06.parquet
+  # genes_to_keep_file: ${PERLOF_DATA}/project/deeprvat/wgs_preprocessing_rap/annotation/rerun/genebass_sig_genes_p1e06.parquet
 
 cadd_columns:
   - Aparent2
