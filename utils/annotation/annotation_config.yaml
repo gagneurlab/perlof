@@ -262,7 +262,7 @@ deeprvat_base_cols:
   - ref
   - alt
   - region
-  - mac
+  - mac_ukb
   # - ukb_af
   # - ukb_maf
   # - gnomade_af
