@@ -1,5 +1,5 @@
 # annotation_dir: ${PERLOF_DATA}/project/deeprvat_wgs/input_data/annotations/genebass_1e6_metadata_only.ag
-annotation_dir: ${PERLOF_DATA}/project/deeprvat/ukb_gym/variant_files/qced_maf1e-3_loftee_olink_genes_unique_variants
+annotation_dir: ${PERLOF_DATA}/project/deeprvat/ukb_gym/variant_files/qced_maf1e-3_loftee_olink_genes
 
 annotation_specs:
   sift:
@@ -263,6 +263,8 @@ deeprvat_base_cols:
   - alt
   - region
   - mac_ukb
+  - sc_ukb
+  # - mac_ukb_eur
   # - ukb_af
   # - ukb_maf
   # - gnomade_af
