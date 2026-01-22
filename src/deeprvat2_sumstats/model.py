@@ -435,8 +435,6 @@ class DeepSet(lt.LightningModule):
             self.gene_weights_beta.data = self.gene_weights_beta.data.to(self.device)
             self.bias_single_gene.data = self.bias_single_gene.data.to(self.device)
 
-    # --- BaseModel METHODS (Integrated) ---
-
     def configure_optimizers(self) -> torch.optim.Optimizer:
         """
         Function used to setup an optimizer and scheduler by their
@@ -444,9 +442,31 @@ class DeepSet(lt.LightningModule):
         """
         optimizer_config = self.hparams["optimizer"]
         optimizer_class = getattr(torch.optim, optimizer_config["type"])
-        optimizer = optimizer_class(
-            self.parameters(), **optimizer_config.get("config", {})
+        optim_cfg = optimizer_config.get("config", {}).copy()
+        weight_decay = optim_cfg.pop("weight_decay", 0.0)
+
+        decay_params = []
+        no_decay_params = []
+        decay_params_keys = []
+        no_decay_params_keys = []
+        for name, param in self.named_parameters():
+            if not param.requires_grad:
+                continue
+            if param.ndim == 1 or name.endswith(".bias"):
+                no_decay_params.append(param)
+                no_decay_params_keys.append(name)
+            else:
+                decay_params.append(param)
+                decay_params_keys.append(name)
+
+        param_groups = [
+            {"params": decay_params, "weight_decay": weight_decay},
+            {"params": no_decay_params, "weight_decay": 0.0},
+        ]
+        logger.info(
+            f"No decay params: {no_decay_params_keys}, decay params: {decay_params_keys}"
         )
+        optimizer = optimizer_class(param_groups, **optim_cfg)
         logger.info(f"Using optimizer: {optimizer}")
 
         lrsched_config = optimizer_config.get("lr_scheduler", None)
@@ -622,3 +642,28 @@ class DeepSet(lt.LightningModule):
             raise RuntimeError("NaNs found in training loss")
 
         return loss
+
+    @staticmethod
+    def _log_grad_norm_impl(module, total_norm):
+        module.log("grad_norm", total_norm, on_step=True, prog_bar=True)
+
+    def on_after_backward(self):
+        log_every = get_hparam(self, "grad_norm_log_every_n_steps", 0)
+        if not log_every or (self.global_step % log_every) != 0:
+            return
+
+        total_norm_sq = 0.0
+        for p in self.parameters():
+            if p.grad is not None:
+                param_norm = p.grad.data.norm(2).item()
+                total_norm_sq += param_norm * param_norm
+        total_norm = total_norm_sq**0.5
+
+        try:
+            import torch._dynamo as dynamo
+
+            log_fn = dynamo.disable(self._log_grad_norm_impl)
+        except Exception:
+            log_fn = self._log_grad_norm_impl
+
+        log_fn(self, total_norm)
