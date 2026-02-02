@@ -328,6 +328,20 @@ class DeepSetAggPhiOnly(lt.LightningModule):
 
         return gene_scores
 
+    def score_variants(self, annotations: torch.Tensor) -> torch.Tensor:
+        x = annotations
+        for layer in self.phi_layers:
+            residual = x
+            x = layer["linear"](x)
+            if "batchnorm" in layer:
+                x = layer["batchnorm"](x)
+            if "dropout" in layer:
+                x = layer["dropout"](x)
+            x = layer["activation"](x)
+            if self.use_skip_connection and (x.shape == residual.shape):
+                x = x + residual
+        return self.phi_output(x)
+
 
 # --- DeeprSet Class (Integrated) ---
 class DeepSet(lt.LightningModule):
