@@ -1,0 +1,383 @@
+"""
+Snakemake pipeline for DeepRVAT WGS variant annotation.
+
+DAG overview:
+              variant_metadata.parquet
+                         │
+               step0_chunk_variants  (checkpoint)
+                         │  (N VCF chunks)
+               step0_run_vep × N    (VEP + LOFTEE + SpliceAI + AM + UTR)
+                         │
+               step0_consolidate_vep → annotations_vep.parquet
+                         │
+                      ┌─────────────────┐
+                      │  step1_vep      │  (VEP + LOFTEE + MAF + CDS-pos +
+                      │  (process_vep)  │   start-lost ATG + SpliceAI +
+                      └────────┬────────┘   5'UTR dummies + indel flags +
+                               │            dist-to-TSS)
+           ┌───────────────────┼────────────────────┐
+           ▼                   ▼                    ▼
+  step2_absplice2      step2_gpn_msa        step2_protein_domains
+           │                   │            step2_encode  step2_cpt1
+           └────────────────────┴───────────────────┘
+                               │
+                     step3_merge_all_pre_cadd
+                               │
+                       step4_merge_cadd
+                               │
+                          [final output]
+
+Usage:
+    snakemake --configfile annotation_config.yaml --cores <N>
+    snakemake --configfile annotation_config.yaml --profile slurm
+    snakemake --snakefile ~/deeprvat_wgs/annotation/Snakefile  --workflow-profile=~/snakemake_profile/profiles/prod/ --configfile annotation_config.yaml
+"""
+
+import os
+import sys
+from pathlib import Path
+
+# Make annotation_functions importable from run: blocks
+sys.path.insert(0, str(Path(workflow.snakefile).parent))
+
+configfile: "annotation_config.yaml"
+
+ANNOTATION_DIR = config["annotation_dir"]
+TMP_DIR        = f"{ANNOTATION_DIR}/tmp"
+IN             = config["input_files"]
+VEP_CFG        = config.get("vep", {})
+
+skip_vep = True
+# ── Target ────────────────────────────────────────────────────────────────
+
+rule all:
+    input:
+        f"{ANNOTATION_DIR}/vep_annotations_processed_nonan_cadd.parquet"
+
+
+# ── Step 0: VEP chunking, annotation, consolidation ──────────────────────
+# NOTE: the vep_v113 conda environment must be active / on PATH for step0_run_vep.
+
+if not skip_vep:
+
+    checkpoint step0_chunk_variants:
+        input:
+            vm = f"{ANNOTATION_DIR}/variant_metadata.parquet",
+        output:
+            directory(f"{TMP_DIR}/vep_chunks/vcf")
+        params:
+            lines_per_chunk = VEP_CFG.get("lines_per_chunk", 500_000),
+        resources:
+            mem_mb  = 16_000,
+        run:
+            from annotation_functions import chunk_variant_metadata
+            chunk_variant_metadata(
+                variant_metadata_path = input.vm,
+                vcf_output_dir        = output[0],
+                lines_per_chunk       = params.lines_per_chunk,
+            )
+
+
+    rule step0_run_vep:
+        input:
+            vcf = f"{TMP_DIR}/vep_chunks/vcf/variant_metadata_chunk_{{chunk}}.vcf",
+        output:
+            f"{TMP_DIR}/vep_chunks/annotated/variant_annotated_chunk_{{chunk}}.txt"
+        params:
+            vep_dir        = VEP_CFG.get("vep_dir", ""),
+            cadd_snv       = VEP_CFG.get("cadd_snv", ""),
+            cadd_indel     = VEP_CFG.get("cadd_indel", ""),
+            spliceai_snv   = VEP_CFG.get("spliceai_snv", ""),
+            spliceai_indel = VEP_CFG.get("spliceai_indel", ""),
+            am_tsv         = VEP_CFG.get("am_tsv", ""),
+            loftee_data    = VEP_CFG.get("loftee_data_dir", ""),
+            loftee_src     = VEP_CFG.get("loftee_src_path", ""),
+            utr_file       = VEP_CFG.get("utr_annotator_file", ""),
+            fasta          = IN["fasta_path"],
+        threads: 16
+        resources:
+            mem_mb  = 8_000,
+        shell:
+            """
+            LOFTEE_SRC=$(realpath {params.loftee_src})
+            VEP_SCRIPT=$(realpath $(which vep))
+            SCRIPT_DIR=$(dirname "$VEP_SCRIPT")
+            export PERL5LIB="$LOFTEE_SRC:$SCRIPT_DIR:$SCRIPT_DIR/modules"
+            mkdir -p $(dirname {output})
+            vep \
+            --input_file {input.vcf} \
+            --output_file {output} \
+            --species homo_sapiens \
+            --assembly GRCh38 \
+            --format vcf \
+            --af_gnomadg \
+            --af_gnomade \
+            --offline \
+            --cache \
+            --dir_cache {params.vep_dir} \
+            --dir_plugins {params.vep_dir}/Plugins/ \
+            --fork 5 \
+            --fasta {params.fasta} \
+            --tab \
+            --total_length \
+            --no_escape \
+            --canonical \
+            --protein \
+            --biotype \
+            --force_overwrite \
+            --no_stats \
+            --per_gene \
+            --pick_order biotype,mane_select,canonical,appris,tsl,ccds,rank,length,ensembl,refseq \
+            --plugin "CADD,{params.cadd_snv},{params.cadd_indel}" \
+            --plugin "AlphaMissense,file={params.am_tsv}" \
+            --plugin SpliceAI,snv={params.spliceai_snv},indel={params.spliceai_indel} \
+            --plugin "LoF,data_path:{params.loftee_data},loftee_path:$LOFTEE_SRC,gerp_bigwig:{params.loftee_data}/gerp_conservation_scores.homo_sapiens.GRCh38.bw,human_ancestor_fa:{params.loftee_data}/human_ancestor.fa.gz,conservation_file:{params.loftee_data}/loftee.sql" \
+            --plugin "UTRannotator,{params.utr_file}" \
+            --check_ref \
+            --dont_skip
+            """
+
+
+    def get_vep_annotated_chunks(wildcards):
+        vcf_dir = checkpoints.step0_chunk_variants.get().output[0]
+        chunks = glob_wildcards(
+            vcf_dir + "/variant_metadata_chunk_{chunk}.vcf"
+        ).chunk
+        return expand(
+            f"{TMP_DIR}/vep_chunks/annotated/variant_annotated_chunk_{{chunk}}.txt",
+            chunk=chunks,
+        )
+
+
+    rule step0_consolidate_vep:
+        input:
+            annotated = get_vep_annotated_chunks,
+        output:
+            f"{ANNOTATION_DIR}/annotations_vep.parquet"
+        params:
+            vcf_dir       = f"{TMP_DIR}/vep_chunks/vcf",
+            annotated_dir = f"{TMP_DIR}/vep_chunks/annotated",
+        resources:
+            mem_mb  = 64_000,
+        run:
+            from annotation_functions import consolidate_vep
+            consolidate_vep(
+                vcf_dir       = params.vcf_dir,
+                annotated_dir = params.annotated_dir,
+                output_path   = output[0],
+            )
+
+
+# ── Step 1: VEP processing + local annotations ────────────────────────────
+# Inputs: VEP parquet, variant metadata, FASTA, GTF
+# Outputs: tmp/vep_processed.parquet
+
+rule step1_process_vep:
+    input:
+        vep   = f"{ANNOTATION_DIR}/annotations_vep.parquet",
+        vm    = f"{ANNOTATION_DIR}/variant_metadata.parquet",
+        fasta = IN["fasta_path"],
+        gtf   = IN["gtf_path"],
+    output:
+        f"{TMP_DIR}/vep_processed.parquet"
+    message:
+        "step1_process_vep | process_vep(annotation_file={input.vep}, variant_metadata_file={input.vm}, fasta_path={input.fasta}, gtf_path={input.gtf}, output_path={output})"
+    threads: 8
+    resources:
+        mem_mb  = 64_000,
+    run:
+        from annotation_functions import process_vep
+        process_vep(
+            annotation_file      = input.vep,
+            variant_metadata_file= input.vm,
+            fasta_path           = input.fasta,
+            gtf_path             = input.gtf,
+            output_path          = output[0],
+            gene_filters         = config.get("gene_filters", None),
+            n_samples            = config.get("n_samples", None),
+        )
+
+
+# ── Step 2a: AbSplice2 ────────────────────────────────────────────────────
+# Reads per-gene parquet files from absp_dir, one job for all genes.
+
+rule step2_absplice2:
+    input:
+        vep = f"{TMP_DIR}/vep_processed.parquet",
+    output:
+        f"{TMP_DIR}/absplice2_scores.parquet"
+    resources:
+        mem_mb  = 32_000,
+    run:
+        from annotation_functions import merge_absplice2
+        merge_absplice2(
+            vep_processed_path = input.vep,
+            absp_dir           = IN["absp_dir"],
+            output_path        = output[0],
+        )
+
+
+# ── Step 2b: GPN-MSA ──────────────────────────────────────────────────────
+# Processes all chromosomes in one job.
+
+rule step2_gpn_msa:
+    input:
+        vm = f"{ANNOTATION_DIR}/variant_metadata.parquet",
+    output:
+        f"{TMP_DIR}/gpn_msa_merged.parquet"
+    threads: 8
+    resources:
+        mem_mb  = 64_000,
+    run:
+        from annotation_functions import merge_gpn_msa
+        merge_gpn_msa(
+            variant_metadata_path = input.vm,
+            scores_gpn_msa_file   = IN["scores_gpn_msa_file"],
+            output_path           = output[0],
+        )
+
+
+# ── Step 2c: AbExp ────────────────────────────────────────────────────────
+# Processes all chromosomes in one job.
+
+# rule step2_abexp:
+#     input:
+#         vep = f"{TMP_DIR}/vep_processed.parquet",
+#     output:
+#         f"{TMP_DIR}/abexp_all_dataset_vars.parquet"
+#     resources:
+#         mem_mb  = 64_000,
+#         runtime = 480,
+#     run:
+#         from annotation_functions import merge_abexp
+#         merge_abexp(
+#             vep_processed_path = input.vep,
+#             abexp_dir          = IN["abexp_dir"],
+#             output_path        = output[0],
+#         )
+
+
+# ── Step 2d: Protein domains ──────────────────────────────────────────────
+# Loads MobiDB, TED, low-complexity domain files – independent of step 1.
+
+rule step2_protein_domains:
+    input:
+        ginfo = IN["ginfo_file"],
+        mobi  = IN["mobi_db_file"],
+        ted   = IN["ted_file"],
+        lc    = IN["lc_file"],
+    output:
+        f"{TMP_DIR}/protein_domain_annotations.parquet"
+    resources:
+        mem_mb  = 16_000,
+    run:
+        from annotation_functions import prepare_protein_domains
+        prepare_protein_domains(
+            ginfo_file   = input.ginfo,
+            mobi_db_file = input.mobi,
+            ted_file     = input.ted,
+            lc_file      = input.lc,
+            output_path  = output[0],
+        )
+
+
+# ── Step 2e: ENCODE cCRE ─────────────────────────────────────────────────
+# PyRanges overlap join of variant positions with ENCODE cCRE BED file.
+# Independent of step 1 (uses variant_metadata directly).
+
+rule step2_encode:
+    input:
+        vm  = f"{ANNOTATION_DIR}/variant_metadata.parquet",
+        bed = IN["encode_bed_file"],
+    output:
+        f"{TMP_DIR}/encode_annotations.parquet"
+    resources:
+        mem_mb  = 32_000,
+    run:
+        from annotation_functions import prepare_encode
+        prepare_encode(
+            variant_metadata_path = input.vm,
+            encode_bed_file       = input.bed,
+            output_path           = output[0],
+        )
+
+
+# ── Step 2f: CPT-1 ───────────────────────────────────────────────────────
+# Depends on step 1 to restrict to regions present in the dataset.
+
+rule step2_cpt1:
+    input:
+        vep         = f"{TMP_DIR}/vep_processed.parquet",
+        ginfo       = IN["ginfo_file"],
+        uniprot_map = IN["uniprot_map_file"],
+    output:
+        f"{TMP_DIR}/cpt1_scores.parquet"
+    resources:
+        mem_mb  = 32_000,
+    run:
+        from annotation_functions import merge_cpt1
+        merge_cpt1(
+            vep_processed_path = input.vep,
+            cpt1_dir           = IN["cpt1_dir"],
+            uniprot_map_file   = input.uniprot_map,
+            ginfo_file         = input.ginfo,
+            output_path        = output[0],
+        )
+
+
+# ── Step 3: Merge all scores (pre-CADD) ──────────────────────────────────
+# All parallel step-2 outputs feed into this single merge step.
+
+rule step3_merge_all_pre_cadd:
+    input:
+        vep             = f"{TMP_DIR}/vep_processed.parquet",
+        absplice2       = f"{TMP_DIR}/absplice2_scores.parquet",
+        gpn_msa         = f"{TMP_DIR}/gpn_msa_merged.parquet",
+        # abexp           = f"{TMP_DIR}/abexp_all_dataset_vars.parquet",
+        protein_domains = f"{TMP_DIR}/protein_domain_annotations.parquet",
+        cpt1            = f"{TMP_DIR}/cpt1_scores.parquet",
+        encode          = f"{TMP_DIR}/encode_annotations.parquet",
+        # Reference files consumed directly (no pre-processing needed)
+        promoter_ai     = IN["promoter_ai_file"],
+        pai3            = IN["pai3_file"],
+    output:
+        f"{ANNOTATION_DIR}/vep_annotations_processed_nonan_nocadd.parquet"
+    threads: 8
+    resources:
+        mem_mb  = 128_000,
+    run:
+        from annotation_functions import merge_all_pre_cadd
+        merge_all_pre_cadd(
+            vep_processed_path  = input.vep,
+            absplice2_path      = input.absplice2,
+            gpn_msa_path        = input.gpn_msa,
+            protein_domains_path= input.protein_domains,
+            cpt1_path           = input.cpt1,
+            promoter_ai_file    = input.promoter_ai,
+            pai3_file           = input.pai3,
+            encode_path         = input.encode,
+            output_path         = output[0],
+        )
+
+
+# ── Step 4: CADD merge + final output ────────────────────────────────────
+# Kept separate because the CADD file is very large; reloading after step 3
+# frees the memory used by all the intermediate joins.
+
+rule step4_merge_cadd:
+    input:
+        nocadd = f"{ANNOTATION_DIR}/vep_annotations_processed_nonan_nocadd.parquet",
+        cadd   = IN["cadd_file"],
+    output:
+        f"{ANNOTATION_DIR}/vep_annotations_processed_nonan_cadd.parquet"
+    threads: 8
+    resources:
+        mem_mb  = 128_000,
+    run:
+        from annotation_functions import merge_cadd
+        merge_cadd(
+            nocadd_path  = input.nocadd,
+            cadd_file    = input.cadd,
+            cadd_columns = config["cadd_columns"],
+            output_path  = output[0],
+        )

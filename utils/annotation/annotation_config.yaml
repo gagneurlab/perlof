@@ -1,6 +1,18 @@
 # annotation_dir: ${PERLOF_DATA}/project/deeprvat_wgs/input_data/annotations/genebass_1e6_metadata_only.ag
 annotation_dir: ${PERLOF_DATA}/project/deeprvat_wgs/input_data/annotations/bcf2parquet_all_consolidated/batch1
 
+vep:
+  lines_per_chunk: 500000
+  vep_dir: ${PERLOF_DATA}/raw/vep/113
+  cadd_snv: ${PERLOF_DATA}/raw/cadd/v1.7/GRCh38/whole_genome_SNVs.tsv.gz
+  cadd_indel: ${PERLOF_DATA}/raw/cadd/v1.7/GRCh38/gnomad.genomes.r4.0.indel.tsv.gz
+  spliceai_snv: ${PERLOF_DATA}/project/absplice/AbSplice_analysis/data/resources/common/hg38/SpliceAI/spliceai_scores/spliceai_scores.raw.snv.hg38.vcf.gz
+  spliceai_indel: ${PERLOF_DATA}/project/absplice/AbSplice_analysis/data/resources/common/hg38/SpliceAI/spliceai_scores/spliceai_scores.raw.indel.hg38.vcf.gz
+  am_tsv: ${PERLOF_DATA}/databases/alphamissense/AlphaMissense_hg38.tsv.gz
+  loftee_data_dir: ${PERLOF_DATA}/raw/loftee/GRCh38
+  loftee_src_path: ${PERLOF_DATA}/raw/loftee/GRCh38_src
+  utr_annotator_file: ${PERLOF_DATA}/raw/utr_annotator/uORF_5UTR_GRCh38_PUBLIC.txt
+
 input_files:
   fasta_path: ${PERLOF_DATA}/genomes/Gencode/Gencode_human/release_40/GRCh38.primary_assembly.genome.fa # needs to be dependent on  the genome build
   gtf_path: ${PERLOF_DATA}/genomes/Gencode/Gencode_human/release_40/gencode.v40.annotation.gtf.gz
@@ -10,6 +22,16 @@ input_files:
   abexp_dir: ${PERLOF_DATA}/public_webshare/public/abexp/hg38/chrom=
   cadd_file: ${PERLOF_DATA}/raw/cadd/v1.7/GRCh38/whole_genome_SNVs.parquet
   pai3_file: ${PERLOF_DATA}/databases/PrimateAI-3D/primate_ai_3d_scores.parquet
+  # Protein domain annotation files
+  ginfo_file: ${PERLOF_DATA}/project/deeprvat/ukb_gym/genes_info_biomart.parquet
+  mobi_db_file: ${PERLOF_DATA}/project/deeprvat/wgs_preprocessing_rap/annotation/protein_regions/mobi_db/mobidb_search_2025-11-27-human_proteins.tsv
+  ted_file: ${PERLOF_DATA}/project/deeprvat/wgs_preprocessing_rap/annotation/protein_regions/filtered_human_TED_entries.txt
+  lc_file: ${PERLOF_DATA}/project/deeprvat/wgs_preprocessing_rap/annotation/protein_regions/LowComplexity_Cascarina2021_SuppT3.tsv
+  # CPT-1 annotation files
+  cpt1_dir: ${PERLOF_DATA}/project/deeprvat/ukb_gym/annotation_files/cpt1_song
+  uniprot_map_file: ${PERLOF_DATA}/project/deeprvat/ukb_gym/annotation_files/esm1b/content/ALL_hum_isoforms_ESM1b_LLR/000_uniprot_df.csv
+  # ENCODE cCRE BED file – cCRE types in the BlockCount column (e.g. PLS, pELS, dELS, CA, ...)
+  encode_bed_file: ${PERLOF_DATA}/project/benchmark-lm/data/ENCFF420VPZ.bed
 
 annotation_specs:
   sift:
@@ -62,104 +84,6 @@ annotation_specs:
     - 0
   score_pai3d:
     - 0
-  # abexp_adipose_subcutaneous:
-  #   - 0
-  # abexp_adipose_visceral__omentum:
-  #   - 0
-  # abexp_adrenal_gland:
-  #   - 0
-  # abexp_artery_aorta:
-  #   - 0
-  # abexp_artery_coronary:
-  #   - 0
-  # abexp_artery_tibial:
-  #   - 0
-  # abexp_brain_amygdala:
-  #   - 0
-  # abexp_brain_anterior_cingulate_cortex__ba24:
-  #   - 0
-  # abexp_brain_caudate__basal_ganglia:
-  #   - 0
-  # abexp_brain_cerebellar_hemisphere:
-  #   - 0
-  # abexp_brain_cerebellum:
-  #   - 0
-  # abexp_brain_cortex:
-  #   - 0
-  # abexp_brain_frontal_cortex__ba9:
-  #   - 0
-  # abexp_brain_hippocampus:
-  #   - 0
-  # abexp_brain_hypothalamus:
-  #   - 0
-  # abexp_brain_nucleus_accumbens__basal_ganglia:
-  #   - 0
-  # abexp_brain_putamen__basal_ganglia:
-  #   - 0
-  # abexp_brain_spinal_cord__cervical_c-1:
-  #   - 0
-  # abexp_brain_substantia_nigra:
-  #   - 0
-  # abexp_breast_mammary_tissue:
-  #   - 0
-  # abexp_cells_cultured_fibroblasts:
-  #   - 0
-  # abexp_cells_ebv-transformed_lymphocytes:
-  #   - 0
-  # abexp_colon_sigmoid:
-  #   - 0
-  # abexp_colon_transverse:
-  #   - 0
-  # abexp_esophagus_gastroesophageal_junction:
-  #   - 0
-  # abexp_esophagus_mucosa:
-  #   - 0
-  # abexp_esophagus_muscularis:
-  #   - 0
-  # abexp_heart_atrial_appendage:
-  #   - 0
-  # abexp_heart_left_ventricle:
-  #   - 0
-  # abexp_kidney_cortex:
-  #   - 0
-  # abexp_liver:
-  #   - 0
-  # abexp_lung:
-  #   - 0
-  # abexp_minor_salivary_gland:
-  #   - 0
-  # abexp_muscle_skeletal:
-  #   - 0
-  # abexp_nerve_tibial:
-  #   - 0
-  # abexp_ovary:
-  #   - 0
-  # abexp_pancreas:
-  #   - 0
-  # abexp_pituitary:
-  #   - 0
-  # abexp_prostate:
-  #   - 0
-  # abexp_skin_not_sun_exposed__suprapubic:
-  #   - 0
-  # abexp_skin_sun_exposed__lower_leg:
-  #   - 0
-  # abexp_small_intestine_terminal_ileum:
-  #   - 0
-  # abexp_spleen:
-  #   - 0
-  # abexp_stomach:
-  #   - 0
-  # abexp_testis:
-  #   - 0
-  # abexp_thyroid:
-  #   - 0
-  # abexp_uterus:
-  #   - 0
-  # abexp_vagina:
-  #   - 0
-  # abexp_whole_blood:
-  #   - 0
   abexp_abs_max:
     - 0
   gene_length: #remove genes with no length from annotation data frame

@@ -1,0 +1,1273 @@
+"""
+annotation_functions.py
+-----------------------
+All helper functions for the DeepRVAT WGS annotation pipeline.
+
+Pipeline steps implemented here:
+  chunk_variant_metadata – split variant_metadata.parquet into per-chunk VCF files
+  consolidate_vep        – merge VEP chunk txt outputs into annotations_vep.parquet
+  process_vep           – VEP + LOFTEE + MAF + CDS-pos + start-lost ATG
+                          + SpliceAI + 5'UTR dummies + indel flags + dist-to-TSS
+  merge_absplice2       – AbSplice2 gene-level score join
+  merge_gpn_msa         – GPN-MSA chromosome-level score join
+  merge_abexp           – AbExp v1.1 tissue score join + pivot + abs-max
+  prepare_protein_domains – MobiDB disorder / TED / low-complexity domain ranges
+  merge_cpt1            – CPT-1 (per-protein CSV files) score join
+  merge_all_pre_cadd    – join AbSplice2 / GPN-MSA / AbExp / PromoterAI /
+                          PrimateAI3D / protein domains / CPT-1 / ENCODE
+  merge_cadd            – CADD score join + final float32 cast + write
+"""
+
+import gc
+import logging
+import os
+import re
+import sys
+
+import numpy as np
+import pandas as pd
+import polars as pl
+import pyranges as pr
+from pathlib import Path
+from tqdm import tqdm
+
+logging.basicConfig(
+    format="[%(asctime)s] %(levelname)s:%(name)s: %(message)s",
+    stream=sys.stdout,
+)
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
+
+
+# ── Low-level helpers ──────────────────────────────────────────────────────
+
+
+def get_regions_positive_strand(variant_df, fasta_path):
+    seqs_df = variant_df.query("strand == '1'").copy()
+    if seqs_df.empty:
+        for col, dtype in [("Start", np.int64), ("End", np.int64), ("index", np.int64)]:
+            seqs_df[col] = pd.Series(dtype=dtype)
+        seqs_df["Strand"] = pd.Series(dtype=object)
+        seqs_df["seq"] = pd.Series(dtype=object)
+        return seqs_df
+    seqs_df["Start"] = seqs_df["pos"] - seqs_df["variant_pos_cds"]
+    seqs_df["End"] = seqs_df["pos"] + 100
+    seqs_df["Strand"] = seqs_df["strand"].replace({1: "+", -1: "-"})
+    seqs_df["index"] = np.arange(len(seqs_df))
+    seqs_pr = pr.PyRanges(seqs_df)
+    seqs_pr.seq = pr.get_sequence(seqs_pr, path=fasta_path)
+    return seqs_pr.df.copy()
+
+
+def get_regions_negative_strand(variant_df, fasta_path):
+    seqs_df = variant_df.query("strand == '-1'").copy()
+    if seqs_df.empty:
+        for col, dtype in [("End", np.int64), ("Start", np.int64), ("index", np.int64)]:
+            seqs_df[col] = pd.Series(dtype=dtype)
+        seqs_df["Strand"] = pd.Series(dtype=object)
+        seqs_df["seq"] = pd.Series(dtype=object)
+        return seqs_df
+    seqs_df["End"] = seqs_df["pos"] + seqs_df["variant_pos_cds"] - 1
+    seqs_df["Start"] = seqs_df["End"] - seqs_df["cds_length"]
+    seqs_df["Strand"] = seqs_df["strand"].replace({1: "+", -1: "-"})
+    seqs_df["index"] = np.arange(len(seqs_df))
+    seqs_pr = pr.PyRanges(seqs_df)
+    seqs_pr.seq = pr.get_sequence(seqs_pr, path=fasta_path)
+    return seqs_pr.df.copy()
+
+
+def next_inframe_start_codon_distance(seq, search_init=0):
+    """Distance to the next in-frame ATG, or -1 if none found."""
+    pos = seq.find("ATG", search_init)
+    if pos == -1:
+        return -1
+    rel = pos - search_init
+    if rel % 3 == 0:
+        return pos
+    next_init = pos + (3 - rel % 3)
+    if next_init >= len(seq):
+        return -1
+    return next_inframe_start_codon_distance(seq, next_init)
+
+
+def convert_to_int_and_get_max(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        if value is None:
+            return None
+        parts = str(value).split("-")
+        ints = [int(v) for v in parts if v.isdigit()]
+        return max(ints) if ints else None
+
+
+# ── Step 0: VEP chunking and consolidation ─────────────────────────────────
+
+
+def chunk_variant_metadata(
+    variant_metadata_path, vcf_output_dir, lines_per_chunk=500_000
+):
+    """
+    Split variant_metadata.parquet into per-chunk VCF files for parallel VEP annotation.
+
+    Writes files named variant_metadata_chunk_1.vcf, variant_metadata_chunk_2.vcf, …
+    into vcf_output_dir.  Each file has a minimal VCF header and one data row per variant.
+    """
+    logger.info(f"Loading variant metadata from {variant_metadata_path}")
+    Path(vcf_output_dir).mkdir(parents=True, exist_ok=True)
+
+    vm = pl.scan_parquet(variant_metadata_path)
+    num_rows = vm.select(pl.len()).collect().item()
+    num_chunks = (num_rows + lines_per_chunk - 1) // lines_per_chunk
+    logger.info(
+        f"Splitting {num_rows:,} variants into {num_chunks} chunks of {lines_per_chunk:,}"
+    )
+
+    vcf_header = "##fileformat=VCFv4.0\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+
+    for i in range(num_chunks):
+        chunk_df = vm.slice(i * lines_per_chunk, lines_per_chunk).collect()
+        out_path = Path(vcf_output_dir) / f"variant_metadata_chunk_{i + 1}.vcf"
+        with open(out_path, "w") as f:
+            f.write(vcf_header)
+            for row in chunk_df.iter_rows(named=True):
+                f.write(
+                    f"{row['chrom']}\t{row['pos']}\t{row['id']}\t"
+                    f"{row['ref']}\t{row['alt']}\t.\t.\t.\n"
+                )
+        logger.info(f"Wrote chunk {i + 1}/{num_chunks}: {out_path}")
+
+    logger.info(f"Chunking complete: {num_chunks} VCF files in {vcf_output_dir}")
+
+
+def _parse_vep_extra(df: pl.DataFrame) -> pl.DataFrame:
+    """
+    Expand the VEP Extra column (KEY=VALUE;KEY2=VALUE2 format) into individual columns.
+    Discovers all keys present in the data, then extracts each with a regex.
+    Drops the original Extra column.
+    """
+    if "Extra" not in df.columns:
+        return df
+
+    all_keys: set = set()
+    for val in df["Extra"].drop_nulls().to_list():
+        if val and val != ".":
+            for pair in str(val).split(";"):
+                if "=" in pair:
+                    all_keys.add(pair.split("=", 1)[0])
+
+    extra_exprs = [
+        pl.col("Extra")
+        .str.extract(rf"(?:^|;){re.escape(key)}=([^;]*)", group_index=1)
+        .alias(key)
+        for key in sorted(all_keys)
+    ]
+    return df.with_columns(extra_exprs).drop("Extra")
+
+
+def consolidate_vep(vcf_dir, annotated_dir, output_path):
+    """
+    Consolidate VEP chunk outputs (annotated txt files) into a single parquet.
+
+    For each chunk:
+      - Reads the VCF chunk (provides CHROM/POS/ID/REF/ALT columns)
+      - Reads the corresponding VEP annotated txt file
+      - Joins on variant ID
+      - Expands the VEP Extra column into individual key=value columns
+
+    Writes all chunks concatenated to output_path.
+    Column names are kept in their original case; process_vep() lowercases them.
+    """
+    vcf_paths = sorted(
+        Path(vcf_dir).glob("variant_metadata_chunk_*.vcf"),
+        key=lambda p: int(p.stem.split("_")[-1]),
+    )
+    logger.info(f"Found {len(vcf_paths)} VCF chunks to consolidate")
+
+    df_list = []
+    for vcf_path in tqdm(vcf_paths):
+        chunk_num = vcf_path.stem.split("_")[-1]
+        anno_path = Path(annotated_dir) / f"variant_annotated_chunk_{chunk_num}.txt"
+        if not anno_path.exists():
+            logger.warning(f"Missing annotated file: {anno_path}, skipping")
+            continue
+
+        meta = pl.read_csv(
+            vcf_path,
+            separator="\t",
+            comment_prefix="##",
+            null_values="-",
+            infer_schema_length=500_000,
+        ).rename({"#CHROM": "CHROM"})
+
+        anno = pl.read_csv(
+            anno_path,
+            separator="\t",
+            comment_prefix="##",
+            null_values="-",
+            infer_schema_length=500_000,
+        ).rename({"#Uploaded_variation": "ID"})
+
+        chunk_df = meta.join(anno, on="ID")
+        chunk_df = _parse_vep_extra(chunk_df)
+        df_list.append(chunk_df)
+
+    logger.info(f"Concatenating {len(df_list)} chunks")
+    df = pl.concat(df_list, how="diagonal")
+    logger.info(f"Total rows: {len(df):,}")
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    df.lazy().sink_parquet(output_path)
+    logger.info(f"VEP consolidated output written to {output_path}")
+
+
+# ── Step 1: VEP processing + local annotations ─────────────────────────────
+
+
+def process_vep(
+    annotation_file,
+    variant_metadata_file,
+    fasta_path,
+    gtf_path,
+    output_path,
+    gene_filters=None,
+    n_samples=None,
+    sanity_check=False,
+):
+    """
+    Processes VEP annotations and computes all annotations that only require
+    VEP output + variant metadata (no external score files):
+      - Consequence dummy variables (one-hot)
+      - LOFTEE HC / LC flags
+      - MAF from MAC
+      - Relative CDS position
+      - Start-lost next in-frame ATG distance
+      - SpliceAI max delta score
+      - 5' UTR variant consequence dummies
+      - Variant length / is_indel / is_insertion / is_deletion flags
+      - Distance to TSS (from GTF)
+
+    Writes output to `output_path`.
+    """
+    logger.info(f"Loading VEP annotations from {annotation_file}")
+    vep_file = pl.scan_parquet(annotation_file)
+
+    logger.info("Standardizing column names to lowercase")
+    vep_file = vep_file.rename(
+        {col: col.lower() for col in vep_file.collect_schema().names()}
+    )
+
+    # ── Gene / biotype filters ─────────────────────────────────────────────
+    if gene_filters is not None:
+        genes_to_keep_file = gene_filters.get("genes_to_keep_file", None)
+        if genes_to_keep_file is not None:
+            logger.info(f"Filtering for genes in file: {genes_to_keep_file}")
+            gdf = pl.read_parquet(genes_to_keep_file)
+            gene_col = next(
+                (c for c in ["gene_id", "gene", "region"] if c in gdf.columns), None
+            )
+            if gene_col is None:
+                raise ValueError(f"No valid gene column in {genes_to_keep_file}")
+            genes_to_keep = gdf[gene_col].unique()
+            vep_file = vep_file.filter(pl.col("gene").is_in(genes_to_keep))
+
+        biotypes = gene_filters.get("biotypes", None)
+        if biotypes is not None:
+            logger.info(f"Filtering for biotypes: {biotypes}")
+            vep_file = vep_file.filter(pl.col("biotype").is_in(biotypes))
+
+    if sanity_check:
+        for col in ("chrom", "pos", "ref", "alt"):
+            assert vep_file.select(pl.col(col).is_null().sum()).collect().item() == 0
+
+    # ── Consequence dummies ────────────────────────────────────────────────
+    logger.info("Creating consequence dummy variables")
+    vep_file = vep_file.with_row_index("row_nr")
+    dummies = (
+        vep_file.select(["row_nr", "consequence"])
+        .with_columns(pl.col("consequence").str.split(","))
+        .explode("consequence")
+        .filter(pl.col("consequence").is_not_null() & (pl.col("consequence") != ""))
+        .collect()
+        .to_dummies(columns="consequence")
+        .group_by("row_nr")
+        .max()
+    )
+    logger.info(f"Created {len(dummies.columns) - 1} consequence dummy columns")
+    vep_file = vep_file.join(dummies.lazy(), on="row_nr", how="left").drop("row_nr")
+    vep_file = vep_file.rename(
+        {col: col.lower() for col in vep_file.collect_schema().names()}
+    )
+
+    dtype_update = {
+        col: pl.Int8
+        for col in vep_file.collect_schema().names()
+        if "consequence_" in col
+    }
+    dtype_update["strand"] = pl.Utf8
+    vep_file = vep_file.with_columns(
+        [pl.col(col).cast(dtype) for col, dtype in dtype_update.items()]
+    )
+
+    # Canonical variant ID
+    vep_file = vep_file.with_columns(
+        pl.concat_str(
+            [pl.col("chrom"), pl.col("pos"), pl.col("ref"), pl.col("alt")],
+            separator=":",
+        ).alias("id")
+    )
+
+    logger.info("Removing duplicate entries")
+    vep_file = vep_file.unique()
+
+    # ── Load variant metadata ──────────────────────────────────────────────
+    logger.info("Loading variant metadata")
+    variant_metadata = pl.scan_parquet(variant_metadata_file)
+
+    annos = vep_file
+
+    # ── LOFTEE ────────────────────────────────────────────────────────────
+    logger.info("Processing LOFTEE annotations")
+    annos = annos.with_columns(
+        pl.when(pl.col("lof") == "HC")
+        .then(pl.lit(1, dtype=pl.Int8))
+        .otherwise(pl.lit(0, dtype=pl.Int8))
+        .alias("loftee_hc"),
+        pl.when(pl.col("lof").is_null())
+        .then(pl.lit(1, dtype=pl.Int8))
+        .otherwise(pl.lit(0, dtype=pl.Int8))
+        .alias("loftee_hc_is_na"),
+        pl.when(pl.col("lof") == "LC")
+        .then(pl.lit(1, dtype=pl.Int8))
+        .otherwise(pl.lit(0, dtype=pl.Int8))
+        .alias("loftee_lc"),
+        pl.when(pl.col("lof").is_null())
+        .then(pl.lit(1, dtype=pl.Int8))
+        .otherwise(pl.lit(0, dtype=pl.Int8))
+        .alias("loftee_lc_is_na"),
+    )
+
+    # ── MAF ───────────────────────────────────────────────────────────────
+    logger.info("Computing MAF")
+    vm_schema = variant_metadata.collect_schema().names()
+    if "mac_cohort" in vm_schema and n_samples is not None:
+        logger.info(f"{n_samples} samples, computing MAF from MAC")
+        cols_to_select = [c for c in vm_schema if "cohort" in c]
+        maf_df = variant_metadata.select(["id"] + cols_to_select).with_columns(
+            maf_cohort=pl.col("mac_cohort") / (2 * n_samples)
+        )
+        annos = annos.join(maf_df, on="id", how="left", validate="m:1")
+
+    # ── Relative CDS position ─────────────────────────────────────────────
+    logger.info("Computing relative CDS positions")
+    sites = (
+        annos.with_columns(cds_parts=pl.col("cds_position").str.split("/"))
+        .with_columns(
+            length=pl.col("cds_parts").list.get(1),
+            protein_pos=pl.col("cds_parts").list.get(0),
+        )
+        .with_columns(
+            pl.col("protein_pos")
+            .map_elements(convert_to_int_and_get_max, return_dtype=pl.Int64)
+            .alias("protein_pos")
+        )
+        .filter(pl.col("protein_pos").is_not_null())
+        .with_columns(pl.col("length").cast(pl.Int64))
+        .with_columns(
+            (pl.col("protein_pos") / pl.col("length"))
+            .round(2)
+            .alias("relative_cds_position")
+        )
+    )
+    cds_merged = annos.select("id", "gene").join(
+        sites.select("id", "gene", "relative_cds_position"),
+        on=["id", "gene"],
+        how="left",
+    )
+    annos = annos.join(cds_merged, on=["id", "gene"], how="left", validate="1:1")
+
+    # ── Start-lost: next in-frame ATG ─────────────────────────────────────
+    logger.info("Processing start_lost variants for next in-frame ATG")
+    schema_names = annos.collect_schema().names()
+    if "consequence_start_lost" in schema_names:
+        vep_start_lost = (
+            annos.filter(pl.col("consequence_start_lost") == 1)
+            .select(
+                [
+                    "pos",
+                    "chrom",
+                    "gene",
+                    "id",
+                    "cds_position",
+                    "codons",
+                    "strand",
+                    "allele",
+                ]
+            )
+            .collect()
+            .to_pandas()
+        )
+        vep_start_lost_snv = vep_start_lost[
+            vep_start_lost["allele"].str.len() == 1
+        ].copy()
+        vep_start_lost_snv[["variant_pos_cds", "cds_length"]] = vep_start_lost_snv[
+            "cds_position"
+        ].str.split("/", expand=True)
+        vep_start_lost_snv = vep_start_lost_snv[
+            vep_start_lost_snv["variant_pos_cds"].str.len() == 1
+        ]
+        vep_start_lost_snv["variant_pos_cds"] = vep_start_lost_snv[
+            "variant_pos_cds"
+        ].astype(int)
+        vep_start_lost_snv["cds_length"] = vep_start_lost_snv["cds_length"].astype(int)
+        vep_start_lost_snv["Chromosome"] = vep_start_lost_snv["chrom"]
+
+        logger.info(f"Processing {len(vep_start_lost_snv)} start_lost SNVs")
+        strands_pos = get_regions_positive_strand(vep_start_lost_snv, fasta_path)
+        strands_neg = get_regions_negative_strand(vep_start_lost_snv, fasta_path)
+        start_lost_df = pd.concat([strands_pos, strands_neg])
+        start_lost_df["next_in_frame"] = start_lost_df.apply(
+            lambda x: next_inframe_start_codon_distance(x["seq"], search_init=3), axis=1
+        )
+        start_lost_df["next_in_frame_relative"] = (
+            start_lost_df["next_in_frame"] / start_lost_df["cds_length"]
+        )
+        start_lost_df.loc[
+            start_lost_df["next_in_frame_relative"] < 0, "next_in_frame_relative"
+        ] = 1
+        start_lost_pl = pl.DataFrame(
+            start_lost_df[["gene", "id", "next_in_frame_relative"]]
+        )
+        annos = annos.join(
+            start_lost_pl.lazy(), on=["id", "gene"], how="left", validate="1:1"
+        )
+
+    # ── SpliceAI max delta score ───────────────────────────────────────────
+    logger.info("Processing SpliceAI predictions")
+    if "spliceai_pred" in annos.collect_schema().names():
+        annos = annos.with_columns(
+            pl.col("spliceai_pred")
+            .str.split("|")
+            .list.slice(1, 4)
+            .list.eval(pl.element().cast(pl.Float64, strict=False))
+            .list.max()
+            .alias("spliceai_delta_score")
+        ).drop("spliceai_pred")
+
+    # ── 5' UTR dummies ────────────────────────────────────────────────────
+    logger.info("Processing 5' UTR variant consequence annotations")
+    if "five_prime_utr_variant_consequence" in annos.collect_schema().names():
+        utr_df = annos.select(
+            "id", "gene", "five_prime_utr_variant_consequence"
+        ).with_row_index("row_nr")
+        dummies = (
+            utr_df.select(["row_nr", "five_prime_utr_variant_consequence"])
+            .with_columns(pl.col("five_prime_utr_variant_consequence").str.split("&"))
+            .explode("five_prime_utr_variant_consequence")
+            .filter(
+                pl.col("five_prime_utr_variant_consequence").is_not_null()
+                & (pl.col("five_prime_utr_variant_consequence") != "")
+            )
+            .collect()
+            .to_dummies(columns="five_prime_utr_variant_consequence")
+            .group_by("row_nr")
+            .max()
+        )
+        utr_df = (
+            utr_df.select("id", "gene", "row_nr")
+            .join(dummies.lazy(), on="row_nr", how="left")
+            .drop("row_nr")
+        )
+        annos = annos.join(utr_df, on=["id", "gene"], how="left", validate="1:1")
+
+    # ── Variant length / indel flags ──────────────────────────────────────
+    logger.info("Computing variant lengths and indel flags")
+    annos = annos.with_columns(
+        pl.max_horizontal(
+            [pl.col("ref").str.len_chars(), pl.col("alt").str.len_chars()]
+        ).alias("variant_length")
+    ).with_columns(
+        is_indel=(pl.col("variant_length") > 1).cast(pl.Int8),
+        is_insertion=(
+            pl.col("ref").str.len_chars() < pl.col("alt").str.len_chars()
+        ).cast(pl.Int8),
+        is_deletion=(
+            pl.col("ref").str.len_chars() > pl.col("alt").str.len_chars()
+        ).cast(pl.Int8),
+    )
+
+    # ── Set region = gene (required for TSS and downstream joins) ─────────
+    annos = annos.with_columns(region=pl.col("gene"))
+
+    # ── Distance to TSS ───────────────────────────────────────────────────
+    logger.info("Calculating distance to TSS")
+    gencode_pr = pr.read_gtf(gtf_path, as_df=True)
+    gencode_pl = pl.from_pandas(gencode_pr).filter(
+        pl.col("gene_type") == "protein_coding"
+    )
+    gencode_genes = gencode_pl.filter(pl.col("Feature") == "gene").with_columns(
+        region=pl.col("gene_id").str.split(".").list.first()
+    )
+    tss_df = gencode_genes.with_columns(
+        gene_length=pl.col("End") - pl.col("Start") + 1,
+        tss=pl.when(pl.col("Strand") == "+")
+        .then(pl.col("Start"))
+        .otherwise(pl.col("End")),
+    ).select(["tss", "Strand", "gene_length", "region"])
+
+    anno_tss = (
+        annos.select(["id", "pos", "region"])
+        .join(tss_df.lazy(), on="region", how="left")
+        .with_columns(
+            dist_to_tss=pl.when(pl.col("Strand") == "+")
+            .then(pl.col("pos") - pl.col("tss"))
+            .otherwise(pl.col("tss") - pl.col("pos"))
+        )
+        .collect(engine="streaming")
+    )
+    anno_tss = anno_tss.rename({col: col.lower() for col in anno_tss.columns})
+    annos = annos.join(anno_tss.lazy(), on=["id", "pos", "region"], how="left")
+
+    logger.info(f"Writing VEP-processed annotations to {output_path}")
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    annos.sink_parquet(output_path, engine="streaming")
+    logger.info("VEP processing complete")
+
+
+# ── Step 2a: AbSplice2 ─────────────────────────────────────────────────────
+
+
+def merge_absplice2(vep_processed_path, absp_dir, output_path):
+    """Merge AbSplice2 per-gene parquet files (one job, all genes)."""
+    logger.info("Loading VEP-processed annotations for AbSplice2")
+    annos = pl.scan_parquet(vep_processed_path)
+    vars_df = annos.select(["chrom", "pos", "ref", "alt", "gene"]).collect()
+    genes = vars_df["gene"].unique().to_list()
+    logger.info(f"Processing AbSplice2 for {len(genes)} genes")
+
+    ab_splice_cols = [
+        "pangolin_score",
+        "delta_score",
+        "AbSplice_DNA_max",
+        "AbSplice2_max",
+    ]
+    absp_list, skip_list = [], []
+
+    for idx, gene_id in enumerate(tqdm(genes), 1):
+        try:
+            scores_gene = (
+                pl.scan_parquet(f"{absp_dir}/{gene_id}_max_preds.parquet")
+                .rename({"end": "pos", "gene_id": "gene"})
+                .with_columns(
+                    pl.col("chrom").cast(pl.Utf8),
+                    pl.col("ref").cast(pl.Utf8),
+                    pl.col("alt").cast(pl.Utf8),
+                    pl.col("gene").cast(pl.Utf8),
+                )
+            )
+            sampled_gene = vars_df.filter(pl.col("gene") == gene_id).lazy()
+            result = sampled_gene.join(
+                scores_gene,
+                on=["chrom", "pos", "ref", "alt", "gene"],
+                how="left",
+            ).select(["chrom", "pos", "ref", "alt", "gene"] + ab_splice_cols)
+            absp_list.append(result.collect(engine="streaming"))
+        except FileNotFoundError:
+            logger.warning(f"AbSplice2 file not found for gene: {gene_id}")
+            skip_list.append(gene_id)
+
+        if idx % 500 == 0:
+            logger.info(f"Processed {idx}/{len(genes)} genes")
+
+    logger.info(
+        f"Concatenating {len(absp_list)} gene results (skipped {len(skip_list)})"
+    )
+    all_scores = pl.concat(absp_list)
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    all_scores.write_parquet(output_path)
+    logger.info(f"AbSplice2 scores written to {output_path}")
+
+
+# ── Step 2b: GPN-MSA ──────────────────────────────────────────────────────
+
+
+def merge_gpn_msa(variant_metadata_path, scores_gpn_msa_file, output_path):
+    """Merge GPN-MSA scores for all chromosomes (one job)."""
+    logger.info("Loading variant metadata for GPN-MSA")
+    vm = pl.read_parquet(variant_metadata_path)
+    sampled = vm.select(["id", "chrom"])
+    scores_lazy = pl.scan_parquet(scores_gpn_msa_file)
+    unique_chroms = sampled["chrom"].unique().to_list()
+    logger.info(f"Processing GPN-MSA for {len(unique_chroms)} chromosomes")
+
+    all_scores = []
+    for chrom in unique_chroms:
+        gpn_chrom = chrom.lstrip("chr")
+        scores_chr = (
+            scores_lazy.filter(pl.col("chrom") == gpn_chrom)
+            .with_columns(pl.lit(f"chr{gpn_chrom}").alias("chrom"))
+            .with_columns(
+                pl.concat_str(
+                    [
+                        pl.col("chrom"),
+                        pl.col("pos").cast(pl.Utf8),
+                        pl.col("ref"),
+                        pl.col("alt"),
+                    ],
+                    separator=":",
+                ).alias("id")
+            )
+            .select("id", "gpn_score")
+        )
+        sampled_chrom = sampled.filter(pl.col("chrom") == chrom).select("id").lazy()
+        merged = sampled_chrom.join(scores_chr, on="id", how="left").collect()
+        all_scores.append(merged)
+        logger.info(f"  GPN-MSA done for {chrom}")
+
+    all_scores_df = pl.concat(all_scores)
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    all_scores_df.write_parquet(output_path)
+    logger.info(f"GPN-MSA scores written to {output_path}")
+
+
+# ── Step 2c: AbExp ─────────────────────────────────────────────────────────
+
+
+def merge_abexp(vep_processed_path, abexp_dir, output_path):
+    """Merge AbExp v1.1 tissue scores for all chromosomes (one job)."""
+    logger.info("Loading VEP-processed annotations for AbExp")
+    annos = pl.scan_parquet(vep_processed_path)
+    varm = (
+        annos.select("chrom", "pos", "ref", "alt", "region")
+        .collect()
+        .rename({"pos": "end", "region": "gene"})
+    )
+    chroms = varm["chrom"].unique().to_list()
+    logger.info(f"Processing AbExp for {len(chroms)} chromosomes")
+
+    chrom_dfs = []
+    for chrom in tqdm(chroms):
+        scores_lazy = pl.scan_parquet(abexp_dir + chrom).select(
+            ["chrom", "end", "ref", "alt", "gene", "tissue", "abexp_v1.1"]
+        )
+        scores_chrom = (
+            scores_lazy.join(
+                varm.filter(pl.col("chrom") == chrom).lazy(),
+                on=["chrom", "end", "ref", "alt", "gene"],
+                how="semi",
+            )
+            .collect(engine="streaming")
+            .with_columns(
+                tissue="abexp_"
+                + pl.col("tissue")
+                .str.replace_all(r"\(", "_")
+                .str.replace_all(r"\)", "")
+                .str.replace_all(" - ", "_")
+                .str.replace_all(" ", "_")
+                .str.to_lowercase(),
+                id=pl.col("chrom")
+                + ":"
+                + pl.col("end").cast(pl.Utf8)
+                + ":"
+                + pl.col("ref")
+                + ":"
+                + pl.col("alt"),
+            )
+            .pivot(
+                values="abexp_v1.1",
+                index=["id", "chrom", "end", "ref", "alt", "gene"],
+                on="tissue",
+            )
+            .rename({"end": "pos", "gene": "region"})
+        )
+        chrom_dfs.append(scores_chrom)
+        logger.info(f"  AbExp done for {chrom}")
+
+    all_scores = pl.concat(chrom_dfs)
+    abexp_columns = set(all_scores.columns) - {
+        "id",
+        "chrom",
+        "pos",
+        "ref",
+        "alt",
+        "region",
+    }
+    logger.info(f"Computing AbExp abs-max across {len(abexp_columns)} tissue columns")
+    all_scores = all_scores.with_columns(
+        abexp_abs_max=pl.max_horizontal([pl.col(c).abs() for c in abexp_columns])
+    )
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    all_scores.write_parquet(output_path)
+    logger.info(f"AbExp scores written to {output_path}")
+
+
+# ── Step 2d: Protein domains ───────────────────────────────────────────────
+
+
+def prepare_protein_domains(ginfo_file, mobi_db_file, ted_file, lc_file, output_path):
+    """
+    Load and process protein domain annotations from:
+      - MobiDB  (disorder regions, LIP regions)
+      - TED     (structural domain boundaries)
+      - Low-complexity domains (Cascarina 2021)
+
+    Output parquet columns:
+      region, uniprot_id, domain_start, domain_end,
+      mobi_full_disorder_priority, mobi_curated_disorder_priority,
+      mobi_full_lip_priority, ted_domain, low_complexity_domain
+    """
+    logger.info(f"Loading gene info from {ginfo_file}")
+    ginfo = (
+        pl.read_parquet(ginfo_file)
+        .filter(pl.col("ensembl_canonical"))
+        .select(
+            [
+                "gene_stable_id",
+                "gene_name",
+                "uniprotkb_gene_name_id",
+                "uniprotkb_gene_name_symbol",
+                "gene_type",
+            ]
+        )
+        .rename(
+            {
+                "gene_stable_id": "region",
+                "uniprotkb_gene_name_id": "uniprot_id",
+            }
+        )
+        .filter(pl.col("gene_type") == "protein_coding")
+    )
+
+    # ── MobiDB ────────────────────────────────────────────────────────────
+    logger.info(f"Loading MobiDB from {mobi_db_file}")
+    mobi_df_raw = pl.read_csv(
+        mobi_db_file,
+        separator="\t",
+        has_header=False,
+        new_columns=[
+            "uniprot_id",
+            "feature",
+            "protein_regions",
+            "disorder_content",
+            "disorder_count",
+            "length",
+        ],
+    )
+    mobi_df = (
+        mobi_df_raw.join(
+            ginfo.select(["uniprot_id", "region"]).unique(),
+            on="uniprot_id",
+            how="inner",
+        )
+        .with_columns(pl.col("protein_regions").str.split(","))
+        .explode("protein_regions")
+        .with_columns(
+            pl.col("protein_regions")
+            .str.split_exact("..", 1)
+            .struct.rename_fields(["domain_start", "domain_end"])
+            .alias("protein_region_struct")
+        )
+        .unnest("protein_region_struct")
+        .with_columns(
+            [
+                pl.col("domain_start").cast(pl.Int64),
+                pl.col("domain_end").cast(pl.Int64),
+            ]
+        )
+        .with_columns(
+            mobi_feature_source=pl.col("feature").str.split("-").list.get(0),
+            mobi_feature_type=pl.col("feature").str.split("-").list.get(1),
+            mobi_feature_subtype=pl.col("feature").str.split("-").list.get(2),
+        )
+        .with_columns(
+            mobi_full_disorder_priority=(
+                (pl.col("mobi_feature_source") == "curated")
+                & (pl.col("mobi_feature_type") == "disorder")
+            ),
+            mobi_curated_disorder_priority=(
+                (pl.col("mobi_feature_source") == "curated")
+                & (pl.col("mobi_feature_type") == "disorder")
+                & (pl.col("mobi_feature_subtype") == "priority")
+            ),
+            mobi_full_lip_priority=(
+                (pl.col("mobi_feature_type") == "lip")
+                & (pl.col("mobi_feature_subtype") == "priority")
+            ),
+        )
+        .filter(
+            pl.col("mobi_full_disorder_priority")
+            | pl.col("mobi_curated_disorder_priority")
+            | pl.col("mobi_full_lip_priority")
+        )
+        .select(
+            [
+                "region",
+                "uniprot_id",
+                "domain_start",
+                "domain_end",
+                "mobi_full_disorder_priority",
+                "mobi_curated_disorder_priority",
+                "mobi_full_lip_priority",
+            ]
+        )
+        .unique()
+    )
+    logger.info(f"  MobiDB: {len(mobi_df)} domain entries")
+
+    # ── TED domains ───────────────────────────────────────────────────────
+    logger.info(f"Loading TED domains from {ted_file}")
+    ted_df_raw = pl.read_csv(ted_file, separator="\t", has_header=False)
+    ted_df = (
+        ted_df_raw.with_columns(
+            uniprot_id=pl.col("column_1").str.split("-").list.get(1),
+        )
+        .with_columns(pl.col("column_4").str.split("_"))
+        .explode("column_4")
+        .with_columns(
+            pl.col("column_4")
+            .str.split_exact("-", 1)
+            .struct.rename_fields(["domain_start", "domain_end"])
+            .alias("protein_region_struct")
+        )
+        .unnest("protein_region_struct")
+        .with_columns(
+            [
+                pl.col("domain_start").cast(pl.Int64),
+                pl.col("domain_end").cast(pl.Int64),
+            ],
+            ted_domain=pl.lit(True),
+        )
+        .select(["uniprot_id", "domain_start", "domain_end", "ted_domain"])
+        .unique()
+        .join(
+            ginfo.select(["uniprot_id", "region"]).unique(),
+            on="uniprot_id",
+            how="inner",
+        )
+    )
+    logger.info(f"  TED: {len(ted_df)} domain entries")
+
+    # ── Low-complexity domains ─────────────────────────────────────────────
+    logger.info(f"Loading low-complexity domains from {lc_file}")
+    lc_df_raw = pl.read_csv(lc_file, separator="\t")
+    lc_df = (
+        lc_df_raw.filter(pl.col("Organism") == "H. sapiens")
+        .rename({"Protein ID": "uniprot_id"})
+        .with_columns(
+            pl.col("Domain Boundaries")
+            .str.strip_chars("()")
+            .str.split_exact("-", 1)
+            .struct.rename_fields(["domain_start", "domain_end"])
+            .alias("protein_region_struct")
+        )
+        .unnest("protein_region_struct")
+        .with_columns(
+            [
+                pl.col("domain_start").cast(pl.Int64),
+                pl.col("domain_end").cast(pl.Int64),
+            ],
+            low_complexity_domain=pl.lit(True),
+        )
+        .select(["uniprot_id", "domain_start", "domain_end", "low_complexity_domain"])
+        .unique()
+        .join(
+            ginfo.select(["uniprot_id", "region"]).unique(),
+            on="uniprot_id",
+            how="inner",
+        )
+    )
+    logger.info(f"  Low-complexity: {len(lc_df)} domain entries")
+
+    # ── Combine ───────────────────────────────────────────────────────────
+    logger.info("Combining all domain annotations")
+    all_domains = pl.concat([mobi_df, ted_df, lc_df], how="diagonal").fill_null(False)
+    logger.info(f"Total domain entries: {len(all_domains)}")
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    all_domains.write_parquet(output_path)
+    logger.info(f"Protein domain annotations written to {output_path}")
+
+
+# ── Step 2e: ENCODE cCRE ──────────────────────────────────────────────────
+
+# cCRE type → output boolean column name mapping
+CCRE_COLUMN_MAP = {
+    "PLS": "encode_pls",
+    "pELS": "encode_pels",
+    "dELS": "encode_dels",
+    "CA": "encode_ca",
+    "CA-CTCF": "encode_ca-ctcf",
+    "CA-TF": "encode_ca-tf",
+    "CA-H3K4me3": "encode_ca-h3k4me3",
+    "TF": "encode_tf",
+    "Not annotated in ENCODE": "not_annotated_in_encode",
+}
+
+
+def prepare_encode(variant_metadata_path, encode_bed_file, output_path):
+    """
+    Annotate variants with ENCODE cCRE (candidate cis-Regulatory Element) types
+    using a PyRanges genomic overlap (left) join.
+
+    Produces boolean columns for each cCRE type:
+      encode_pls, encode_pels, encode_dels, encode_ca, encode_ca-ctcf,
+      encode_ca-tf, encode_ca-h3k4me3, encode_tf, not_annotated_in_encode
+
+    Input:
+      variant_metadata_path – parquet with at minimum columns: id, chrom, pos
+      encode_bed_file        – ENCODE cCRE BED file (e.g. ENCFF420VPZ.bed);
+                               the BlockCount column must contain the cCRE type.
+    Output: parquet with columns: id, encode_pls, …, not_annotated_in_encode
+    """
+    logger.info(f"Loading variant metadata from {variant_metadata_path}")
+    vm = pd.read_parquet(variant_metadata_path, columns=["id", "chrom", "pos"])
+
+    logger.info(f"Loading ENCODE cCRE BED from {encode_bed_file}")
+    cres_df = pr.read_bed(encode_bed_file, as_df=True)
+    cres_df.rename(columns={"BlockCount": "Feature"}, inplace=True)
+    cres_pr = pr.PyRanges(cres_df)
+
+    # Build PyRanges from variant positions (SNV-style: [pos, pos+1))
+    vars_pr_df = vm[["id", "chrom", "pos"]].copy()
+    vars_pr_df = vars_pr_df.rename(columns={"chrom": "Chromosome", "pos": "Start"})
+    vars_pr_df["Start"] = vars_pr_df["Start"].astype(np.int64)
+    vars_pr_df["End"] = vars_pr_df["Start"] + 1
+    vars_pr = pr.PyRanges(vars_pr_df)
+
+    logger.info("Joining variants to ENCODE cCREs (PyRanges left join)")
+    joined = vars_pr.join(cres_pr, how="left").df.copy()
+
+    # Replace missing-match sentinel (-1) with readable label
+    joined["Feature"] = joined["Feature"].apply(
+        lambda el: "Not annotated in ENCODE" if str(el) == "-1" else el
+    )
+
+    # Create boolean dummy columns, one per cCRE type
+    encode_bool_cols = list(CCRE_COLUMN_MAP.values())
+    for feature, col_name in CCRE_COLUMN_MAP.items():
+        joined[col_name] = joined["Feature"] == feature
+
+    # A variant can overlap multiple cCREs → collapse with OR (max of bool)
+    result = joined.groupby("id")[encode_bool_cols].max().reset_index()
+
+    # Re-attach any variants that were dropped (shouldn't happen in left join,
+    # but guards against edge cases)
+    result = vm[["id"]].merge(result, on="id", how="left")
+    for col in encode_bool_cols:
+        result[col] = result[col].fillna(False)
+
+    logger.info(
+        f"Annotated {(~result['not_annotated_in_encode']).sum():,} / "
+        f"{len(result):,} variants with at least one ENCODE cCRE"
+    )
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    pl.from_pandas(result).write_parquet(output_path)
+    logger.info(f"ENCODE annotations written to {output_path}")
+
+
+# ── Step 2f: CPT-1 ────────────────────────────────────────────────────────
+
+
+def merge_cpt1(vep_processed_path, cpt1_dir, uniprot_map_file, ginfo_file, output_path):
+    """
+    Load CPT-1 per-protein CSV files and build a (region, amino_acids, prot_pos,
+    cpt1_llr) table for later joining.
+    Requires VEP-processed output to restrict to regions present in the dataset.
+    """
+    logger.info(f"Loading gene info from {ginfo_file}")
+    ginfo = (
+        pl.read_parquet(ginfo_file)
+        .filter(pl.col("ensembl_canonical"))
+        .select(["gene_stable_id", "uniprotkb_gene_name_id"])
+        .rename({"gene_stable_id": "region", "uniprotkb_gene_name_id": "uniprot_id"})
+    )
+
+    logger.info(f"Loading UniProt entry-name map from {uniprot_map_file}")
+    uniprot_entry_map = pl.read_csv(uniprot_map_file).select(
+        uniprot_id=pl.col("id"),
+        entry_name=pl.col("gene"),
+    )
+
+    cpt1_entry_to_region = (
+        uniprot_entry_map.join(ginfo, on="uniprot_id", how="inner")
+        .select(["entry_name", "region"])
+        .unique()
+    )
+
+    # Restrict to regions present in the annotation data
+    logger.info("Restricting CPT-1 map to regions present in VEP output")
+    present_regions = (
+        pl.scan_parquet(vep_processed_path).select("region").unique().collect()
+    )
+    cpt1_entry_to_region = cpt1_entry_to_region.join(
+        present_regions, on="region", how="semi"
+    )
+    needed_entries = set(cpt1_entry_to_region["entry_name"].to_list())
+    logger.info(f"Loading CPT-1 scores for {len(needed_entries)} proteins")
+
+    cpt1_dfs = []
+    for entry_name in tqdm(sorted(needed_entries)):
+        path = f"{cpt1_dir}/CPT1_all_proteins/{entry_name}_HUMAN.csv.gz"
+        if not os.path.exists(path):
+            continue
+        df = (
+            pl.read_csv(path)
+            .rename({"CPT1_score": "cpt1_llr"})
+            .with_columns(
+                ref_aa=pl.col("mutant").str.slice(0, 1),
+                alt_aa=pl.col("mutant").str.slice(-1, 1),
+                prot_pos=pl.col("mutant").str.slice(
+                    1, pl.col("mutant").str.len_chars() - 2
+                ),
+            )
+            .with_columns(
+                amino_acids=pl.col("ref_aa") + "/" + pl.col("alt_aa"),
+                entry_name=pl.lit(entry_name),
+            )
+            .select(["entry_name", "amino_acids", "prot_pos", "cpt1_llr"])
+        )
+        cpt1_dfs.append(df)
+
+    if not cpt1_dfs:
+        logger.warning("No CPT-1 files found; writing empty table")
+        pl.DataFrame(
+            {"region": [], "amino_acids": [], "prot_pos": [], "cpt1_llr": []}
+        ).write_parquet(output_path)
+        return
+
+    cpt1_scores = (
+        pl.concat(cpt1_dfs)
+        .join(cpt1_entry_to_region, on="entry_name", how="inner")
+        .select(["region", "amino_acids", "prot_pos", "cpt1_llr"])
+    )
+    logger.info(f"Total CPT-1 scores: {len(cpt1_scores):,}")
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    cpt1_scores.write_parquet(output_path)
+    logger.info(f"CPT-1 scores written to {output_path}")
+
+
+# ── Step 3: Merge all pre-CADD ─────────────────────────────────────────────
+
+
+def merge_all_pre_cadd(
+    vep_processed_path,
+    absplice2_path,
+    gpn_msa_path,
+    # abexp_path,
+    protein_domains_path,
+    cpt1_path,
+    promoter_ai_file,
+    pai3_file,
+    encode_path,
+    output_path,
+):
+    """
+    Merge all external scores (except CADD) into the main annotation table:
+      AbSplice2, GPN-MSA, AbExp, PromoterAI, PrimateAI3D,
+      protein domains (MobiDB/TED/LC), CPT-1, ENCODE.
+    Writes to output_path (the pre-CADD intermediate).
+    """
+    logger.info("Loading VEP-processed annotations")
+    annos = pl.scan_parquet(vep_processed_path)
+
+    # ── AbSplice2 ─────────────────────────────────────────────────────────
+    logger.info("Merging AbSplice2 scores")
+    absplice2 = pl.scan_parquet(absplice2_path)
+    annos = annos.join(
+        absplice2,
+        on=["chrom", "pos", "ref", "alt", "gene"],
+        how="left",
+        validate="1:1",
+    ).rename({col: col.lower() for col in absplice2.collect_schema().names()})
+
+    # ── GPN-MSA ───────────────────────────────────────────────────────────
+    logger.info("Merging GPN-MSA scores")
+    gpn_msa = pl.scan_parquet(gpn_msa_path)
+    annos = annos.join(gpn_msa, on="id", how="left", validate="m:1")
+
+    # # ── AbExp ─────────────────────────────────────────────────────────────
+    # logger.info("Merging AbExp scores")
+    # abexp = pl.scan_parquet(abexp_path).drop(["chrom", "ref", "alt", "pos"])
+    # annos = annos.join(abexp, on=["id", "region"], how="left", validate="1:1")
+
+    # ── PromoterAI ────────────────────────────────────────────────────────
+    logger.info("Merging PromoterAI scores")
+    promoter_ai = (
+        pl.scan_parquet(promoter_ai_file)
+        .with_columns(
+            pl.concat_str(
+                [
+                    pl.col("chrom"),
+                    pl.col("pos").cast(pl.Utf8),
+                    pl.col("ref"),
+                    pl.col("alt"),
+                ],
+                separator=":",
+            ).alias("id")
+        )
+        .rename({"gene": "gene_name", "gene_id": "gene", "promoterAI": "promoterai"})
+        .with_columns(pl.col("promoterai").abs().alias("promoterai_abs"))
+        .select("promoterai", "promoterai_abs", "id", "gene")
+    )
+    scores = annos.select("gene", "id").join(
+        promoter_ai, how="left", on=["id", "gene"], validate="1:m"
+    )
+    scores_grouped = scores.group_by(["gene", "id"]).agg(
+        pl.col("promoterai").sort_by(pl.col("promoterai_abs"), descending=True).first()
+    )
+    annos = annos.join(
+        scores_grouped.select("promoterai", "id", "gene"),
+        how="left",
+        on=["id", "gene"],
+        validate="1:1",
+    )
+
+    # ── PrimateAI-3D ─────────────────────────────────────────────────────
+    logger.info("Merging PrimateAI-3D scores")
+    paidf = pl.scan_parquet(pai3_file)
+    annos = annos.join(paidf, how="left", on=["id", "feature"], validate="1:1")
+
+    # ── Protein domains ───────────────────────────────────────────────────
+    logger.info("Merging protein domain annotations")
+    all_domains = pl.read_parquet(protein_domains_path)
+    schema_names = annos.collect_schema().names()
+
+    if "protein_position" in schema_names:
+        anno_coding = (
+            annos.select(["id", "region", "protein_position"])
+            .drop_nulls("protein_position")
+            .with_columns(pos_raw=pl.col("protein_position").str.split("/").list.get(0))
+            .with_columns(split_struct=pl.col("pos_raw").str.split_exact("-", 1))
+            .with_columns(
+                aa_start=pl.col("split_struct")
+                .struct.field("field_0")
+                .cast(pl.Int32, strict=False),
+                aa_end=pl.col("split_struct")
+                .struct.field("field_1")
+                .fill_null(pl.col("split_struct").struct.field("field_0"))
+                .cast(pl.Int32, strict=False),
+            )
+            .select(["id", "region", "aa_start", "aa_end"])
+            .collect()
+        )
+
+        overlap_df = (
+            anno_coding.lazy()
+            .join(all_domains.lazy(), on="region", how="inner")
+            .filter(
+                (
+                    (pl.col("aa_start") <= pl.col("domain_end"))
+                    & (pl.col("aa_start") >= pl.col("domain_start"))
+                )
+                | (
+                    (pl.col("aa_end") <= pl.col("domain_end"))
+                    & (pl.col("aa_end") >= pl.col("domain_start"))
+                )
+            )
+            .group_by(["id", "region", "aa_start", "aa_end"])
+            .agg(
+                pl.col("mobi_full_disorder_priority").max(),
+                pl.col("mobi_curated_disorder_priority").max(),
+                pl.col("mobi_full_lip_priority").max(),
+                pl.col("ted_domain").max(),
+                pl.col("low_complexity_domain").max(),
+            )
+            # Collapse to unique (id, region) pairs
+            .group_by(["id", "region"])
+            .agg(
+                pl.col("mobi_full_disorder_priority").max(),
+                pl.col("mobi_curated_disorder_priority").max(),
+                pl.col("mobi_full_lip_priority").max(),
+                pl.col("ted_domain").max(),
+                pl.col("low_complexity_domain").max(),
+            )
+            .collect()
+        )
+
+        domain_annos = (
+            annos.select(["id", "region"])
+            .join(overlap_df.lazy(), on=["id", "region"], how="left")
+            .with_columns(
+                pl.col("mobi_full_disorder_priority").fill_null(False),
+                pl.col("mobi_curated_disorder_priority").fill_null(False),
+                pl.col("mobi_full_lip_priority").fill_null(False),
+                pl.col("ted_domain").fill_null(False),
+                pl.col("low_complexity_domain").fill_null(False),
+            )
+        )
+        annos = annos.join(
+            domain_annos, on=["id", "region"], how="left", validate="1:1"
+        )
+
+    # ── CPT-1 ─────────────────────────────────────────────────────────────
+    logger.info("Merging CPT-1 scores")
+    cpt1_scores = pl.scan_parquet(cpt1_path)
+    if (
+        "protein_position" in annos.collect_schema().names()
+        and "amino_acids" in annos.collect_schema().names()
+    ):
+        annos = (
+            annos.with_columns(
+                prot_pos=pl.col("protein_position").str.split("/").list.get(0)
+            )
+            .join(cpt1_scores, on=["region", "amino_acids", "prot_pos"], how="left")
+            .drop("prot_pos")
+        )
+
+    # ── ENCODE ────────────────────────────────────────────────────────────
+    # ENCODE is position-based (not gene-specific) → join on id only.
+    logger.info("Merging ENCODE cCRE annotations")
+    encode_bool_cols = list(CCRE_COLUMN_MAP.values())
+    encode_df = pl.scan_parquet(encode_path).select(["id"] + encode_bool_cols)
+    annos = annos.join(encode_df, on="id", how="left", validate="m:1")
+
+    logger.info(f"Writing pre-CADD annotations to {output_path}")
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    annos.sink_parquet(output_path, engine="streaming")
+    logger.info("Pre-CADD merge complete")
+
+
+# ── Step 4: CADD ───────────────────────────────────────────────────────────
+
+
+def merge_cadd(nocadd_path, cadd_file, cadd_columns, output_path):
+    """
+    Merge CADD scores and write the final annotation file.
+    Casts all float64 columns to float32 to reduce disk size.
+    """
+    logger.info("Loading pre-CADD annotations")
+    gc.collect()
+    annos = pl.scan_parquet(nocadd_path)
+
+    logger.info(f"Loading CADD scores from {cadd_file}")
+    cadd = (
+        pl.scan_parquet(cadd_file)
+        .with_columns(
+            pl.concat_str(
+                [
+                    "chr" + pl.col("#Chrom"),
+                    pl.col("Pos"),
+                    pl.col("Ref"),
+                    pl.col("Alt"),
+                ],
+                separator=":",
+            ).alias("id"),
+            pl.col("GeneID").alias("region"),
+        )
+        .drop(["#Chrom", "Pos", "Ref", "Alt", "GeneID"])
+    )
+
+    col_set = ["id", "region"] + cadd_columns
+    gene_set = set(annos.select(pl.col("region").unique()).collect().to_series())
+    logger.info(f"Filtering CADD for {len(gene_set)} genes")
+    cadd_small = cadd.select(*col_set).filter(pl.col("region").is_in(gene_set))
+
+    logger.info("Joining CADD scores")
+    annos = annos.join(cadd_small, on=["id", "region"], how="left")
+    annos = annos.rename({col: col.lower() for col in annos.collect_schema().names()})
+
+    logger.info("Casting float64 columns to float32")
+    float64_cols = [name for name, dtype in annos.schema.items() if dtype == pl.Float64]
+    annos = annos.with_columns([pl.col(c).cast(pl.Float32) for c in float64_cols])
+
+    logger.info(f"Writing final annotations to {output_path}")
+    annos.sink_parquet(output_path, engine="streaming")
+    logger.info("Done")
