@@ -1,5 +1,15 @@
 # annotation_dir: ${PERLOF_DATA}/project/deeprvat_wgs/input_data/annotations/genebass_1e6_metadata_only.ag
-annotation_dir: ${PERLOF_DATA}/project/deeprvat/ukb_gym/variant_files/qced_maf1e-3_loftee_olink_genes
+annotation_dir: ${PERLOF_DATA}/project/deeprvat_wgs/input_data/annotations/bcf2parquet_all_consolidated/batch1
+
+input_files:
+  fasta_path: ${PERLOF_DATA}/genomes/Gencode/Gencode_human/release_40/GRCh38.primary_assembly.genome.fa # needs to be dependent on  the genome build
+  gtf_path: ${PERLOF_DATA}/genomes/Gencode/Gencode_human/release_40/gencode.v40.annotation.gtf.gz
+  absp_dir: ${PERLOF_DATA}/project/absplice/AbSplice_2_0/data/results/snv_avsplice2_all_max_preds_NEW/hg38/model_27
+  scores_gpn_msa_file: ${PERLOF_DATA}/raw/gpn_msa/scores_gpn_msa_parquet/
+  promoter_ai_file: ${PERLOF_DATA}/raw/promoter_ai/promoterAI_tss500.parquet
+  abexp_dir: ${PERLOF_DATA}/public_webshare/public/abexp/hg38/chrom=
+  cadd_file: ${PERLOF_DATA}/raw/cadd/v1.7/GRCh38/whole_genome_SNVs.parquet
+  pai3_file: ${PERLOF_DATA}/databases/PrimateAI-3D/primate_ai_3d_scores.parquet
 
 annotation_specs:
   sift:
@@ -18,12 +28,8 @@ annotation_specs:
     - 0
   loftee_hc:
     - 0
-  # loftee_hc_is_na:
-  #   - 0
   loftee_lc:
     - 0
-  # loftee_lc_is_na:
-  #   - 0
   relative_cds_position:
     - 0
   next_in_frame_relative:
@@ -56,104 +62,104 @@ annotation_specs:
     - 0
   score_pai3d:
     - 0
-  abexp_adipose_subcutaneous:
-    - 0
-  abexp_adipose_visceral__omentum:
-    - 0
-  abexp_adrenal_gland:
-    - 0
-  abexp_artery_aorta:
-    - 0
-  abexp_artery_coronary:
-    - 0
-  abexp_artery_tibial:
-    - 0
-  abexp_brain_amygdala:
-    - 0
-  abexp_brain_anterior_cingulate_cortex__ba24:
-    - 0
-  abexp_brain_caudate__basal_ganglia:
-    - 0
-  abexp_brain_cerebellar_hemisphere:
-    - 0
-  abexp_brain_cerebellum:
-    - 0
-  abexp_brain_cortex:
-    - 0
-  abexp_brain_frontal_cortex__ba9:
-    - 0
-  abexp_brain_hippocampus:
-    - 0
-  abexp_brain_hypothalamus:
-    - 0
-  abexp_brain_nucleus_accumbens__basal_ganglia:
-    - 0
-  abexp_brain_putamen__basal_ganglia:
-    - 0
-  abexp_brain_spinal_cord__cervical_c-1:
-    - 0
-  abexp_brain_substantia_nigra:
-    - 0
-  abexp_breast_mammary_tissue:
-    - 0
-  abexp_cells_cultured_fibroblasts:
-    - 0
-  abexp_cells_ebv-transformed_lymphocytes:
-    - 0
-  abexp_colon_sigmoid:
-    - 0
-  abexp_colon_transverse:
-    - 0
-  abexp_esophagus_gastroesophageal_junction:
-    - 0
-  abexp_esophagus_mucosa:
-    - 0
-  abexp_esophagus_muscularis:
-    - 0
-  abexp_heart_atrial_appendage:
-    - 0
-  abexp_heart_left_ventricle:
-    - 0
-  abexp_kidney_cortex:
-    - 0
-  abexp_liver:
-    - 0
-  abexp_lung:
-    - 0
-  abexp_minor_salivary_gland:
-    - 0
-  abexp_muscle_skeletal:
-    - 0
-  abexp_nerve_tibial:
-    - 0
-  abexp_ovary:
-    - 0
-  abexp_pancreas:
-    - 0
-  abexp_pituitary:
-    - 0
-  abexp_prostate:
-    - 0
-  abexp_skin_not_sun_exposed__suprapubic:
-    - 0
-  abexp_skin_sun_exposed__lower_leg:
-    - 0
-  abexp_small_intestine_terminal_ileum:
-    - 0
-  abexp_spleen:
-    - 0
-  abexp_stomach:
-    - 0
-  abexp_testis:
-    - 0
-  abexp_thyroid:
-    - 0
-  abexp_uterus:
-    - 0
-  abexp_vagina:
-    - 0
-  abexp_whole_blood:
-    - 0
+  # abexp_adipose_subcutaneous:
+  #   - 0
+  # abexp_adipose_visceral__omentum:
+  #   - 0
+  # abexp_adrenal_gland:
+  #   - 0
+  # abexp_artery_aorta:
+  #   - 0
+  # abexp_artery_coronary:
+  #   - 0
+  # abexp_artery_tibial:
+  #   - 0
+  # abexp_brain_amygdala:
+  #   - 0
+  # abexp_brain_anterior_cingulate_cortex__ba24:
+  #   - 0
+  # abexp_brain_caudate__basal_ganglia:
+  #   - 0
+  # abexp_brain_cerebellar_hemisphere:
+  #   - 0
+  # abexp_brain_cerebellum:
+  #   - 0
+  # abexp_brain_cortex:
+  #   - 0
+  # abexp_brain_frontal_cortex__ba9:
+  #   - 0
+  # abexp_brain_hippocampus:
+  #   - 0
+  # abexp_brain_hypothalamus:
+  #   - 0
+  # abexp_brain_nucleus_accumbens__basal_ganglia:
+  #   - 0
+  # abexp_brain_putamen__basal_ganglia:
+  #   - 0
+  # abexp_brain_spinal_cord__cervical_c-1:
+  #   - 0
+  # abexp_brain_substantia_nigra:
+  #   - 0
+  # abexp_breast_mammary_tissue:
+  #   - 0
+  # abexp_cells_cultured_fibroblasts:
+  #   - 0
+  # abexp_cells_ebv-transformed_lymphocytes:
+  #   - 0
+  # abexp_colon_sigmoid:
+  #   - 0
+  # abexp_colon_transverse:
+  #   - 0
+  # abexp_esophagus_gastroesophageal_junction:
+  #   - 0
+  # abexp_esophagus_mucosa:
+  #   - 0
+  # abexp_esophagus_muscularis:
+  #   - 0
+  # abexp_heart_atrial_appendage:
+  #   - 0
+  # abexp_heart_left_ventricle:
+  #   - 0
+  # abexp_kidney_cortex:
+  #   - 0
+  # abexp_liver:
+  #   - 0
+  # abexp_lung:
+  #   - 0
+  # abexp_minor_salivary_gland:
+  #   - 0
+  # abexp_muscle_skeletal:
+  #   - 0
+  # abexp_nerve_tibial:
+  #   - 0
+  # abexp_ovary:
+  #   - 0
+  # abexp_pancreas:
+  #   - 0
+  # abexp_pituitary:
+  #   - 0
+  # abexp_prostate:
+  #   - 0
+  # abexp_skin_not_sun_exposed__suprapubic:
+  #   - 0
+  # abexp_skin_sun_exposed__lower_leg:
+  #   - 0
+  # abexp_small_intestine_terminal_ileum:
+  #   - 0
+  # abexp_spleen:
+  #   - 0
+  # abexp_stomach:
+  #   - 0
+  # abexp_testis:
+  #   - 0
+  # abexp_thyroid:
+  #   - 0
+  # abexp_uterus:
+  #   - 0
+  # abexp_vagina:
+  #   - 0
+  # abexp_whole_blood:
+  #   - 0
   abexp_abs_max:
     - 0
   gene_length: #remove genes with no length from annotation data frame
@@ -262,18 +268,23 @@ deeprvat_base_cols:
   - ref
   - alt
   - region
-  - mac_ukb
-  - sc_ukb
-  # - mac_ukb_eur
-  # - ukb_af
-  # - ukb_maf
-  # - gnomade_af
+  - mac_cohort
+  - sc_cohort
+  - maf_cohort
+  # - mac_cohort_eur
+  # - cohort_af
+  # - cohort_maf
+  - gnomade_af
+  - gnomadg_af
 
 gene_filters:
   biotypes:
     - protein_coding
-  # genes_to_keep_file: ${PERLOF_DATA}/project/deeprvat/wgs_preprocessing_rap/annotation/rerun/genebass_sig_genes_p1e06.parquet
+    # - lncRNA
+  # generated in deeprvat_wgs/bcf2parquet/2_create_input_batch_files.ipynb
+  genes_to_keep_file: ${PERLOF_DATA}/project/deeprvat_wgs/input_data/bcf2parquet/consolidated_file_lists/batch_1_covered_regions.parquet
 
+n_samples: 490_541
 cadd_columns:
   - Aparent2
   - CDSpos
