@@ -7,7 +7,7 @@ Pipeline steps implemented here:
   chunk_variant_metadata – split variant_metadata.parquet into per-chunk VCF files
   consolidate_vep        – merge VEP chunk txt outputs into annotations_vep.parquet
   process_vep           – VEP + LOFTEE + MAF + CDS-pos + start-lost ATG
-                          + SpliceAI + 5'UTR dummies + indel flags + dist-to-TSS
+                          + SpliceAI + BLOSUM62 + 5'UTR dummies + indel flags + dist-to-TSS
   merge_absplice2       – AbSplice2 gene-level score join
   merge_gpn_msa         – GPN-MSA chromosome-level score join
   merge_abexp           – AbExp v1.1 tissue score join + pivot + abs-max
@@ -37,6 +37,39 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
+
+
+# ── BLOSUM62 substitution matrix ───────────────────────────────────────────
+# curl -s "https://ftp.ncbi.nlm.nih.gov/repository/blocks/unix/blosum/BLOSUM/blosum62.sij"
+def _load_blosum62_sij(path: str) -> pl.DataFrame:
+    """Parse an NCBI .sij lower-triangle matrix file into a symmetrised Polars DataFrame."""
+    aa_order = []
+    rows = []
+    with open(path) as fh:
+        for line in fh:
+            if line.startswith("#"):
+                continue
+            tokens = line.split()
+            if not tokens:
+                continue
+            # Header line: all tokens are single uppercase letters
+            if all(len(t) == 1 and t.isupper() for t in tokens):
+                aa_order = tokens
+            else:
+                rows.append([float(v) for v in tokens])
+    n = len(aa_order)
+    assert len(rows) == n, f"Expected {n} data rows, got {len(rows)}"
+    pairs_ref, pairs_alt, scores = [], [], []
+    for i, aa1 in enumerate(aa_order):
+        for j, aa2 in enumerate(aa_order):
+            val = rows[max(i, j)][min(i, j)]
+            pairs_ref.append(aa1)
+            pairs_alt.append(aa2)
+            scores.append(val)
+    return pl.DataFrame(
+        {"ref_aa": pairs_ref, "alt_aa": pairs_alt, "blosum62": scores},
+        schema={"ref_aa": pl.Utf8, "alt_aa": pl.Utf8, "blosum62": pl.Float32},
+    )
 
 
 # ── Low-level helpers ──────────────────────────────────────────────────────
@@ -228,6 +261,7 @@ def process_vep(
     variant_metadata_file,
     fasta_path,
     gtf_path,
+    blosum_path,
     output_path,
     gene_filters=None,
     n_samples=None,
@@ -452,6 +486,28 @@ def process_vep(
             .list.max()
             .alias("spliceai_delta_score")
         ).drop("spliceai_pred")
+
+    # ── BLOSUM62 scores for missense substitutions ────────────────────────
+    logger.info("Computing BLOSUM62 scores")
+    if "amino_acids" in annos.collect_schema().names():
+        _BLOSUM62_DF = _load_blosum62_sij(blosum_path)
+        annos = (
+            annos.with_columns(
+                pl.col("amino_acids")
+                .str.extract(r"^([A-Z])\/([A-Z])$", group_index=1)
+                .alias("_ref_aa"),
+                pl.col("amino_acids")
+                .str.extract(r"^([A-Z])\/([A-Z])$", group_index=2)
+                .alias("_alt_aa"),
+            )
+            .join(
+                _BLOSUM62_DF.lazy(),
+                left_on=["_ref_aa", "_alt_aa"],
+                right_on=["ref_aa", "alt_aa"],
+                how="left",
+            )
+            .drop(["_ref_aa", "_alt_aa"])
+        )
 
     # ── 5' UTR dummies ────────────────────────────────────────────────────
     logger.info("Processing 5' UTR variant consequence annotations")
@@ -718,7 +774,7 @@ def prepare_protein_domains(ginfo_file, mobi_db_file, ted_file, lc_file, output_
     logger.info(f"Loading gene info from {ginfo_file}")
     ginfo = (
         pl.read_parquet(ginfo_file)
-        .filter(pl.col("ensembl_canonical"))
+        .filter(pl.col("ensembl_canonical") == 1)
         .select(
             [
                 "gene_stable_id",
@@ -975,7 +1031,7 @@ def merge_cpt1(vep_processed_path, cpt1_dir, uniprot_map_file, ginfo_file, outpu
     logger.info(f"Loading gene info from {ginfo_file}")
     ginfo = (
         pl.read_parquet(ginfo_file)
-        .filter(pl.col("ensembl_canonical"))
+        .filter(pl.col("ensembl_canonical") == 1)
         .select(["gene_stable_id", "uniprotkb_gene_name_id"])
         .rename({"gene_stable_id": "region", "uniprotkb_gene_name_id": "uniprot_id"})
     )
