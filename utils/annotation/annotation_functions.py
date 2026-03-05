@@ -150,6 +150,7 @@ def chunk_variant_metadata(
     Path(vcf_output_dir).mkdir(parents=True, exist_ok=True)
 
     vm = pl.scan_parquet(variant_metadata_path)
+
     num_rows = vm.select(pl.len()).collect().item()
     num_chunks = (num_rows + lines_per_chunk - 1) // lines_per_chunk
     logger.info(
@@ -160,6 +161,15 @@ def chunk_variant_metadata(
 
     for i in range(num_chunks):
         chunk_df = vm.slice(i * lines_per_chunk, lines_per_chunk).collect()
+        chunk_df = chunk_df.with_columns(
+            chrom_sort_key=pl.when(
+                pl.col("chrom").str.replace("chr", "").str.to_uppercase() == "X"
+            )
+            .then(23)
+            .when(pl.col("chrom").str.replace("chr", "").str.to_uppercase() == "Y")
+            .then(24)
+            .otherwise(pl.col("chrom").str.replace("chr", "").cast(pl.Int64()))
+        ).sort(["chrom_sort_key", "pos"])
         out_path = Path(vcf_output_dir) / f"variant_metadata_chunk_{i + 1}.vcf"
         with open(out_path, "w") as f:
             f.write(vcf_header)
@@ -570,6 +580,7 @@ def process_vep(
         .otherwise(pl.col("End")),
     ).select(["tss", "Strand", "gene_length", "region"])
 
+    logger.info("Joining distance to TSS")
     anno_tss = (
         annos.select(["id", "pos", "region"])
         .join(tss_df.lazy(), on="region", how="left")
@@ -578,7 +589,7 @@ def process_vep(
             .then(pl.col("pos") - pl.col("tss"))
             .otherwise(pl.col("tss") - pl.col("pos"))
         )
-        .collect(engine="streaming")
+        # .collect(engine="streaming")
     )
     anno_tss = anno_tss.rename({col: col.lower() for col in anno_tss.columns})
     annos = annos.join(anno_tss.lazy(), on=["id", "pos", "region"], how="left")
