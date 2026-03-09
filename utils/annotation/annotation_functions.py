@@ -16,6 +16,7 @@ Pipeline steps implemented here:
   merge_all_pre_cadd    – join AbSplice2 / GPN-MSA / AbExp / PromoterAI /
                           PrimateAI3D / protein domains / CPT-1 / ENCODE
   merge_cadd            – CADD score join + final float32 cast + write
+  fill_nulls            – fill missing values, add _is_na indicators, select final columns
 """
 
 import gc
@@ -241,6 +242,7 @@ def consolidate_vep(vcf_dir, annotated_dir, output_path):
             comment_prefix="##",
             null_values="-",
             infer_schema_length=500_000,
+            schema_overrides={"#CHROM": pl.String, "POS": pl.Int64},
         ).rename({"#CHROM": "CHROM"})
 
         anno = pl.read_csv(
@@ -249,6 +251,38 @@ def consolidate_vep(vcf_dir, annotated_dir, output_path):
             comment_prefix="##",
             null_values="-",
             infer_schema_length=500_000,
+            schema_overrides={
+                "#Uploaded_variation": pl.String,
+                "DISTANCE": pl.Int64,
+                "STRAND": pl.Int64,
+                "gnomADe_AF": pl.Float32,
+                "gnomADe_AFR_AF": pl.Float32,
+                "gnomADe_AMR_AF": pl.Float32,
+                "gnomADe_ASJ_AF": pl.Float32,
+                "gnomADe_EAS_AF": pl.Float32,
+                "gnomADe_FIN_AF": pl.Float32,
+                "gnomADe_MID_AF": pl.Float32,
+                "gnomADe_NFE_AF": pl.Float32,
+                "gnomADe_REMAINING_AF": pl.Float32,
+                "gnomADe_SAS_AF": pl.Float32,
+                "gnomADg_AF": pl.Float32,
+                "gnomADg_AFR_AF": pl.Float32,
+                "gnomADg_AMI_AF": pl.Float32,
+                "gnomADg_AMR_AF": pl.Float32,
+                "gnomADg_ASJ_AF": pl.Float32,
+                "gnomADg_EAS_AF": pl.Float32,
+                "gnomADg_FIN_AF": pl.Float32,
+                "gnomADg_MID_AF": pl.Float32,
+                "gnomADg_NFE_AF": pl.Float32,
+                "gnomADg_REMAINING_AF": pl.Float32,
+                "gnomADg_SAS_AF": pl.Float32,
+                "CADD_PHRED": pl.Float32,
+                "CADD_RAW": pl.Float32,
+                "am_pathogenicity": pl.Float32,
+                "existing_InFrame_oORFs": pl.Int64,
+                "existing_OutOfFrame_oORFs": pl.Int64,
+                "existing_uORFs": pl.Int64,
+            },
         ).rename({"#Uploaded_variation": "ID"})
 
         chunk_df = meta.join(anno, on="ID")
@@ -492,7 +526,7 @@ def process_vep(
             pl.col("spliceai_pred")
             .str.split("|")
             .list.slice(1, 4)
-            .list.eval(pl.element().cast(pl.Float64, strict=False))
+            .list.eval(pl.element().cast(pl.Float32, strict=False))
             .list.max()
             .alias("spliceai_delta_score")
         ).drop("spliceai_pred")
@@ -1295,7 +1329,7 @@ def merge_all_pre_cadd(
 # ── Step 4: CADD ───────────────────────────────────────────────────────────
 
 
-def merge_cadd(nocadd_path, cadd_file, cadd_columns, output_path):
+def merge_cadd(nocadd_path, cadd_file, annotation_columns, output_path):
     """
     Merge CADD scores and write the final annotation file.
     Casts all float64 columns to float32 to reduce disk size.
@@ -1321,8 +1355,11 @@ def merge_cadd(nocadd_path, cadd_file, cadd_columns, output_path):
         )
         .drop(["#Chrom", "Pos", "Ref", "Alt", "GeneID"])
     )
-
-    col_set = ["id", "region"] + cadd_columns
+    to_lower_renamer = {i: i.lower() for i in cadd.columns}
+    cadd = cadd.rename(to_lower_renamer)
+    col_set = list(set(["id", "region"] + annotation_columns))
+    col_set = [col for col in col_set if col in cadd.columns]
+    logger.info(f"Joining columns from cadd: {col_set}")
     gene_set = set(annos.select(pl.col("region").unique()).collect().to_series())
     logger.info(f"Filtering CADD for {len(gene_set)} genes")
     cadd_small = cadd.select(*col_set).filter(pl.col("region").is_in(gene_set))
@@ -1336,5 +1373,54 @@ def merge_cadd(nocadd_path, cadd_file, cadd_columns, output_path):
     annos = annos.with_columns([pl.col(c).cast(pl.Float32) for c in float64_cols])
 
     logger.info(f"Writing final annotations to {output_path}")
+    annos.sink_parquet(output_path, engine="streaming")
+    logger.info("Done")
+
+
+# ── Step 5: Fill nulls ──────────────────────────────────────────────────────
+
+
+def fill_nulls(input_path, annotation_specs, cols_to_keep, output_path):
+    """
+    Fill missing values, add per-column _is_na indicators, and select the
+    final output schema.
+
+    annotation_specs: dict mapping column name → [fill_value]  (from config)
+    cols_to_keep: list of columns to keep in the output
+    Consequence columns (consequence_*) are always filled with 0; no _is_na
+    indicator is added for them.
+    """
+    fill_value_mapping = {col: vals[0] for col, vals in annotation_specs.items()}
+
+    logger.info(f"Reading annotations from {input_path}")
+    annos = pl.scan_parquet(input_path)
+
+    logger.info("Filling consequence columns with 0")
+    consequence_cols = [
+        col for col in annos.collect_schema().names() if "consequence_" in col
+    ]
+    consequence_col_fills = {col: 0 for col in consequence_cols}
+    fill_vals = {**fill_value_mapping, **consequence_col_fills}
+
+    all_cols = cols_to_keep + consequence_cols
+    logger.info(f"Selecting {len(all_cols)} cols")
+    annos = annos.select(all_cols)
+
+    # Only fill columns that are actually present after selection (guards against
+    # annotation_specs entries not listed in annotation_columns).
+    schema_names = set(annos.collect_schema().names())
+    fill_vals = {col: val for col, val in fill_vals.items() if col in schema_names}
+    logger.info(f"Filling {len(fill_vals)} columns")
+
+    logger.info("Filling nulls and adding _is_na indicators")
+    for col, fill_val in fill_vals.items():
+        if "consequence_" not in col:
+            annos = annos.with_columns(
+                pl.col(col).is_null().cast(pl.Int8).alias(f"{col}_is_na")
+            )
+        annos = annos.with_columns(pl.col(col).fill_null(fill_val).alias(col))
+
+    logger.info(f"Writing fill-null annotations to {output_path}")
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
     annos.sink_parquet(output_path, engine="streaming")
     logger.info("Done")

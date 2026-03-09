@@ -25,6 +25,8 @@ DAG overview:
                                │
                        step4_merge_cadd
                                │
+                       step5_fill_nulls
+                               │
                           [final output]
 
 Usage:
@@ -40,9 +42,13 @@ from pathlib import Path
 # Make annotation_functions importable from run: blocks
 sys.path.insert(0, str(Path(workflow.snakefile).parent))
 
+# General config (stable: reference paths, annotation_specs, column lists).
+# Run-specific config (annotation_dir, gene_filters, n_samples) is passed via
+# --configfile annotation_config.yaml on the command line and takes precedence.
+configfile: str(Path(workflow.snakefile).parent / "annotation_config_general.yaml")
 configfile: "annotation_config.yaml"
 
-ANNOTATION_DIR = config.get("annotation_dir", "./")
+ANNOTATION_DIR = config.get("annotation_dir", os.getcwd())
 TMP_DIR        = f"{ANNOTATION_DIR}/tmp"
 IN             = config["input_files"]
 VEP_CFG        = config.get("vep", {})
@@ -52,10 +58,7 @@ skip_vep = False
 
 rule all:
     input:
-        f"{ANNOTATION_DIR}/vep_annotations_processed_nonan_cadd.parquet"
-# rule all:
-#     input:
-#         f"{ANNOTATION_DIR}/annotations_vep.parquet"
+        f"{ANNOTATION_DIR}/vep_annotations_processed_cadd_fill_na.parquet"
 
 
 # ── Step 0: VEP chunking, annotation, consolidation ──────────────────────
@@ -142,9 +145,10 @@ if not skip_vep:
             --dont_skip
             """
 
-
     def get_vep_annotated_chunks(wildcards):
+        # try:
         vcf_dir = checkpoints.step0_chunk_variants.get().output[0]
+
         chunks = glob_wildcards(
             vcf_dir + "/variant_metadata_chunk_{chunk}.vcf"
         ).chunk
@@ -152,6 +156,16 @@ if not skip_vep:
             f"{TMP_DIR}/vep_chunks/annotated/variant_annotated_chunk_{{chunk}}.txt",
             chunk=chunks,
         )
+        # except: # can be deleted in future, only used for handling old file naming
+        #     vcf_dir = "tmp/vep_chunks/vcf/"
+
+        #     chunks = glob_wildcards(
+        #         vcf_dir + "/variant_metadata_chunk_{chunk}.vcf"
+        #     ).chunk
+        #     return expand(
+        #         f"{TMP_DIR}/vep_chunks/annotated/vep_annotated_chunk_{{chunk}}.txt",
+        #         chunk=chunks,
+        #     )
 
 
     rule step0_consolidate_vep:
@@ -367,7 +381,7 @@ rule step3_merge_all_pre_cadd:
         )
 
 
-# ── Step 4: CADD merge + final output ────────────────────────────────────
+# ── Step 4: CADD merge ────────────────────────────────────────────────────
 # Kept separate because the CADD file is very large; reloading after step 3
 # frees the memory used by all the intermediate joins.
 
@@ -386,6 +400,29 @@ rule step4_merge_cadd:
         merge_cadd(
             nocadd_path  = input.nocadd,
             cadd_file    = input.cadd,
-            cadd_columns = config["cadd_columns"],
+            annotation_columns = config["annotation_columns"],
             output_path  = output[0],
+        )
+
+
+# ── Step 5: Fill nulls + column selection ────────────────────────────────
+# Fills missing values using annotation_specs defaults from the general config.
+# Consequence columns (consequence_*) are always filled with 0.
+# For each non-consequence column an additional <col>_is_na indicator is added.
+# Selects annotation_columns + all consequence columns as the final output schema.
+
+rule step5_fill_nulls:
+    input:
+        f"{ANNOTATION_DIR}/vep_annotations_processed_nonan_cadd.parquet"
+    output:
+        f"{ANNOTATION_DIR}/vep_annotations_processed_cadd_fill_na.parquet"
+    resources:
+        mem_mb = 64_000,
+    run:
+        from annotation_functions import fill_nulls
+        fill_nulls(
+            input_path         = input[0],
+            annotation_specs   = config["annotation_specs"],
+            cols_to_keep       = config["annotation_columns"],
+            output_path        = output[0],
         )
