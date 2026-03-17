@@ -1397,13 +1397,14 @@ def fill_nulls(input_path, annotation_specs, cols_to_keep, output_path):
 
     logger.info("Filling consequence columns with 0")
     consequence_cols = [
-        col for col in annos.collect_schema().names() if "consequence_" in col
+        col for col in annos.collect_schema().names() if col.startswith("consequence_")
     ]
     consequence_col_fills = {col: 0 for col in consequence_cols}
     fill_vals = {**fill_value_mapping, **consequence_col_fills}
 
     all_cols = cols_to_keep + consequence_cols
     logger.info(f"Selecting {len(all_cols)} cols")
+    print(set(all_cols) - set(annos.columns))
     annos = annos.select(all_cols)
 
     # Only fill columns that are actually present after selection (guards against
