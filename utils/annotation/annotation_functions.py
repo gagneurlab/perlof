@@ -162,14 +162,13 @@ def chunk_variant_metadata(
 
     for i in range(num_chunks):
         chunk_df = vm.slice(i * lines_per_chunk, lines_per_chunk).collect()
+        chrom_stripped = pl.col("chrom").str.replace("chr", "").str.to_uppercase()
         chunk_df = chunk_df.with_columns(
-            chrom_sort_key=pl.when(
-                pl.col("chrom").str.replace("chr", "").str.to_uppercase() == "X"
-            )
-            .then(23)
-            .when(pl.col("chrom").str.replace("chr", "").str.to_uppercase() == "Y")
-            .then(24)
-            .otherwise(pl.col("chrom").str.replace("chr", "").cast(pl.Int64()))
+            chrom_sort_key=pl.when(chrom_stripped == "X")
+            .then(pl.lit(23))
+            .when(chrom_stripped == "Y")
+            .then(pl.lit(24))
+            .otherwise(chrom_stripped.cast(pl.Int64, strict=False))
         ).sort(["chrom_sort_key", "pos"])
         out_path = Path(vcf_output_dir) / f"variant_metadata_chunk_{i + 1}.vcf"
         with open(out_path, "w") as f:
@@ -497,7 +496,9 @@ def process_vep(
             "variant_pos_cds"
         ].astype(int)
         vep_start_lost_snv["cds_length"] = vep_start_lost_snv["cds_length"].astype(int)
-        vep_start_lost_snv["Chromosome"] = vep_start_lost_snv["chrom"]
+        vep_start_lost_snv["Chromosome"] = vep_start_lost_snv["chrom"].str.replace(
+            r"^(?!chr)", "chr", regex=True
+        )
 
         logger.info(f"Processing {len(vep_start_lost_snv)} start_lost SNVs")
         strands_pos = get_regions_positive_strand(vep_start_lost_snv, fasta_path)
