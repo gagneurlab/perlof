@@ -1,0 +1,814 @@
+#!/usr/bin/env python3
+"""
+run_burdens.py — DeepRVAT burden-score pipeline (CLI entry point)
+
+Subcommands
+-----------
+  vep               Score variants with a DeepRVAT model for one batch.
+  burdens           Aggregate VEP scores to gene-level burdens for one
+                    (model, threshold) combination.
+  bgen              Build a BGEN pseudovariant file from a burden parquet.
+  allele-counts     Count carriers per (region, btype, trait) for one
+                    phenotype file.
+  merge-allele-counts
+                    Concatenate per-phenotype allele-count parquets into a
+                    single allele_count_by_trait.parquet.
+
+Naming convention (consistent with downstream notebooks)
+--------------------------------------------------------
+  Burden columns    : {model_name}_sum, {model_name}_max, n_variants
+  BGEN filename     : {model_name}-{threshold_str}-pseudovariants.bgen
+  btype (REGENIE)   : {model_name}   — from BGEN filename split('-')[0]
+  allele_filter     : {threshold_str} — from BGEN filename split('-')[1]
+  btype (allele cnt): {model_name}   — direct join key in eval notebooks
+
+Usage examples
+--------------
+  python run_burdens.py vep \\
+      --annotation-file data/batch_0/annotations_fill_na.parquet \\
+      --model-dir models/my_model \\
+      --wgs-training-dir /path/to/wgs_training \\
+      --model-name deeprvat_wgs \\
+      --output burdens/deeprvat_wgs/vep_scores/batch_0.parquet
+
+  python run_burdens.py burdens \\
+      --model-name deeprvat_wgs \\
+      --threshold-col ac_cohort --threshold-val 20 \\
+      --ag-file-base-dir data/ \\
+      --batches batch_0 batch_1 batch_2 batch_3 \\
+      --vep-scores-dir burdens/deeprvat_wgs/vep_scores \\
+      --output burdens/deeprvat_wgs/burdens_ac_cohort_20.parquet
+
+  python run_burdens.py bgen \\
+      --burden-file burdens/deeprvat_wgs/burdens_ac_cohort_20.parquet \\
+      --model-name deeprvat_wgs --threshold-str ac_cohort_20 \\
+      --output-bgen bgen/deeprvat_wgs/deeprvat_wgs-ac_cohort_20-pseudovariants.bgen \\
+      --output-sample bgen/deeprvat_wgs/deeprvat_wgs-ac_cohort_20-pseudovariants.sample
+
+  python run_burdens.py allele-counts \\
+      --model-names deeprvat_wgs deeprvat_baseline \\
+      --ac-threshold-str ac_cohort_20 \\
+      --burdens-base-dir burdens/ \\
+      --sample-file cohort_samples.txt \\
+      --pheno-file phenotypes/base_phenos_binary.txt \\
+      --output burdens/tmp_allele_counts/base_phenos_binary.parquet
+
+  python run_burdens.py merge-allele-counts \\
+      --input burdens/tmp_allele_counts/pheno1.parquet burdens/tmp_allele_counts/pheno2.parquet \\
+      --output burdens/allele_count_by_trait.parquet
+"""
+
+import argparse
+import logging
+import os
+import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from itertools import islice
+from pathlib import Path
+import polars as pl
+from tqdm import tqdm
+
+logging.basicConfig(
+    format="[%(asctime)s] %(levelname)s:%(name)s: %(message)s",
+    stream=sys.stdout,
+)
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Helpers
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def _batched(xs, n):
+    it = iter(xs)
+    while True:
+        b = list(islice(it, n))
+        if not b:
+            break
+        yield b
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# vep
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def cmd_vep(args):
+    """Score variants with a DeepRVAT aggregation model for one batch."""
+    import pickle
+
+    import numpy as np
+    import torch
+    import yaml
+
+    # Add wgs_training/ to path so train_data_loader and deeprvat are importable
+    sys.path.insert(0, str(args.wgs_training_dir))
+    import deeprvat.deeprvat.models_anngeno_gene_batch as deeprvat_models  # noqa: E402
+    from train_data_loader import smart_standardize  # noqa: E402
+
+    model_dir = Path(args.model_dir)
+    model_name = args.model_name
+
+    # ── Load model config ──────────────────────────────────────────────────────
+    logger.info(f"Loading model config from {model_dir}")
+    with open(model_dir / "model_config.yaml", "rb") as fh:
+        model_config = yaml.safe_load(fh)
+
+    anno_cols = model_config["rare_variant_annotations"]
+
+    # ── Standardization factors (optional) ────────────────────────────────────
+    try:
+        with open(model_dir / "anno_standardizing_factors.pkl", "rb") as fh:
+            standardize_dict = pickle.load(fh)
+        standardize_dict = {k: v for k, v in standardize_dict.items() if k in anno_cols}
+        logger.info(
+            f"Loaded standardization factors for {len(standardize_dict)} columns"
+        )
+        # Validate index alignment
+        for col in anno_cols:
+            if col in standardize_dict:
+                assert (
+                    anno_cols.index(col) == standardize_dict[col]["col"]
+                ), f"Standardization dict index mismatch for column '{col}'"
+    except FileNotFoundError:
+        standardize_dict = None
+        logger.info("No standardization factors found — skipping standardization")
+
+    # ── Load model ─────────────────────────────────────────────────────────────
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    logger.info(f"Using {device}")
+
+    model_class = getattr(deeprvat_models, model_config["model"]["type"])
+    try:
+        checkpoint = str(model_dir / "best_model.ckpt")
+        model = model_class.load_from_checkpoint(
+            checkpoint,
+            config=model_config["model"]["config"],
+            phi_only=True,
+        )
+    except Exception:
+        checkpoint = str(model_dir / "logs/best_model.ckpt")
+        model = model_class.load_from_checkpoint(
+            checkpoint,
+            config=model_config["model"]["config"],
+            phi_only=True,
+        )
+
+    model.hparams.agg_only = True
+    model = model.eval().to(device)
+    agg_model = model.agg_model
+
+    # ── Score variants ─────────────────────────────────────────────────────────
+    logger.info(f"Scoring variants from {args.annotation_file}")
+    annotations = pl.scan_parquet(args.annotation_file)
+    # Collect id+region once; use this same frame for scoring to guarantee
+    # that row order is identical between the id/region columns and variant_scores.
+    id_region_df = annotations.select("id", "region").collect()
+    num_rows = len(id_region_df)
+    batch_size = 2_000_000
+
+    all_scores = []
+    with torch.no_grad():
+        for start in tqdm(range(0, num_rows, batch_size)):
+            annos_np = (
+                annotations.slice(start, batch_size)
+                .select(anno_cols)
+                .collect()
+                .to_numpy()
+            )
+            if standardize_dict is not None:
+                annos_np, _ = smart_standardize(annos_np, anno_cols, standardize_dict)
+            scores = (
+                agg_model.score_variants(
+                    torch.tensor(annos_np, dtype=torch.float32, device=device)
+                )
+                .squeeze(-1)
+                .cpu()
+                .numpy()
+            )
+            all_scores.append(scores)
+
+    variant_scores = np.concatenate(all_scores)
+
+    # ── Write output ───────────────────────────────────────────────────────────
+    Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+    logger.info(f"Writing VEP scores → {args.output}")
+    (
+        id_region_df.with_columns(pl.Series(model_name, variant_scores)).write_parquet(
+            args.output
+        )
+    )
+    logger.info(f"Done — {num_rows:,} variants scored for model '{model_name}'")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# burdens
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def cmd_burdens(args):
+    """Aggregate VEP scores to gene-level burdens for one (model, threshold)."""
+    from tqdm import tqdm
+
+    model_name = args.model_name
+    threshold_col = args.threshold_col
+    threshold_val = args.threshold_val
+    anno_cols = [model_name]
+
+    vep_scores_dir = Path(args.vep_scores_dir)
+    variants_to_keep_file = args.variants_to_keep
+    regions_to_keep_file = args.regions_to_keep
+
+    # Load regions filter once (shared across all batches)
+    if regions_to_keep_file:
+        regions_whitelist = set(
+            pl.read_parquet(regions_to_keep_file)["region"].to_list()
+        )
+        logger.info(
+            f"regions_to_keep: {len(regions_whitelist):,} regions from {regions_to_keep_file}"
+        )
+    else:
+        regions_whitelist = None
+
+    aggs = [
+        pl.sum(model_name).alias(f"{model_name}_sum"),
+        pl.max(model_name).alias(f"{model_name}_max"),
+        pl.len().alias("n_variants"),
+    ]
+
+    out_path = Path(args.output)
+    tmp_dir = (
+        out_path.parent / f"tmp_burdens_{model_name}_{threshold_col}_{threshold_val}"
+    )
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+
+    chunk_idx = 0
+
+    for batch in args.batches:
+        logger.info(f"Processing batch '{batch}' ...")
+        ag_file = Path(args.ag_file_base_dir) / batch
+        gt_dir = ag_file / "gt_long_by_region"
+        annotation_file = ag_file / "annotations_fill_na.parquet"
+        vep_file = vep_scores_dir / f"{batch}.parquet"
+
+        annotations = pl.scan_parquet(str(annotation_file))
+        vep_scores = pl.scan_parquet(str(vep_file))
+
+        all_regions = [
+            d.replace("region=", "")
+            for d in os.listdir(gt_dir)
+            if d.startswith("region=")
+        ]
+        if regions_whitelist is not None:
+            all_regions = [r for r in all_regions if r in regions_whitelist]
+            logger.info(f"  {len(all_regions)} regions after regions_to_keep filter")
+        else:
+            logger.info(f"  {len(all_regions)} regions in {gt_dir}")
+
+        # Threshold filter
+        all_vars_to_keep = (
+            annotations.filter(pl.col(threshold_col) <= threshold_val)
+            .select("id")
+            .unique()
+            .collect()
+        )
+        logger.info(
+            f"  {len(all_vars_to_keep):,} variants pass "
+            f"{threshold_col} <= {threshold_val}"
+        )
+
+        # Optional variants-to-keep filter
+        if variants_to_keep_file:
+            extra_keep = pl.read_parquet(variants_to_keep_file).select("id")
+            logger.info(
+                f"  Applying variants_to_keep ({len(extra_keep):,} IDs from "
+                f"{variants_to_keep_file})"
+            )
+            all_vars_to_keep = all_vars_to_keep.join(extra_keep, on="id", how="semi")
+            logger.info(f"  {len(all_vars_to_keep):,} variants remain")
+
+        # id → region → model_name score
+        ann_with_score = annotations.select(["id", "region"]).join(
+            vep_scores, on=["id", "region"], how="inner"
+        )
+
+        for region_chunk in tqdm(
+            list(_batched(all_regions, args.chunk_size)),
+            desc=f"batch={batch}",
+        ):
+            gt_chunk = (
+                pl.scan_parquet(
+                    str(gt_dir / "region=*/*.parquet"),
+                    hive_partitioning=True,
+                )
+                .filter(pl.col("region").is_in(region_chunk))
+                .select(["id", "region", "sample", "gt"])
+            )
+            ann_chunk = ann_with_score.filter(
+                pl.col("region").is_in(region_chunk)
+            ).select(["id", "region", *anno_cols])
+            burdens_chunk = (
+                gt_chunk.join(all_vars_to_keep.lazy(), on="id", how="semi")
+                .join(ann_chunk, on=["id", "region"], how="inner")
+                .with_columns(pl.col(anno_cols) * pl.col("gt"))
+                .group_by(["region", "sample"])
+                .agg(aggs)
+                .collect()
+            )
+            out_file = tmp_dir / f"burdens_chunk{chunk_idx:04d}.parquet"
+            burdens_chunk.write_parquet(str(out_file))
+            chunk_idx += 1
+
+    chunk_files = sorted(tmp_dir.glob("burdens_chunk*.parquet"))
+    logger.info(f"Combining {len(chunk_files)} chunk(s) → {args.output}")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    pl.concat([pl.read_parquet(str(f)) for f in chunk_files]).write_parquet(
+        str(out_path)
+    )
+    logger.info(
+        f"Done — {args.output}\n"
+        f"  columns: {model_name}_sum, {model_name}_max, n_variants"
+    )
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# bgen
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def _process_chunk(
+    burden_matrix, chunk_idx, region_chunk, burden_col, samples, tmp_path, da_threshold
+):
+    this_m = burden_matrix.filter(pl.col("region").is_in(region_chunk))
+    if da_threshold is not None:
+        this_m = this_m.filter(pl.col(burden_col) > da_threshold)
+    (
+        this_m.sort(burden_col, descending=True)
+        .unique(subset=["region", "sample"], keep="first")
+        .pivot(on="region", index="sample", values=burden_col)
+        .join(samples, on="sample", how="right")
+        .fill_null(0)
+        .write_parquet(str(tmp_path / f"chunk_{chunk_idx}.parquet"))
+    )
+
+
+def cmd_bgen(args):
+    """Build a BGEN pseudovariant file from a burden parquet."""
+    import numpy as np
+    import pandas as pd
+    from bgen import BgenWriter
+    from tqdm import tqdm
+
+    model_name = args.model_name
+    threshold_str = args.threshold_str
+    burden_col = f"{model_name}_sum"
+
+    Path(args.output_bgen).parent.mkdir(parents=True, exist_ok=True)
+
+    # ── Load long burden matrix ────────────────────────────────────────────────
+    logger.info(f"Loading burden file: {args.burden_file}")
+    burden_matrix = pl.read_parquet(
+        args.burden_file, columns=["region", "sample", burden_col]
+    )
+    regions = sorted(burden_matrix["region"].unique().to_list())
+    samples = pl.DataFrame(
+        {"sample": sorted(burden_matrix["sample"].unique().to_list())}
+    )
+    n_regions = len(regions)
+    n_samples = len(samples)
+    logger.info(f"  {n_samples:,} samples, {n_regions:,} regions")
+
+    # ── Pivot to wide in parallel chunks ──────────────────────────────────────
+    tmp_path = Path(args.output_bgen).parent / f"tmp_{model_name}_{threshold_str}"
+    tmp_path.mkdir(parents=True, exist_ok=True)
+
+    region_chunks = list(_batched(regions, args.chunk_size))
+    n_chunks = len(region_chunks)
+    logger.info(f"Pivoting to wide format in {n_chunks} chunk(s) ...")
+
+    if args.da_threshold is not None:
+        logger.info(f"Applying DeepRVAT threshold: {args.da_threshold} to burdens ")
+
+    actual_workers = min(args.n_workers, n_chunks) if n_chunks > 0 else 1
+    with ThreadPoolExecutor(max_workers=actual_workers) as exc:
+        futures = {
+            exc.submit(
+                _process_chunk,
+                burden_matrix,
+                i,
+                chunk,
+                burden_col,
+                samples,
+                tmp_path,
+                args.da_threshold,
+            ): i
+            for i, chunk in enumerate(region_chunks)
+        }
+        for fut in tqdm(as_completed(futures), total=n_chunks, desc="Pivoting"):
+            fut.result()
+
+    logger.info("Joining wide chunks ...")
+    final_matrix = pl.read_parquet(str(tmp_path / "chunk_0.parquet"))
+    for i in tqdm(range(1, n_chunks), desc="Joining"):
+        final_matrix = final_matrix.join(
+            pl.read_parquet(str(tmp_path / f"chunk_{i}.parquet")),
+            on="sample",
+            how="left",
+        )
+
+    sample_ids = final_matrix["sample"].to_numpy()
+    genes_df = final_matrix.drop("sample")
+    genes = genes_df.columns
+    n_genes = len(genes)
+    burdens = genes_df.to_numpy()
+    logger.info(f"Wide matrix: {len(sample_ids):,} samples × {n_genes:,} genes")
+
+    # ── Write .sample file ─────────────────────────────────────────────────────
+    logger.info(f"Writing sample file: {args.output_sample}")
+    sample_df = pd.DataFrame({"FID": sample_ids, "IID": sample_ids})
+    pd.concat(
+        [
+            pd.DataFrame({"ID_1": [0], "ID_2": [0]}),
+            sample_df.rename(columns={"FID": "ID_1", "IID": "ID_2"}),
+        ]
+    ).to_csv(args.output_sample, sep=" ", index=False)
+
+    # ── Write BGEN file ────────────────────────────────────────────────────────
+    logger.info(f"Writing BGEN: {args.output_bgen}")
+    pseudovar_pos = list(range(1, n_genes + 1))
+
+    with BgenWriter(
+        args.output_bgen, len(sample_ids), samples=list(sample_ids.astype(str))
+    ) as bgen_writer:
+        for i in tqdm(range(n_genes), desc="Writing pseudovariants"):
+            varid = f"pseudovariant_gene_{genes[i]}"
+            this_burdens = burdens[:, i].astype(float)
+            b_min, b_max = this_burdens.min(), this_burdens.max()
+            norm_burdens = (
+                2.0 * (this_burdens - b_min) / (b_max - b_min)
+                if b_max > b_min
+                else np.zeros_like(this_burdens)
+            )
+            bgen_writer.add_variant(
+                varid=varid,
+                rsid=varid,
+                chrom="chr1",
+                pos=pseudovar_pos[i],
+                alleles=["A", "C"],
+                genotypes=np.stack(
+                    (
+                        norm_burdens / 2.0,
+                        np.zeros_like(norm_burdens),
+                        1.0 - norm_burdens / 2.0,
+                    ),
+                    axis=1,
+                ),
+                ploidy=2,
+                bit_depth=16,
+            )
+
+    logger.info(
+        f"Done — BGEN written: {args.output_bgen}\n"
+        f"  model: {model_name}, threshold: {threshold_str}, "
+        f"samples: {len(sample_ids):,}, genes: {n_genes:,}"
+    )
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# allele-counts
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def cmd_allele_counts(args):
+    """Count carriers per (region, btype, trait) for one phenotype file."""
+    import pandas as pd
+
+    is_quant = args.quant
+
+    # ── Load sample file ───────────────────────────────────────────────────────
+    logger.info(f"Loading sample file: {args.sample_file}")
+    sample_raw = pd.read_csv(args.sample_file, sep=r"\s+", header=None, dtype=str)
+    if sample_raw.shape[1] >= 2:
+        first = sample_raw.iloc[0, 0].upper()
+        if first in {"FID", "IID", "#IID", "#FID"}:
+            sample_raw = sample_raw.iloc[1:]
+        sample_ids = set(sample_raw.iloc[:, 1].tolist())
+    else:
+        sample_ids = set(sample_raw.iloc[:, 0].tolist())
+    logger.info(f"  {len(sample_ids):,} samples in cohort")
+
+    # ── Load phenotype file ────────────────────────────────────────────────────
+    logger.info(f"Loading phenotype file: {args.pheno_file}")
+    pheno_raw = pd.read_csv(
+        args.pheno_file, sep=r"\s+", dtype=str, na_values=["-9", "NA", ""]
+    )
+    pheno_raw.columns = [c.strip() for c in pheno_raw.columns]
+
+    id_cols = pheno_raw.columns[:2].tolist()
+    iid_col = "IID" if "IID" in id_cols else id_cols[-1]
+    trait_cols = args.trait_cols if args.trait_cols else list(pheno_raw.columns[2:])
+
+    pheno_raw = pheno_raw[[iid_col] + trait_cols].rename(columns={iid_col: "sample"})
+    pheno_raw = pheno_raw[pheno_raw["sample"].isin(sample_ids)]
+    logger.info(
+        f"  {len(pheno_raw):,} samples after cohort filter; traits: {trait_cols}"
+    )
+
+    for tc in trait_cols:
+        pheno_raw[tc] = pd.to_numeric(pheno_raw[tc], errors="coerce")
+    pheno_pl = pl.from_pandas(pheno_raw)
+
+    # ── Compute allele counts per model ───────────────────────────────────────
+    all_results = []
+    burdens_base = Path(args.burdens_base_dir)
+
+    da_threshold = args.da_threshold
+
+    for model_name in args.model_names:
+        burden_file = (
+            burdens_base / model_name / f"burdens_{args.ac_threshold_str}.parquet"
+        )
+        score_col = f"{model_name}_sum"
+        logger.info(f"Loading: {burden_file}")
+        df = pl.read_parquet(
+            str(burden_file), columns=["region", "sample", score_col]
+        ).with_columns(pl.col("sample").cast(pl.Utf8))
+        if da_threshold is not None:
+            df = df.filter(pl.col(score_col) > da_threshold)
+        carriers = df.select(["region", "sample"])
+        logger.info(
+            f"  {carriers.height:,} carrier (region, sample) pairs "
+            + (
+                f"[{score_col} > {da_threshold}]"
+                if da_threshold is not None
+                else f"[all non-null {score_col}]"
+            )
+        )
+
+        for trait in trait_cols:
+            if is_quant:
+                cases = pheno_pl.filter(pl.col(trait).is_not_null()).select("sample")
+            else:
+                # Binary coding: 1 = case, 0 = control
+                cases = (
+                    pheno_pl.with_columns(pl.col(trait).cast(pl.Float64))
+                    .filter(pl.col(trait) == 1.0)
+                    .select("sample")
+                )
+            if len(cases) == 0:
+                logger.warning(f"  No cases for trait '{trait}' — skipping")
+                continue
+
+            all_results.append(
+                carriers.join(cases, on="sample", how="semi")
+                .group_by("region")
+                .agg(pl.len().alias("n_cases_with_var"))
+                .with_columns(trait=pl.lit(trait), btype=pl.lit(model_name))
+            )
+
+    result = (
+        pl.concat(all_results)
+        if all_results
+        else pl.DataFrame(
+            schema={
+                "region": pl.Utf8,
+                "n_cases_with_var": pl.UInt32,
+                "trait": pl.Utf8,
+                "btype": pl.Utf8,
+            }
+        )
+    )
+
+    Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+    result.write_parquet(args.output)
+    logger.info(
+        f"Allele counts written → {args.output}\n"
+        f"  btypes: {sorted(result['btype'].unique().to_list()) if result.height > 0 else []}\n"
+        f"  traits: {result['trait'].n_unique() if result.height > 0 else 0}"
+    )
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# merge-allele-counts
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def cmd_merge_allele_counts(args):
+    """Concatenate per-phenotype allele-count parquets into one file.
+
+    Also strips the _int suffix from trait names to match the convention used
+    by regenie_to_parquet.ipynb.
+    """
+
+    logger.info(f"Merging {len(args.input)} allele-count file(s) ...")
+    ac_df = pl.concat([pl.read_parquet(f) for f in args.input])
+    ac_df = ac_df.with_columns(trait=pl.col("trait").str.replace("_int", ""))
+
+    Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+    ac_df.write_parquet(args.output)
+    logger.info(
+        f"Written → {args.output}\n"
+        f"  btypes: {sorted(ac_df['btype'].unique().to_list())}\n"
+        f"  traits: {ac_df['trait'].n_unique()}"
+    )
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# CLI
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    # ── vep ───────────────────────────────────────────────────────────────────
+    p = sub.add_parser("vep", help="Score variants with a DeepRVAT model")
+    p.add_argument(
+        "--annotation-file",
+        required=True,
+        help="Path to annotations_fill_na.parquet for one batch",
+    )
+    p.add_argument(
+        "--model-dir",
+        required=True,
+        help="Model directory (model_config.yaml, best_model.ckpt, ...)",
+    )
+    p.add_argument(
+        "--wgs-training-dir",
+        required=True,
+        help="wgs_training/ directory (contains train_data_loader.py)",
+    )
+    p.add_argument(
+        "--model-name",
+        required=True,
+        help="Name used for the score column in output parquet",
+    )
+    p.add_argument(
+        "--output",
+        required=True,
+        help="Output parquet path (columns: id, {model_name})",
+    )
+
+    # ── burdens ───────────────────────────────────────────────────────────────
+    p = sub.add_parser("burdens", help="Aggregate VEP scores to gene-level burdens")
+    p.add_argument("--model-name", required=True)
+    p.add_argument(
+        "--threshold-col",
+        required=True,
+        help="Annotation column used as frequency/count threshold",
+    )
+    p.add_argument(
+        "--threshold-val",
+        required=True,
+        type=float,
+        help="Maximum value for threshold-col (variants with col <= val are kept)",
+    )
+    p.add_argument(
+        "--ag-file-base-dir",
+        required=True,
+        help="Base directory; batch sub-dirs live here",
+    )
+    p.add_argument(
+        "--batches",
+        required=True,
+        nargs="+",
+        help="Batch names (sub-directory names under ag-file-base-dir)",
+    )
+    p.add_argument(
+        "--vep-scores-dir",
+        required=True,
+        help="Directory containing {batch}.parquet VEP score files",
+    )
+    p.add_argument("--output", required=True, help="Output burden parquet path")
+    p.add_argument(
+        "--chunk-size",
+        type=int,
+        default=400,
+        help="Genes per intermediate chunk file (default: 400)",
+    )
+    p.add_argument(
+        "--variants-to-keep",
+        default=None,
+        help="Optional parquet with 'id' column to restrict variant set",
+    )
+    p.add_argument(
+        "--regions-to-keep",
+        default=None,
+        help="Optional parquet with 'region' column to restrict to a gene subset",
+    )
+
+    # ── bgen ──────────────────────────────────────────────────────────────────
+    p = sub.add_parser("bgen", help="Build BGEN pseudovariant file from burden parquet")
+    p.add_argument("--burden-file", required=True)
+    p.add_argument(
+        "--model-name",
+        required=True,
+        help="Used for burden column ({model_name}_sum) and BGEN filename",
+    )
+    p.add_argument(
+        "--threshold-str",
+        required=True,
+        help="e.g. ac_cohort_20 — used in BGEN filename",
+    )
+    p.add_argument("--output-bgen", required=True)
+    p.add_argument("--output-sample", required=True)
+    p.add_argument(
+        "--chunk-size",
+        type=int,
+        default=500,
+        help="Genes per pivot chunk (default: 500)",
+    )
+    p.add_argument(
+        "--n-workers",
+        type=int,
+        default=8,
+        help="Parallel workers for pivot step (default: 8)",
+    )
+    p.add_argument(
+        "--da-threshold",
+        type=float,
+        default=None,
+        help="Samples with {model_name}_sum <= threshold are set to 0 before "
+        "normalization (default: None, i.e. scores kept as-is)",
+    )
+
+    # ── allele-counts ─────────────────────────────────────────────────────────
+    p = sub.add_parser(
+        "allele-counts", help="Count carriers per (region, btype, trait)"
+    )
+    p.add_argument("--model-names", required=True, nargs="+")
+    p.add_argument(
+        "--ac-threshold-str",
+        required=True,
+        help="e.g. ac_cohort_20 — suffix of burden parquet filenames",
+    )
+    p.add_argument(
+        "--burdens-base-dir",
+        required=True,
+        help="Base dir; burden files at {base}/{model_name}/burdens_{threshold}.parquet",
+    )
+    p.add_argument(
+        "--sample-file",
+        required=True,
+        help="Cohort sample list (FID IID or one ID per line)",
+    )
+    p.add_argument(
+        "--pheno-file",
+        required=True,
+        help="Phenotype file in REGENIE format (FID IID trait1 ...)",
+    )
+    p.add_argument(
+        "--quant",
+        action="store_true",
+        help="Treat traits as quantitative (all non-null = included)",
+    )
+    p.add_argument(
+        "--trait-cols",
+        nargs="+",
+        default=None,
+        help="Subset of trait columns to use (default: all after FID/IID)",
+    )
+    p.add_argument(
+        "--da-threshold",
+        type=float,
+        default=None,
+        help="Min {model_name}_sum to count a sample as a carrier (default: None, all non-null samples)",
+    )
+    p.add_argument("--output", required=True)
+
+    # ── merge-allele-counts ───────────────────────────────────────────────────
+    p = sub.add_parser(
+        "merge-allele-counts", help="Merge per-phenotype allele-count parquets"
+    )
+    p.add_argument(
+        "--input", required=True, nargs="+", help="Input allele-count parquet files"
+    )
+    p.add_argument(
+        "--output", required=True, help="Output allele_count_by_trait.parquet path"
+    )
+
+    return parser
+
+
+def main():
+    parser = build_parser()
+    args = parser.parse_args()
+
+    dispatch = {
+        "vep": cmd_vep,
+        "burdens": cmd_burdens,
+        "bgen": cmd_bgen,
+        "allele-counts": cmd_allele_counts,
+        "merge-allele-counts": cmd_merge_allele_counts,
+    }
+    dispatch[args.command](args)
+
+
+if __name__ == "__main__":
+    main()
