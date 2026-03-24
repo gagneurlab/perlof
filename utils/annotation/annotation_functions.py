@@ -1168,11 +1168,28 @@ def merge_all_pre_cadd(
     Writes to output_path (the pre-CADD intermediate).
     """
     logger.info("Loading VEP-processed annotations")
-    annos = pl.scan_parquet(vep_processed_path)
+    # chrX PAR-region variants can appear twice in VEP output (only tss /
+    # dist_to_tss may differ between copies).  Deduplicate eagerly so all
+    # downstream 1:1 join validations pass.
+    # sanity checked this using
+    # annos = pl.read_parquet(vep_processed_path)
+    # cnts = annos.group_by('id', 'gene').len().sort('len')
+    # annos.join(cnts.filter(pl.col('len') > 1).select('id'), on='id', how='semi') \
+    #     .sort("id") \
+    #     .select(['id', 'gene', 'feature', 'chrom', 'pos', 'dist_to_tss'])\
+    #     .select('chrom').unique()
+    # # only returns X
+    annos = (
+        pl.read_parquet(vep_processed_path)
+        .sort("dist_to_tss", nulls_last=True)
+        .unique(subset=["id", "feature"], keep="first")
+        .lazy()
+    )
 
     # ── AbSplice2 ─────────────────────────────────────────────────────────
     logger.info("Merging AbSplice2 scores")
-    absplice2 = pl.scan_parquet(absplice2_path)
+    # AbSplice2 also has fully-identical duplicate rows for chrX PAR variants.
+    absplice2 = pl.scan_parquet(absplice2_path).unique()
     annos = annos.join(
         absplice2,
         on=["chrom", "pos", "ref", "alt", "gene"],
@@ -1404,8 +1421,14 @@ def fill_nulls(input_path, annotation_specs, cols_to_keep, output_path):
     fill_vals = {**fill_value_mapping, **consequence_col_fills}
 
     all_cols = cols_to_keep + consequence_cols
+    schema_cols = set(annos.collect_schema().names())
+    missing = set(all_cols) - schema_cols
+    if missing:
+        logger.warning(
+            f"Columns in config but absent from parquet (will be skipped): {missing}"
+        )
+    all_cols = [c for c in all_cols if c in schema_cols]
     logger.info(f"Selecting {len(all_cols)} cols")
-    print(set(all_cols) - set(annos.columns))
     annos = annos.select(all_cols)
 
     # Only fill columns that are actually present after selection (guards against
