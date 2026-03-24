@@ -68,6 +68,7 @@ from pathlib import Path
 import polars as pl
 from tqdm import tqdm
 
+
 logging.basicConfig(
     format="[%(asctime)s] %(levelname)s:%(name)s: %(message)s",
     stream=sys.stdout,
@@ -103,10 +104,11 @@ def cmd_vep(args):
     import torch
     import yaml
 
-    # Add wgs_training/ to path so train_data_loader and deeprvat are importable
+    # Add wgs_training/ to path so deeprvat is importable
     sys.path.insert(0, str(args.wgs_training_dir))
+    logger.info(sys.path)
     import deeprvat.deeprvat.models_anngeno_gene_batch as deeprvat_models  # noqa: E402
-    from train_data_loader import smart_standardize  # noqa: E402
+    from train_data_loader import smart_standardize
 
     model_dir = Path(args.model_dir)
     model_name = args.model_name
