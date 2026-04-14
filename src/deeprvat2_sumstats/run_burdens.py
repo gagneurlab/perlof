@@ -346,14 +346,14 @@ def _process_chunk(
     this_m = burden_matrix.filter(pl.col("region").is_in(region_chunk))
     if da_threshold is not None:
         this_m = this_m.filter(pl.col(burden_col) > da_threshold)
-    (
+    this_m = (
         this_m.sort(burden_col, descending=True)
         .unique(subset=["region", "sample"], keep="first")
         .pivot(on="region", index="sample", values=burden_col)
         .join(samples, on="sample", how="right")
         .fill_null(0)
-        .write_parquet(str(tmp_path / f"chunk_{chunk_idx}.parquet"))
     )
+    this_m.write_parquet(str(tmp_path / f"chunk_{chunk_idx}.parquet"))
 
 
 def cmd_bgen(args):
