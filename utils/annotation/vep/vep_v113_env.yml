@@ -1,0 +1,19 @@
+name: vep_v113
+channels:
+  - conda-forge
+  - bioconda
+  - plotly
+dependencies:
+  - python=3.9
+  - bioconda::ensembl-vep
+  - bioconda::bcftools
+  - bioconda::perl-dbd-sqlite
+  - bioconda::perl-bio-bigfile
+  - bioconda::perl-bio-procedural
+  - bioconda::perl-set-intervaltree
+  - bioconda::samtools
+  - bioconda::tabix
+  - ca-certificates
+  - openssl
+  - parallel
+prefix: /opt/conda/envs/vep_v113
