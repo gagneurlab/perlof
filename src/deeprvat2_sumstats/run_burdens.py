@@ -365,8 +365,12 @@ def cmd_bgen(args):
 
     model_name = args.model_name
     threshold_str = args.threshold_str
-    burden_col = f"{model_name}_sum"
 
+    if "sum" in model_name or "max" in model_name:
+        burden_col = model_name
+    else:
+        burden_col = f"{model_name}_sum"
+    print(burden_col)
     Path(args.output_bgen).parent.mkdir(parents=True, exist_ok=True)
 
     # ── Load long burden matrix ────────────────────────────────────────────────
