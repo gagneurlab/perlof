@@ -26,13 +26,13 @@ input_files:
   cadd_file: ${PERLOF_DATA}/raw/cadd/v1.7/GRCh38/whole_genome_SNVs.parquet
   pai3_file: ${PERLOF_DATA}/databases/PrimateAI-3D/primate_ai_3d_scores.parquet
   # Protein domain annotation files
-  ginfo_file: ${PERLOF_DATA}/project/deeprvat/ukb_gym/genes_info_biomart.parquet
+  ginfo_file: ${PERLOF_DATA}/project/ukbbgym/genes_info_biomart.parquet
   mobi_db_file: ${PERLOF_DATA}/project/deeprvat/wgs_preprocessing_rap/annotation/protein_regions/mobi_db/mobidb_search_2025-11-27-human_proteins.tsv
   ted_file: ${PERLOF_DATA}/project/deeprvat/wgs_preprocessing_rap/annotation/protein_regions/filtered_human_TED_entries.txt
   lc_file: ${PERLOF_DATA}/project/deeprvat/wgs_preprocessing_rap/annotation/protein_regions/LowComplexity_Cascarina2021_SuppT3.tsv
   # CPT-1 annotation files
-  cpt1_dir: ${PERLOF_DATA}/project/deeprvat/ukb_gym/annotation_files/cpt1_song
-  uniprot_map_file: ${PERLOF_DATA}/project/deeprvat/ukb_gym/annotation_files/esm1b/content/ALL_hum_isoforms_ESM1b_LLR/000_uniprot_df.csv
+  cpt1_dir: ${PERLOF_DATA}/project/ukbbgym/annotation_files/cpt1_song
+  uniprot_map_file: ${PERLOF_DATA}/project/ukbbgym/annotation_files/esm1b/content/ALL_hum_isoforms_ESM1b_LLR/000_uniprot_df.csv
   # ENCODE cCRE BED file – cCRE types in the BlockCount column (e.g. PLS, pELS, dELS, CA, ...)
   encode_bed_file: ${PERLOF_DATA}/project/benchmark-lm/data/ENCFF420VPZ.bed
   blosum62_file: ${PERLOF_DATA}/project/deeprvat_wgs/input_data/annotations/additional_external_files/blosum62.sij
