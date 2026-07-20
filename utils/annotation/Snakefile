@@ -53,7 +53,7 @@ TMP_DIR        = f"{ANNOTATION_DIR}/tmp"
 IN             = config["input_files"]
 VEP_CFG        = config.get("vep", {})
 
-skip_vep = False
+skip_vep = True
 # ── Target ────────────────────────────────────────────────────────────────
 
 rule all:
@@ -186,7 +186,6 @@ if not skip_vep:
                 output_path   = output[0],
             )
 
-
 # ── Step 1: VEP processing + local annotations ────────────────────────────
 # Inputs: VEP parquet, variant metadata, FASTA, GTF
 # Outputs: tmp/vep_processed.parquet
@@ -261,21 +260,21 @@ rule step2_gpn_msa:
 # ── Step 2c: AbExp ────────────────────────────────────────────────────────
 # Processes all chromosomes in one job.
 
-# rule step2_abexp:
-#     input:
-#         vep = f"{TMP_DIR}/vep_processed.parquet",
-#     output:
-#         f"{TMP_DIR}/abexp_all_dataset_vars.parquet"
-#     resources:
-#         mem_mb  = 64_000,
-#         runtime = 480,
-#     run:
-#         from annotation_functions import merge_abexp
-#         merge_abexp(
-#             vep_processed_path = input.vep,
-#             abexp_dir          = IN["abexp_dir"],
-#             output_path        = output[0],
-#         )
+rule step2_abexp:
+    input:
+        vep = f"{TMP_DIR}/vep_processed.parquet",
+    output:
+        f"{TMP_DIR}/abexp_all_dataset_vars.parquet"
+    resources:
+        mem_mb  = 64_000,
+        runtime = 480,
+    run:
+        from annotation_functions import merge_abexp
+        merge_abexp(
+            vep_processed_path = input.vep,
+            abexp_dir          = IN["abexp_dir"],
+            output_path        = output[0],
+        )
 
 
 # ── Step 2d: Protein domains ──────────────────────────────────────────────
@@ -354,7 +353,7 @@ rule step3_merge_all_pre_cadd:
         vep             = f"{TMP_DIR}/vep_processed.parquet",
         absplice2       = f"{TMP_DIR}/absplice2_scores.parquet",
         gpn_msa         = f"{TMP_DIR}/gpn_msa_merged.parquet",
-        # abexp           = f"{TMP_DIR}/abexp_all_dataset_vars.parquet",
+        abexp           = f"{TMP_DIR}/abexp_all_dataset_vars.parquet",
         protein_domains = f"{TMP_DIR}/protein_domain_annotations.parquet",
         cpt1            = f"{TMP_DIR}/cpt1_scores.parquet",
         encode          = f"{TMP_DIR}/encode_annotations.parquet",
@@ -373,6 +372,7 @@ rule step3_merge_all_pre_cadd:
             absplice2_path      = input.absplice2,
             gpn_msa_path        = input.gpn_msa,
             protein_domains_path= input.protein_domains,
+            abexp_path          = input.abexp,
             cpt1_path           = input.cpt1,
             promoter_ai_file    = input.promoter_ai,
             pai3_file           = input.pai3,
