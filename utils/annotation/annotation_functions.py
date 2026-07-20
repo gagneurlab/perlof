@@ -208,7 +208,8 @@ def _parse_vep_extra(df: pl.DataFrame) -> pl.DataFrame:
     return df.with_columns(extra_exprs).drop("Extra")
 
 
-def consolidate_vep(vcf_dir, annotated_dir, output_path):
+def consolidate_vep(vcf_dir, annotated_dir, output_path, file_pattern_vm="variant_metadata_chunk_", 
+                    file_pattern_anno="variant_annotated_chunk_"):
     """
     Consolidate VEP chunk outputs (annotated txt files) into a single parquet.
 
@@ -222,7 +223,7 @@ def consolidate_vep(vcf_dir, annotated_dir, output_path):
     Column names are kept in their original case; process_vep() lowercases them.
     """
     vcf_paths = sorted(
-        Path(vcf_dir).glob("variant_metadata_chunk_*.vcf"),
+        Path(vcf_dir).glob(file_pattern_vm + "*.vcf"),
         key=lambda p: int(p.stem.split("_")[-1]),
     )
     logger.info(f"Found {len(vcf_paths)} VCF chunks to consolidate")
@@ -230,7 +231,7 @@ def consolidate_vep(vcf_dir, annotated_dir, output_path):
     df_list = []
     for vcf_path in tqdm(vcf_paths):
         chunk_num = vcf_path.stem.split("_")[-1]
-        anno_path = Path(annotated_dir) / f"variant_annotated_chunk_{chunk_num}.txt"
+        anno_path = Path(annotated_dir) / f"{file_pattern_anno}{chunk_num}.txt"
         if not anno_path.exists():
             logger.warning(f"Missing annotated file: {anno_path}, skipping")
             continue
@@ -613,7 +614,7 @@ def process_vep(
         tss=pl.when(pl.col("Strand") == "+")
         .then(pl.col("Start"))
         .otherwise(pl.col("End")),
-    ).select(["tss", "Strand", "gene_length", "region"])
+    ).select(["tss", "Strand", "gene_length", "region"]).unique(subset="region")
 
     logger.info("Joining distance to TSS")
     anno_tss = (
@@ -1153,7 +1154,7 @@ def merge_all_pre_cadd(
     vep_processed_path,
     absplice2_path,
     gpn_msa_path,
-    # abexp_path,
+    abexp_path,
     protein_domains_path,
     cpt1_path,
     promoter_ai_file,
@@ -1203,9 +1204,9 @@ def merge_all_pre_cadd(
     annos = annos.join(gpn_msa, on="id", how="left", validate="m:1")
 
     # # ── AbExp ─────────────────────────────────────────────────────────────
-    # logger.info("Merging AbExp scores")
-    # abexp = pl.scan_parquet(abexp_path).drop(["chrom", "ref", "alt", "pos"])
-    # annos = annos.join(abexp, on=["id", "region"], how="left", validate="1:1")
+    logger.info("Merging AbExp scores")
+    abexp = pl.scan_parquet(abexp_path).drop(["chrom", "ref", "alt", "pos"])
+    annos = annos.join(abexp, on=["id", "region"], how="left", validate="1:1")
 
     # ── PromoterAI ────────────────────────────────────────────────────────
     logger.info("Merging PromoterAI scores")
