@@ -53,7 +53,7 @@ TMP_DIR        = f"{ANNOTATION_DIR}/tmp"
 IN             = config["input_files"]
 VEP_CFG        = config.get("vep", {})
 
-skip_vep = True
+skip_vep = False
 # ── Target ────────────────────────────────────────────────────────────────
 
 rule all:
@@ -132,6 +132,7 @@ if not skip_vep:
             --canonical \
             --protein \
             --biotype \
+            --polyphen s \
             --force_overwrite \
             --no_stats \
             --per_gene \
@@ -394,7 +395,7 @@ rule step4_merge_cadd:
     threads: 8
     resources:
         # mem_mb  = 256_000 + 64_000,
-        mem_mb = lambda wildcards, attempt: 256_000 + (64_000 * attempt)
+        mem_mb = lambda wildcards, attempt: 256_000 + 128_000 + (64_000 * attempt)
     run:
         from annotation_functions import merge_cadd
         merge_cadd(
