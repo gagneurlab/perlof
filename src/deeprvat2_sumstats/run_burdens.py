@@ -5,8 +5,11 @@ run_burdens.py — DeepRVAT burden-score pipeline (CLI entry point)
 Subcommands
 -----------
   vep               Score variants with a DeepRVAT model for one batch.
-  burdens           Aggregate VEP scores to gene-level burdens for one
-                    (model, threshold) combination.
+  burdens           Aggregate per-variant scores to gene-level burdens for one
+                    (model, threshold) combination. The score comes either from a
+                    `vep` output (--vep-scores-dir) or straight from a column of
+                    annotations_fill_na.parquet (--from-annotations), in which case
+                    no model is involved and the `vep` step is skipped entirely.
   bgen              Build a BGEN pseudovariant file from a burden parquet.
   allele-counts     Count carriers per (region, btype, trait) for one
                     phenotype file.
@@ -38,6 +41,16 @@ Usage examples
       --batches batch_0 batch_1 batch_2 batch_3 \\
       --vep-scores-dir burdens/deeprvat_wgs/vep_scores \\
       --output burdens/deeprvat_wgs/burdens_ac_cohort_20.parquet
+
+  # Score that is already a column of annotations_fill_na.parquet: no model, no
+  # checkpoint, no vep step -- --model-name IS the annotation column name.
+  python run_burdens.py burdens \\
+      --model-name am_pathogenicity \\
+      --threshold-col ac_cohort --threshold-val 20 \\
+      --ag-file-base-dir data/ \\
+      --batches batch_0 batch_1 batch_2 batch_3 \\
+      --from-annotations \\
+      --output burdens/am_pathogenicity/burdens_ac_cohort_20.parquet
 
   python run_burdens.py bgen \\
       --burden-file burdens/deeprvat_wgs/burdens_ac_cohort_20.parquet \\
@@ -211,7 +224,13 @@ def cmd_vep(args):
 
 
 def cmd_burdens(args):
-    """Aggregate VEP scores to gene-level burdens for one (model, threshold)."""
+    """Aggregate per-variant scores to gene-level burdens for one (model, threshold).
+
+    The per-variant score is read either from a VEP score parquet written by the
+    `vep` subcommand (--vep-scores-dir) or, when the score is already a column of
+    annotations_fill_na.parquet, from the annotation file itself
+    (--from-annotations). In the latter case --model-name must name that column.
+    """
     from tqdm import tqdm
 
     model_name = args.model_name
@@ -219,7 +238,17 @@ def cmd_burdens(args):
     threshold_val = args.threshold_val
     anno_cols = [model_name]
 
-    vep_scores_dir = Path(args.vep_scores_dir)
+    from_annotations = args.from_annotations
+    if not from_annotations and args.vep_scores_dir is None:
+        raise ValueError(
+            "--vep-scores-dir is required unless --from-annotations is given"
+        )
+    vep_scores_dir = Path(args.vep_scores_dir) if args.vep_scores_dir else None
+    if from_annotations:
+        logger.info(
+            f"Reading per-variant scores from the '{model_name}' annotation column "
+            "(--from-annotations); no model is loaded"
+        )
     variants_to_keep_file = args.variants_to_keep
     regions_to_keep_file = args.regions_to_keep
 
@@ -253,10 +282,8 @@ def cmd_burdens(args):
         ag_file = Path(args.ag_file_base_dir) / batch
         gt_dir = ag_file / "gt_long_by_region"
         annotation_file = ag_file / "annotations_fill_na.parquet"
-        vep_file = vep_scores_dir / f"{batch}.parquet"
 
         annotations = pl.scan_parquet(str(annotation_file))
-        vep_scores = pl.scan_parquet(str(vep_file))
 
         all_regions = [
             d.replace("region=", "")
@@ -292,9 +319,31 @@ def cmd_burdens(args):
             logger.info(f"  {len(all_vars_to_keep):,} variants remain")
 
         # id → region → model_name score
-        ann_with_score = annotations.select(["id", "region"]).join(
-            vep_scores, on=["id", "region"], how="inner"
-        )
+        if from_annotations:
+            available = annotations.collect_schema().names()
+            if model_name not in available:
+                raise ValueError(
+                    f"--from-annotations: column '{model_name}' is not in "
+                    f"{annotation_file}. Available columns: {sorted(available)}"
+                )
+            ann_with_score = annotations.select(["id", "region", model_name])
+            n_null = (
+                ann_with_score.select(pl.col(model_name).is_null().sum())
+                .collect()
+                .item()
+            )
+            if n_null:
+                logger.warning(
+                    f"  '{model_name}' has {n_null:,} null values in "
+                    f"{annotation_file}; those variants are skipped by sum/max but "
+                    "still counted in n_variants"
+                )
+        else:
+            vep_file = vep_scores_dir / f"{batch}.parquet"
+            vep_scores = pl.scan_parquet(str(vep_file))
+            ann_with_score = annotations.select(["id", "region"]).join(
+                vep_scores, on=["id", "region"], how="inner"
+            )
 
         for region_chunk in tqdm(
             list(_batched(all_regions, args.chunk_size)),
@@ -571,7 +620,14 @@ def cmd_allele_counts(args):
                 carriers.join(cases, on="sample", how="semi")
                 .group_by("region")
                 .agg(pl.len().alias("n_cases_with_var"))
-                .with_columns(trait=pl.lit(trait), btype=pl.lit(model_name))
+                .with_columns(
+                    trait=pl.lit(trait),
+                    btype=pl.lit(model_name),
+                    # Keeps rows from different thresholds distinct once several
+                    # allele-count files are merged; matches allele_filter in the
+                    # REGENIE output.
+                    allele_filter=pl.lit(args.ac_threshold_str),
+                )
             )
 
     result = (
@@ -583,6 +639,7 @@ def cmd_allele_counts(args):
                 "n_cases_with_var": pl.UInt32,
                 "trait": pl.Utf8,
                 "btype": pl.Utf8,
+                "allele_filter": pl.Utf8,
             }
         )
     )
@@ -591,6 +648,7 @@ def cmd_allele_counts(args):
     result.write_parquet(args.output)
     logger.info(
         f"Allele counts written → {args.output}\n"
+        f"  allele_filter: {args.ac_threshold_str}\n"
         f"  btypes: {sorted(result['btype'].unique().to_list()) if result.height > 0 else []}\n"
         f"  traits: {result['trait'].n_unique() if result.height > 0 else 0}"
     )
@@ -662,8 +720,14 @@ def build_parser():
     )
 
     # ── burdens ───────────────────────────────────────────────────────────────
-    p = sub.add_parser("burdens", help="Aggregate VEP scores to gene-level burdens")
-    p.add_argument("--model-name", required=True)
+    p = sub.add_parser(
+        "burdens", help="Aggregate per-variant scores to gene-level burdens"
+    )
+    p.add_argument(
+        "--model-name",
+        required=True,
+        help="Model name; with --from-annotations this must be an annotation column",
+    )
     p.add_argument(
         "--threshold-col",
         required=True,
@@ -688,8 +752,16 @@ def build_parser():
     )
     p.add_argument(
         "--vep-scores-dir",
-        required=True,
-        help="Directory containing {batch}.parquet VEP score files",
+        default=None,
+        help="Directory containing {batch}.parquet VEP score files "
+        "(required unless --from-annotations is given)",
+    )
+    p.add_argument(
+        "--from-annotations",
+        action="store_true",
+        help="Take the per-variant score from the '{model_name}' column of "
+        "annotations_fill_na.parquet instead of a VEP score file. No model, "
+        "checkpoint or `vep` step is needed.",
     )
     p.add_argument("--output", required=True, help="Output burden parquet path")
     p.add_argument(
