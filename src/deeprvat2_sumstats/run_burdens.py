@@ -345,18 +345,20 @@ def cmd_burdens(args):
                 vep_scores, on=["id", "region"], how="inner"
             )
 
+        # Expand the partition glob ONCE per batch, not once per chunk. Listing the
+        # region=*/ tree is a fixed cost that does not shrink with chunk_size, so
+        # doing it inside the loop made a small chunk_size quadratically expensive
+        # (e.g. 18k regions at chunk_size=10 → 1808 directory walks instead of 1).
+        gt_all = pl.scan_parquet(
+            str(gt_dir / "region=*/*.parquet"),
+            hive_partitioning=True,
+        ).select(["id", "region", "sample", "gt"])
+
         for region_chunk in tqdm(
             list(_batched(all_regions, args.chunk_size)),
             desc=f"batch={batch}",
         ):
-            gt_chunk = (
-                pl.scan_parquet(
-                    str(gt_dir / "region=*/*.parquet"),
-                    hive_partitioning=True,
-                )
-                .filter(pl.col("region").is_in(region_chunk))
-                .select(["id", "region", "sample", "gt"])
-            )
+            gt_chunk = gt_all.filter(pl.col("region").is_in(region_chunk))
             ann_chunk = ann_with_score.filter(
                 pl.col("region").is_in(region_chunk)
             ).select(["id", "region", *anno_cols])
