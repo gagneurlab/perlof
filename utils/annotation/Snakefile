@@ -133,6 +133,7 @@ if not skip_vep:
             --protein \
             --biotype \
             --polyphen s \
+            --sift s \
             --force_overwrite \
             --no_stats \
             --per_gene \
