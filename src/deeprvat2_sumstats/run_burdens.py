@@ -126,50 +126,99 @@ def cmd_vep(args):
     model_dir = Path(args.model_dir)
     model_name = args.model_name
 
-    # ── Load model config ──────────────────────────────────────────────────────
-    logger.info(f"Loading model config from {model_dir}")
-    with open(model_dir / "model_config.yaml", "rb") as fh:
-        model_config = yaml.safe_load(fh)
-
-    anno_cols = model_config["rare_variant_annotations"]
-
-    # ── Standardization factors (optional) ────────────────────────────────────
-    try:
-        with open(model_dir / "anno_standardizing_factors.pkl", "rb") as fh:
-            standardize_dict = pickle.load(fh)
-        standardize_dict = {k: v for k, v in standardize_dict.items() if k in anno_cols}
-        logger.info(
-            f"Loaded standardization factors for {len(standardize_dict)} columns"
+    # ── Locate the checkpoint ─────────────────────────────────────────────────
+    for candidate in (
+        model_dir / "best_model.ckpt",
+        model_dir / "logs" / "best_model.ckpt",
+    ):
+        if candidate.exists():
+            checkpoint = str(candidate)
+            break
+    else:
+        raise FileNotFoundError(
+            f"No best_model.ckpt found in {model_dir} or {model_dir}/logs"
         )
-        # Validate index alignment
-        for col in anno_cols:
-            if col in standardize_dict:
-                assert (
-                    anno_cols.index(col) == standardize_dict[col]["col"]
-                ), f"Standardization dict index mismatch for column '{col}'"
-    except FileNotFoundError:
-        standardize_dict = None
-        logger.info("No standardization factors found — skipping standardization")
+    logger.info(f"Checkpoint: {checkpoint}")
+
+    try:
+        ckpt_data = torch.load(checkpoint, map_location="cpu", weights_only=False)
+    except TypeError:  # torch too old for weights_only
+        ckpt_data = torch.load(checkpoint, map_location="cpu")
+    ckpt_hparams = dict(ckpt_data.get("hyper_parameters", {}))
+
+    # ── Annotation set + architecture ─────────────────────────────────────────
+    config_file = model_dir / "model_config.yaml"
+    if config_file.exists():
+        logger.info(f"Loading model config from {config_file}")
+        with open(config_file, "rb") as fh:
+            model_config = yaml.safe_load(fh)
+        anno_cols = list(model_config["rare_variant_annotations"])
+        model_type = model_config["model"]["type"]
+        init_config = model_config["model"]["config"]
+    else:
+        # Training runs (hpopt_1_5/train.sbatch) write only best_model.ckpt into
+        # logs/{run_name}/. DeepSet.__init__ calls save_hyperparameters(config) and
+        # save_hyperparameters(kwargs), so the resolved annotation list, the fitted
+        # scaling factors and the full architecture are all inside the checkpoint.
+        if "annotations" not in ckpt_hparams:
+            raise ValueError(
+                f"{config_file} does not exist and the checkpoint has no "
+                "'annotations' hyperparameter, so the annotation set is unknown. "
+                "Supply a model_config.yaml with `rare_variant_annotations`."
+            )
+        anno_cols = list(ckpt_hparams["annotations"])
+        model_type = args.model_type
+        init_config = ckpt_hparams
+        logger.info(
+            f"No model_config.yaml — reading the checkpoint's hparams instead "
+            f"({len(anno_cols)} annotations, model type {model_type})"
+        )
+
+    # ── Standardization factors ───────────────────────────────────────────────
+    # The per-trial dict stored in the checkpoint wins: it is already restricted and
+    # reindexed to this model's annotation order. An explicit pkl in the model dir is
+    # the fallback for older model dirs. A model trained WITH scaling always carries
+    # the hparam, so it can never be silently scored on the raw scale.
+    standardize_dict = ckpt_hparams.get("annotation_standardize_dict")
+    factors_source = "checkpoint hparams"
+    if standardize_dict is None:
+        factors_pkl = model_dir / "anno_standardizing_factors.pkl"
+        if factors_pkl.exists():
+            with open(factors_pkl, "rb") as fh:
+                standardize_dict = pickle.load(fh)
+            factors_source = str(factors_pkl)
+
+    if standardize_dict is not None:
+        standardize_dict = {k: v for k, v in standardize_dict.items() if k in anno_cols}
+        # smart_standardize indexes annos_np by stats["col"], so a mismatch here
+        # would scale the wrong column rather than fail loudly.
+        for col, stats in standardize_dict.items():
+            if anno_cols.index(col) != stats["col"]:
+                raise ValueError(
+                    f"Standardization index mismatch for '{col}': factors say column "
+                    f"{stats['col']}, annotation order says {anno_cols.index(col)}"
+                )
+        logger.info(
+            f"Standardizing {len(standardize_dict)}/{len(anno_cols)} annotations "
+            f"(factors from {factors_source})"
+        )
+    else:
+        logger.warning(
+            "No standardization factors in the checkpoint or the model dir — "
+            "scoring RAW annotations. This is correct only if the model was trained "
+            "without standardization (standardize_annotations: false)."
+        )
 
     # ── Load model ─────────────────────────────────────────────────────────────
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     logger.info(f"Using {device}")
 
-    model_class = getattr(deeprvat_models, model_config["model"]["type"])
-    try:
-        checkpoint = str(model_dir / "best_model.ckpt")
-        model = model_class.load_from_checkpoint(
-            checkpoint,
-            config=model_config["model"]["config"],
-            phi_only=True,
-        )
-    except Exception:
-        checkpoint = str(model_dir / "logs/best_model.ckpt")
-        model = model_class.load_from_checkpoint(
-            checkpoint,
-            config=model_config["model"]["config"],
-            phi_only=True,
-        )
+    model_class = getattr(deeprvat_models, model_type)
+    model = model_class.load_from_checkpoint(
+        checkpoint,
+        config=init_config,
+        phi_only=True,
+    )
 
     model.hparams.agg_only = True
     model = model.eval().to(device)
@@ -178,6 +227,12 @@ def cmd_vep(args):
     # ── Score variants ─────────────────────────────────────────────────────────
     logger.info(f"Scoring variants from {args.annotation_file}")
     annotations = pl.scan_parquet(args.annotation_file)
+    missing = [c for c in anno_cols if c not in annotations.collect_schema().names()]
+    if missing:
+        raise ValueError(
+            f"{len(missing)} annotation(s) the model was trained on are not in "
+            f"{args.annotation_file}: {missing}"
+        )
     # Collect id+region once; use this same frame for scoring to guarantee
     # that row order is identical between the id/region columns and variant_scores.
     id_region_df = annotations.select("id", "region").collect()
@@ -206,16 +261,19 @@ def cmd_vep(args):
             all_scores.append(scores)
 
     variant_scores = np.concatenate(all_scores)
-
+    out_df = id_region_df.with_columns(pl.Series(model_name, variant_scores))
+    if getattr(args, "return_only", False):
+        return out_df
     # ── Write output ───────────────────────────────────────────────────────────
-    Path(args.output).parent.mkdir(parents=True, exist_ok=True)
-    logger.info(f"Writing VEP scores → {args.output}")
-    (
-        id_region_df.with_columns(pl.Series(model_name, variant_scores)).write_parquet(
-            args.output
+    else:
+        Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+        logger.info(f"Writing VEP scores → {args.output}")
+        (
+            out_df.write_parquet(
+                args.output
+            )
         )
-    )
-    logger.info(f"Done — {num_rows:,} variants scored for model '{model_name}'")
+        logger.info(f"Done — {num_rows:,} variants scored for model '{model_name}'")
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -274,6 +332,18 @@ def cmd_burdens(args):
         out_path.parent / f"tmp_burdens_{model_name}_{threshold_col}_{threshold_val}"
     )
     tmp_dir.mkdir(parents=True, exist_ok=True)
+
+    # Chunks are collected below with a glob, so leftovers from an aborted run would
+    # be concatenated into this one. When the two runs used different chunk sizes the
+    # stale files are not all overwritten, which duplicates rows instead of failing.
+    stale_chunks = sorted(tmp_dir.glob("burdens_chunk*.parquet"))
+    if stale_chunks:
+        logger.info(
+            f"Removing {len(stale_chunks)} stale chunk file(s) from a previous run "
+            f"in {tmp_dir}"
+        )
+        for stale in stale_chunks:
+            stale.unlink()
 
     chunk_idx = 0
 
@@ -377,9 +447,16 @@ def cmd_burdens(args):
     chunk_files = sorted(tmp_dir.glob("burdens_chunk*.parquet"))
     logger.info(f"Combining {len(chunk_files)} chunk(s) → {args.output}")
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    # Write to a sibling temp file and rename into place. A parquet footer is written
+    # last, so writing straight to out_path lets a killed job (OOM, scancel, Ctrl-C)
+    # leave a truncated file that looks present to snakemake but fails every later
+    # read with "Invalid thrift: bad data". os.replace is atomic within a filesystem,
+    # so out_path is either absent or complete.
+    tmp_out = out_path.with_name(out_path.name + ".tmp")
     pl.concat([pl.read_parquet(str(f)) for f in chunk_files]).write_parquet(
-        str(out_path)
+        str(tmp_out)
     )
+    os.replace(str(tmp_out), str(out_path))
     logger.info(
         f"Done — {args.output}\n"
         f"  columns: {model_name}_sum, {model_name}_max, n_variants"
@@ -703,7 +780,17 @@ def build_parser():
     p.add_argument(
         "--model-dir",
         required=True,
-        help="Model directory (model_config.yaml, best_model.ckpt, ...)",
+        help="Model directory. Either a full model dir (model_config.yaml + "
+        "best_model.ckpt [+ anno_standardizing_factors.pkl]) or a bare training "
+        "checkpoint dir such as hpopt_1_5's logs/{run_name}/, in which case the "
+        "annotation set, scaling factors and architecture come from the checkpoint.",
+    )
+    p.add_argument(
+        "--model-type",
+        default="DeepSet",
+        help="Model class in deeprvat.deeprvat.models_anngeno_gene_batch. Only used "
+        "when there is no model_config.yaml to read `model.type` from "
+        "(default: DeepSet)",
     )
     p.add_argument(
         "--wgs-training-dir",
