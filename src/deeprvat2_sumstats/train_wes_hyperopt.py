@@ -30,7 +30,7 @@ from pathlib import Path
 import torch
 import yaml
 import pytorch_lightning as lt
-from pytorch_lightning.callbacks import EarlyStopping, ModelCheckpoint
+from pytorch_lightning.callbacks import Callback, EarlyStopping, ModelCheckpoint
 from pytorch_lightning.loggers import WandbLogger
 import wandb
 
@@ -82,6 +82,37 @@ def load_yaml_file(path):
         return None
     with open(path, "rb") as f:
         return yaml.safe_load(f)
+
+
+class BestScoreToSummary(Callback):
+    """Mirror the best validation score into the wandb summary, every epoch.
+
+    wandb's own summary holds the *last* logged value of each metric, and the
+    post-fit summary write only happens if training returns normally -- so a run that
+    is still going, or that was killed by a time limit or OOM, would be judged on
+    whatever epoch it happened to stop at. The checkpointed score is the one that
+    matters, so it is written as training proceeds.
+    """
+
+    def __init__(self, checkpoint_callback, objective_key, run):
+        super().__init__()
+        self.checkpoint_callback = checkpoint_callback
+        self.objective_key = objective_key
+        self.run = run
+        self._last_written = None
+
+    def on_validation_end(self, trainer, pl_module):
+        if self.run is None or trainer.sanity_checking:
+            return
+        score = self.checkpoint_callback.best_model_score
+        if score is None:
+            return
+        value = float(score.cpu().item())
+        if value == self._last_written:
+            return
+        self.run.summary[f"best_{self.objective_key}"] = value
+        self.run.summary["best_epoch"] = trainer.current_epoch
+        self._last_written = value
 
 
 class DelayedEarlyStopping(EarlyStopping):
@@ -163,13 +194,17 @@ def build_superset(config, groups):
     available = set(available_annotation_columns(config))
 
     if config.get("rare_variant_annotations_all"):
+        # An explicit list is taken literally -- it names the columns the model is
+        # trained on, NA flags included or not. Adding twins here would silently
+        # widen the model past what the config (and anything reading it later, such
+        # as the burden computation) believes it has.
         candidates = list(config["rare_variant_annotations_all"])
         missing = [f for f in candidates if f not in available]
         if missing:
             raise ValueError(
                 f"rare_variant_annotations_all lists missing columns: {missing}"
             )
-        return with_na_flags(candidates, available), groups, {}
+        return candidates, groups, {}
 
     if not groups:
         raise ValueError(
@@ -187,7 +222,13 @@ def build_superset(config, groups):
 
 
 def resolve_feature_selection(config, anno_cols_all, groups, sets):
-    """Feature list for one trial, from ``feature_group_set`` / ``feature_groups``."""
+    """Feature list for one trial, from ``feature_group_set`` / ``feature_groups``.
+
+    Feature groups list bare features, so their `_is_na` twins are appended (always,
+    never a sweep parameter). An explicit `rare_variant_annotations` list is used
+    verbatim: it is the record of what a trained model expects, so widening it here
+    would leave the checkpoint and its own config disagreeing.
+    """
     if config.get("feature_group_set"):
         set_name = config["feature_group_set"]
         if not sets or set_name not in sets:
@@ -198,7 +239,8 @@ def resolve_feature_selection(config, anno_cols_all, groups, sets):
     else:
         group_names = None
 
-    if group_names is None:
+    from_groups = group_names is not None
+    if not from_groups:
         selected = list(config.get("rare_variant_annotations", anno_cols_all))
     else:
         if not groups:
@@ -219,8 +261,8 @@ def resolve_feature_selection(config, anno_cols_all, groups, sets):
         exclude = set(config["exclude_features"])
         selected = [f for f in selected if f not in exclude]
 
-    # always, never a sweep parameter
-    selected = with_na_flags(selected, set(anno_cols_all))
+    if from_groups:
+        selected = with_na_flags(selected, set(anno_cols_all))
 
     # the superset is what got cached; anything outside it cannot be sliced out
     unknown = [f for f in selected if f not in set(anno_cols_all)]
@@ -242,6 +284,55 @@ def apply_arch_preset(config, preset_name, arch_presets):
     deep_update_dict(config["model"], copy.deepcopy(arch_presets[preset_name]))
     config["arch_preset"] = preset_name
     return config
+
+
+ARCH_ABBREV = {
+    "phi_hidden_dim": "dim",
+    "phi_layers": "l",
+    "lr": "lr",
+    "weight_decay": "wd",
+    "dropout": "do",
+    "use_batchnorm": "bn",
+    "use_skip_connection": "skip",
+    "activation": "act",
+    "pool": "pool",
+}
+
+
+def flatten_dict(nested, prefix="", sep="."):
+    flat = {}
+    for key, value in nested.items():
+        path = f"{prefix}{key}"
+        if isinstance(value, dict):
+            flat.update(flatten_dict(value, f"{path}{sep}", sep))
+        else:
+            flat[path] = value
+    return flat
+
+
+def arch_run_label(config, overrides):
+    """Label describing the architecture a trial actually trains.
+
+    The preset name alone is not enough in stage B, where the sweep refines a preset
+    through dotted keys: every trial would be called `<set>-current_9x5-repN`, they
+    would share a checkpoint directory, and the eval would pool them into one row.
+    So whatever the sweep overrode under `model` is appended to the label.
+    """
+    model_cfg = config["model"]["config"]
+    preset = config.get("arch_preset")
+    overridden = flatten_dict(overrides.get("model", {}))
+    label = preset or f"dim{model_cfg['phi_hidden_dim']}_l{model_cfg['phi_layers']}"
+
+    tokens = []
+    for key in sorted(overridden):
+        leaf = key.split(".")[-1]
+        if not preset and leaf in ("phi_hidden_dim", "phi_layers"):
+            continue  # already spelled out in the label
+        value = overridden[key]
+        if isinstance(value, float):
+            value = f"{value:g}"
+        tokens.append(f"{ARCH_ABBREV.get(leaf, leaf)}{value}")
+    return "-".join([label] + tokens)
 
 
 def repeat_seed(config, default=None):
@@ -283,6 +374,8 @@ def train_once(
     feature_group_sets,
     arch_presets,
     standardize_dict=None,
+    checkpoint_dir=None,
+    sweep_mode=False,
     this_run=None,
 ):
     this_config = copy.deepcopy(config)
@@ -321,14 +414,23 @@ def train_once(
     model_cfg = this_config["model"]["config"]
     phi_dim = model_cfg["phi_hidden_dim"]
     phi_layers = model_cfg["phi_layers"]
-    run_name = "-".join(
-        str(part)
-        for part in [
-            this_config.get("feature_group_set", "custom"),
-            this_config.get("arch_preset") or f"dim{phi_dim}_layers{phi_layers}",
-            this_config.get("repeat", "rep0"),
-        ]
-    )
+    # Naming: an explicit `run_name` always wins. Otherwise a single training run is
+    # named after its model directory -- configs get copied from one model dir to the
+    # next, and a name baked into the config would then mislabel every copy. Sweep
+    # trials compose the name from the grid point, since they all share one config.
+    if this_config.get("run_name"):
+        run_name = this_config["run_name"]
+    elif not sweep_mode:
+        run_name = Path.cwd().name
+    else:
+        run_name = "-".join(
+            str(part)
+            for part in [
+                this_config.get("feature_group_set", "custom"),
+                arch_run_label(this_config, overrides),
+                this_config.get("repeat", "rep0"),
+            ]
+        )
     logger.info("Run: %s", run_name)
 
     objective_key = "val_" + model_cfg["metrics"]["objective"]
@@ -352,15 +454,30 @@ def train_once(
     if this_config.get("compile_model", False):
         model = torch.compile(model)
 
-    checkpoint_dir = Path(log_dir) / run_name
+    if checkpoint_dir is not None:
+        checkpoint_dir = Path(checkpoint_dir)
+    elif sweep_mode:
+        # trials share a log dir, so each needs its own directory
+        checkpoint_dir = Path(log_dir) / run_name
+    else:
+        # a single training run: the checkpoint belongs in the model's own directory,
+        # not nested under logs/<run_name>/
+        checkpoint_dir = Path.cwd()
     os.makedirs(checkpoint_dir, exist_ok=True)
+    logger.info("Checkpointing to %s/best_model.ckpt", checkpoint_dir)
     checkpoint_callback = ModelCheckpoint(
         monitor=objective_key,
         dirpath=str(checkpoint_dir),
         filename="best_model",
         mode=mode,
+        # overwrite best_model.ckpt instead of writing best_model-v1.ckpt next to it
+        enable_version_counter=False,
     )
     callbacks = [checkpoint_callback]
+    if this_run is not None:
+        callbacks.append(
+            BestScoreToSummary(checkpoint_callback, objective_key, this_run)
+        )
     if "early_stopping" in this_config["training"]:
         es_config = this_config["training"]["early_stopping"].copy()
         start_epoch = es_config.pop("start_epoch", 0)
@@ -429,6 +546,9 @@ def train_once(
         this_run.summary["n_annotations"] = len(selected_annos)
         this_run.summary["phi_hidden_dim"] = phi_dim
         this_run.summary["phi_layers"] = phi_layers
+        this_run.summary["lr"] = model_cfg["optimizer"]["config"]["lr"]
+        this_run.summary["dropout"] = model_cfg.get("dropout")
+        this_run.summary["arch_label"] = arch_run_label(this_config, overrides)
         this_run.summary["checkpoint_dir"] = str(checkpoint_dir)
 
 
@@ -443,7 +563,7 @@ def run_trainer_sweep_local(config, log_dir, **kwargs):
 
 
 # --------------------------------------------------------------------------
-def load_or_prepare_data(config, anno_cols_all, seed_gene_val_frac, cache_file, log_dir):
+def load_or_prepare_data(config, anno_cols_all, seed_gene_val_frac, cache_file):
     standardize = config.get("standardize_annotations", False)
 
     if cache_file is not None and Path(cache_file).exists():
@@ -504,6 +624,18 @@ def main():
     parser.add_argument("--seed-gene-val-frac", type=float, default=0.3)
     parser.add_argument("--log-dir", default="logs")
     parser.add_argument(
+        "--run-name",
+        default=None,
+        help="wandb run name; default is the working directory's name for a single "
+        "run, and the grid point for sweep trials",
+    )
+    parser.add_argument(
+        "--checkpoint-dir",
+        default=None,
+        help="where best_model.ckpt goes; default is the working directory for a "
+        "single run, and <log-dir>/<run_name> for sweep trials",
+    )
+    parser.add_argument(
         "--data-cache",
         default=None,
         help="torch file with the prepared batches; written if missing",
@@ -517,6 +649,8 @@ def main():
 
     with open(args.config, "rb") as f:
         config = yaml.safe_load(f)
+    if args.run_name:
+        config["run_name"] = args.run_name
 
     log_dir = Path(args.log_dir)
     os.makedirs(log_dir, exist_ok=True)
@@ -544,7 +678,7 @@ def main():
 
     cache_file = args.data_cache or config.get("data_cache_file")
     batch_dict, betas, standardize_dict = load_or_prepare_data(
-        config, anno_cols_all, args.seed_gene_val_frac, cache_file, log_dir
+        config, anno_cols_all, args.seed_gene_val_frac, cache_file
     )
     save_standardize_dict(standardize_dict, log_dir)
     if args.prepare_only:
@@ -559,6 +693,8 @@ def main():
         feature_groups=feature_groups,
         feature_group_sets=feature_group_sets,
         arch_presets=arch_presets,
+        checkpoint_dir=args.checkpoint_dir or config.get("checkpoint_dir"),
+        sweep_mode=args.sweep_id is not None,
     )
 
     if args.sweep_id is None:
