@@ -457,7 +457,9 @@ class DeepSet(lt.LightningModule):
         optimizer_config = self.hparams["optimizer"]
         optimizer_class = getattr(torch.optim, optimizer_config["type"])
         optim_cfg = optimizer_config.get("config", {}).copy()
-        weight_decay = optim_cfg.pop("weight_decay", 0.0)
+        # AdamW's own default, so configs that never mention weight_decay keep the
+        # regularization they had before the decay/no-decay split was introduced
+        weight_decay = optim_cfg.pop("weight_decay", 0.01)
 
         decay_params = []
         no_decay_params = []
