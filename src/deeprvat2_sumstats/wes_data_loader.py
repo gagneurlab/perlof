@@ -375,6 +375,26 @@ def prepare_data_wes(config, anno_cols, seed_gene_val_frac=0.3):
     vars_to_keep = var_counts.filter(pl.col("n") <= mac_threshold).select("id")
     input_df = input_df.join(vars_to_keep, on="id", how="semi")
     logger.info("Variants after MAC<=%s filter: %d", mac_threshold, input_df["id"].n_unique())
+
+    # ###### DELTE AGAIN ONLY FOR TESTING !!! ####
+
+    # filter_cols = [
+    # "consequence_stop_gained",
+    # "consequence_frameshift_variant",
+    # "consequence_stop_lost",
+    # "consequence_start_lost",
+    # "consequence_splice_acceptor_variant",
+    # "consequence_splice_donor_variant",
+    # 'consequence_missense_variant', 
+    # 'consequence_synonymous_variant'
+    # ]
+    # var_to_keeep_new = annotations.select('id', 'region', *filter_cols)\
+    #     .with_columns(is_var_to_keep = pl.sum_horizontal(*filter_cols) > 0).filter(pl.col('is_var_to_keep')).drop('is_var_to_keep').collect()
+    # input_df = input_df.join(var_to_keeep_new, on=['id', 'region'], how='semi')
+    # logger.info("Variants after consequence filter: %d", input_df["id"].n_unique())
+
+
+    #### CONTINUE HERE #####
     input_df = input_df.sort(["region", "sample"])
 
     # --- gene/phenotype pairs (cell 22) ---
@@ -383,7 +403,7 @@ def prepare_data_wes(config, anno_cols, seed_gene_val_frac=0.3):
         phenotype=(pl.col("phenotype") + pheno_suffix)
     )
     combis_to_use = combis_to_use.unique().sort("gene_id")
-
+    
     # --- the two batches (cell 23) ---
     batch_dict = {}
     for split in ["train", "val"]:

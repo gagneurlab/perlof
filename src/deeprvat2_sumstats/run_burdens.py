@@ -189,6 +189,8 @@ def cmd_vep(args):
             factors_source = str(factors_pkl)
 
     if standardize_dict is not None:
+        if 'delta_score' in standardize_dict:
+            standardize_dict['spliceai_delta_score'] = standardize_dict['delta_score']
         standardize_dict = {k: v for k, v in standardize_dict.items() if k in anno_cols}
         # smart_standardize indexes annos_np by stats["col"], so a mismatch here
         # would scale the wrong column rather than fail loudly.
@@ -202,6 +204,7 @@ def cmd_vep(args):
             f"Standardizing {len(standardize_dict)}/{len(anno_cols)} annotations "
             f"(factors from {factors_source})"
         )
+        logger.info(f"Standardization factors:{standardize_dict}")
     else:
         logger.warning(
             "No standardization factors in the checkpoint or the model dir — "
@@ -366,13 +369,22 @@ def cmd_burdens(args):
         else:
             logger.info(f"  {len(all_regions)} regions in {gt_dir}")
 
-        # Threshold filter
+        # # Threshold filter
+        # CODING = [
+        #     "consequence_stop_gained", "consequence_frameshift_variant",
+        #     "consequence_stop_lost", "consequence_start_lost",
+        #     "consequence_splice_acceptor_variant", "consequence_splice_donor_variant",
+        #     "consequence_missense_variant", "consequence_synonymous_variant",
+        # ]
         all_vars_to_keep = (
             annotations.filter(pl.col(threshold_col) <= threshold_val)
+            #DELETE THIS AGAIN!!!
+            # .filter(pl.sum_horizontal(CODING) > 0)
             .select("id")
             .unique()
             .collect()
         )
+
         logger.info(
             f"  {len(all_vars_to_keep):,} variants pass "
             f"{threshold_col} <= {threshold_val}"
@@ -494,7 +506,7 @@ def cmd_bgen(args):
     model_name = args.model_name
     threshold_str = args.threshold_str
 
-    if "sum" in model_name or "max" in model_name:
+    if (model_name.endswith("sum") or model_name.endswith("max")):
         burden_col = model_name
     else:
         burden_col = f"{model_name}_sum"
@@ -623,15 +635,17 @@ def cmd_allele_counts(args):
 
     # ── Load sample file ───────────────────────────────────────────────────────
     logger.info(f"Loading sample file: {args.sample_file}")
-    sample_raw = pd.read_csv(args.sample_file, sep=r"\s+", header=None, dtype=str)
-    if sample_raw.shape[1] >= 2:
-        first = sample_raw.iloc[0, 0].upper()
-        if first in {"FID", "IID", "#IID", "#FID"}:
-            sample_raw = sample_raw.iloc[1:]
-        sample_ids = set(sample_raw.iloc[:, 1].tolist())
-    else:
-        sample_ids = set(sample_raw.iloc[:, 0].tolist())
-    logger.info(f"  {len(sample_ids):,} samples in cohort")
+    sample_ids = None
+    if getattr(args, "sample_file", None) is not None:
+        sample_raw = pd.read_csv(args.sample_file, sep=r"\s+", header=None, dtype=str)
+        if sample_raw.shape[1] >= 2:
+            first = sample_raw.iloc[0, 0].upper()
+            if first in {"FID", "IID", "#IID", "#FID"}:
+                sample_raw = sample_raw.iloc[1:]
+            sample_ids = set(sample_raw.iloc[:, 1].tolist())
+        else:
+            sample_ids = set(sample_raw.iloc[:, 0].tolist())
+        logger.info(f"  {len(sample_ids):,} samples in cohort")
 
     # ── Load phenotype file ────────────────────────────────────────────────────
     logger.info(f"Loading phenotype file: {args.pheno_file}")
@@ -645,7 +659,8 @@ def cmd_allele_counts(args):
     trait_cols = args.trait_cols if args.trait_cols else list(pheno_raw.columns[2:])
 
     pheno_raw = pheno_raw[[iid_col] + trait_cols].rename(columns={iid_col: "sample"})
-    pheno_raw = pheno_raw[pheno_raw["sample"].isin(sample_ids)]
+    if sample_ids is not None:
+        pheno_raw = pheno_raw[pheno_raw["sample"].isin(sample_ids)]
     logger.info(
         f"  {len(pheno_raw):,} samples after cohort filter; traits: {trait_cols}"
     )
@@ -659,6 +674,12 @@ def cmd_allele_counts(args):
     burdens_base = Path(args.burdens_base_dir)
 
     da_threshold = args.da_threshold
+    # Label written into the da_threshold column. Taken verbatim from --da-label so
+    # it matches the caller's spelling exactly (a workflow passing "0" would not
+    # round-trip through float as "0"); derived from the value otherwise.
+    da_label = args.da_label
+    if da_label is None:
+        da_label = "none" if da_threshold is None else str(da_threshold)
 
     for model_name in args.model_names:
         burden_file = (
@@ -706,6 +727,8 @@ def cmd_allele_counts(args):
                     # allele-count files are merged; matches allele_filter in the
                     # REGENIE output.
                     allele_filter=pl.lit(args.ac_threshold_str),
+                    # Same, for the burden-score cutoff ("none" = unfiltered).
+                    da_threshold=pl.lit(da_label),
                 )
             )
 
@@ -719,6 +742,7 @@ def cmd_allele_counts(args):
                 "trait": pl.Utf8,
                 "btype": pl.Utf8,
                 "allele_filter": pl.Utf8,
+                "da_threshold": pl.Utf8,
             }
         )
     )
@@ -728,6 +752,7 @@ def cmd_allele_counts(args):
     logger.info(
         f"Allele counts written → {args.output}\n"
         f"  allele_filter: {args.ac_threshold_str}\n"
+        f"  da_threshold: {da_label}\n"
         f"  btypes: {sorted(result['btype'].unique().to_list()) if result.height > 0 else []}\n"
         f"  traits: {result['trait'].n_unique() if result.height > 0 else 0}"
     )
@@ -753,6 +778,8 @@ def cmd_merge_allele_counts(args):
     ac_df.write_parquet(args.output)
     logger.info(
         f"Written → {args.output}\n"
+        f"  allele_filters: {sorted(ac_df['allele_filter'].unique().to_list())}\n"
+        f"  da_thresholds: {sorted(ac_df['da_threshold'].unique().to_list())}\n"
         f"  btypes: {sorted(ac_df['btype'].unique().to_list())}\n"
         f"  traits: {ac_df['trait'].n_unique()}"
     )
@@ -922,7 +949,7 @@ def build_parser():
     )
     p.add_argument(
         "--sample-file",
-        required=True,
+        # required=True,
         help="Cohort sample list (FID IID or one ID per line)",
     )
     p.add_argument(
@@ -946,6 +973,13 @@ def build_parser():
         type=float,
         default=None,
         help="Min {model_name}_sum to count a sample as a carrier (default: None, all non-null samples)",
+    )
+    p.add_argument(
+        "--da-label",
+        default=None,
+        help="Value written into the da_threshold column, e.g. 'none' or '0.05'. "
+        "Defaults to 'none' when --da-threshold is absent, else its value. Pass it "
+        "explicitly when sweeping thresholds so the label matches the caller.",
     )
     p.add_argument("--output", required=True)
 
