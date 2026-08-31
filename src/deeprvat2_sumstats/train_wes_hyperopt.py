@@ -48,9 +48,10 @@ from wes_data_loader import (  # noqa: E402
 logging.basicConfig(
     format="[%(asctime)s] %(levelname)s:%(name)s: %(message)s",
     stream=sys.stdout,
+    level=logging.INFO,
+    force=True,
 )
 logger = logging.getLogger(__name__)
-logger.setLevel(logging.INFO)
 torch.set_float32_matmul_precision("medium")
 
 
