@@ -20,10 +20,15 @@ Pipeline steps implemented here:
 """
 
 import gc
+import io
 import logging
 import os
 import re
+import shutil
+import subprocess
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import numpy as np
 import pandas as pd
@@ -847,6 +852,329 @@ def merge_gpn_msa(variant_metadata_path, scores_gpn_msa_file, output_path):
     logger.info(f"GPN-MSA scores written to {output_path}")
 
 
+# ── Step 2g/2h: AlphaGenome AVI, GPN-Star ──────────────────────────────────
+# From utils/annotation/annotate_AGavi_GPNstar.ipynb. The tabix helpers are
+# ported from ukbbgym utils/annotations/add_more_annotations.py
+# (_find_tabix, _tabix_bin, _tabix_fetch_scores); the only changes are that the
+# directory for the temporary position files is a parameter instead of the
+# module-level WORK_DIR, and that the tabix binary can be passed in.
+
+
+def _find_tabix() -> str:
+    found = shutil.which("tabix")
+    if found:
+        return found
+    raise FileNotFoundError(
+        "tabix not found on PATH. "
+        "Install via: pip install pysam  (provides tabix) "
+        "or conda install -c bioconda htslib"
+    )
+
+
+_TABIX: str | None = None
+
+
+def _tabix_bin() -> str:
+    global _TABIX
+    if _TABIX is None:
+        _TABIX = _find_tabix()
+        logger.info(f"Using tabix: {_TABIX}")
+    return _TABIX
+
+
+def _tabix_fetch_scores(
+    url: str,
+    variants: pl.DataFrame,
+    score_col_hint: str,
+    out_col: str,
+    chrom_prefix: str = "",
+    work_dir: str = "/tmp",
+) -> pl.DataFrame:
+    """
+    Fetch scores for a set of variants from a remote tabix-indexed TSV/VCF.
+    Groups variants by chromosome to minimise the number of tabix calls.
+    Returns a DataFrame with columns: chrom, pos, ref, alt, {out_col}.
+
+    chrom_prefix: prefix expected by the tabix index (e.g. "chr" for files that
+    use "chr1", or "" for CADD-style "1"). Output chrom is always normalised
+    back to "chr1" form regardless.
+    """
+    results = []
+    # Resolve schema once from a tiny known region on chrom 1
+    header: list[str] | None = None
+    col_lower: list[str] | None = None
+    probe_region = f"{chrom_prefix}1:925000-926000"
+    try:
+        proc0 = subprocess.run(
+            [_tabix_bin(), "-h", url, probe_region],
+            capture_output=True, text=True, check=True, timeout=60,
+        )
+        raw0 = proc0.stdout.splitlines()
+        header_line = next((l for l in reversed(raw0) if l.startswith("#")), None)
+        if header_line:
+            header = header_line.lstrip("#").strip().split("\t")
+            col_lower = [c.lower() for c in header]
+    except Exception as e:
+        logger.warning(f"  {out_col}: failed to fetch header: {e}")
+        return pl.DataFrame(schema={"chrom": pl.Utf8, "pos": pl.Int64, "ref": pl.Utf8, "alt": pl.Utf8, out_col: pl.Float32})
+
+    # Fallback for headerless tabix files (CADD, GPN-MSA): standard VCF-like format
+    if col_lower is None:
+        col_lower = ["chrom", "pos", "ref", "alt", "score"]
+
+    chroms = variants["chrom"].unique().to_list()
+    n_chroms = len(chroms)
+    t0 = time.time()
+
+    def _fetch_one(chrom_val: str, group: pl.DataFrame) -> pl.DataFrame | None:
+        chrom_bare = str(chrom_val).lstrip("chr")
+        chrom_query = f"{chrom_prefix}{chrom_bare}"
+        positions = sorted(set(group["pos"].to_list()))
+
+        # Write positions to a temp file for awk to use as a lookup set.
+        # We stream the full chromosome through tabix and filter with awk at
+        # C speed — this avoids random BGZF seeks (which are catastrophically
+        # slow on network filesystems for millions of query positions).
+        pos_path = os.path.join(
+            work_dir, f"_tabix_pos_{chrom_bare}_{os.getpid()}.txt"
+        )
+        with open(pos_path, "w") as f:
+            for p in positions:
+                f.write(f"{p}\n")
+
+        logger.info(
+            f"  {out_col}: {chrom_val} — {len(positions):,} positions, streaming"
+        )
+        t_chrom = time.time()
+        try:
+            # tabix streams the full chromosome; awk keeps only matching positions
+            tabix_proc = subprocess.Popen(
+                [_tabix_bin(), url, f"{chrom_query}:1-999999999"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            awk_script = (
+                f'BEGIN{{while((getline<"{pos_path}")>0)p[$0]=1}}'
+                f'($2 in p)'
+            )
+            awk_proc = subprocess.Popen(
+                ["awk", "-F", "\t", awk_script],
+                stdin=tabix_proc.stdout,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            tabix_proc.stdout.close()  # let tabix get SIGPIPE if awk exits early
+            out_bytes, _ = awk_proc.communicate(timeout=600)
+            tabix_proc.wait(timeout=30)
+
+            if tabix_proc.returncode not in (0, None):
+                err = tabix_proc.stderr.read().decode(errors="replace").strip()
+                logger.warning(f"  tabix stream failed for {chrom_val}: {err[:300]}")
+                return None
+
+            t_io = time.time() - t_chrom
+            if not out_bytes:
+                logger.info(f"  {out_col}: {chrom_val} — 0 hits ({t_io:.0f}s I/O)")
+                return None
+            # Use Polars CSV reader (C-speed) instead of Python decode+splitlines+split
+            df = pl.read_csv(
+                io.BytesIO(out_bytes),
+                separator="\t",
+                has_header=False,
+                new_columns=col_lower,
+                infer_schema_length=0,
+            )
+            if df.is_empty():
+                logger.info(f"  {out_col}: {chrom_val} — 0 hits ({t_io:.0f}s I/O)")
+                return None
+            for alias, targets in [
+                ("chrom", ("chr", "#chrom", "chromosome")),
+                ("ref", ("#ref",)),
+                ("alt", ("#alt",)),
+            ]:
+                for t in targets:
+                    if t in df.columns and alias not in df.columns:
+                        df = df.rename({t: alias})
+                        break
+            df = df.with_columns(
+                pl.when(pl.col("chrom").str.starts_with("chr"))
+                .then(pl.col("chrom"))
+                .otherwise(pl.lit("chr") + pl.col("chrom"))
+                .alias("chrom")
+            )
+            key_cols = {"chrom", "pos", "ref", "alt"}
+            score_col = next(
+                (c for c in df.columns if score_col_hint in c),
+                next((c for c in reversed(df.columns) if c not in key_cols), None),
+            )
+            if score_col is None:
+                return None
+            df = (
+                df.with_columns(
+                    pl.col("pos").cast(pl.Int64),
+                    pl.col(score_col).cast(pl.Float32).alias(out_col),
+                )
+                .select(["chrom", "pos", "ref", "alt", out_col])
+                .join(group.select(["chrom", "pos", "ref", "alt"]), on=["chrom", "pos", "ref", "alt"], how="semi")
+            )
+            t_total = time.time() - t_chrom
+            logger.info(
+                f"  {out_col}: {chrom_val} done ({len(df):,} hits, {t_io:.0f}s I/O + {t_total-t_io:.0f}s parse, {t_total:.0f}s total)"
+            )
+            return df
+        except Exception as e:
+            logger.warning(f"  tabix fetch failed for {chrom_val}: {e}")
+            return None
+        finally:
+            try:
+                os.unlink(pos_path)
+            except OSError:
+                pass
+
+    groups = [(str(cv), g) for (cv,), g in variants.group_by(["chrom"])]
+    logger.info(f"  {out_col}: dispatching {len(groups)} chromosomes in parallel ...")
+    with ThreadPoolExecutor(max_workers=min(8, len(groups))) as ex:
+        futs = {ex.submit(_fetch_one, cv, g): cv for cv, g in groups}
+        completed = 0
+        for fut in as_completed(futs):
+            completed += 1
+            df = fut.result()
+            if df is not None:
+                results.append(df)
+            logger.info(
+                f"  {out_col}: progress {completed}/{n_chroms} chroms, "
+                f"{time.time()-t0:.0f}s total"
+            )
+
+    if not results:
+        return pl.DataFrame(schema={"chrom": pl.Utf8, "pos": pl.Int64, "ref": pl.Utf8, "alt": pl.Utf8, out_col: pl.Float32})
+    return pl.concat(results, how="diagonal")
+
+
+def _dataset_variants(vep_processed_path) -> pl.DataFrame:
+    """Unique (chrom, pos, ref, alt) of the dataset, chrom in "chr1" form."""
+    return (
+        pl.scan_parquet(vep_processed_path)
+        .select(["chrom", "pos", "ref", "alt"])
+        .unique()
+        .with_columns(
+            pl.when(pl.col("chrom").cast(pl.Utf8).str.starts_with("chr"))
+            .then(pl.col("chrom").cast(pl.Utf8))
+            .otherwise(pl.lit("chr") + pl.col("chrom").cast(pl.Utf8))
+            .alias("chrom"),
+            pl.col("pos").cast(pl.Int64),
+        )
+        .collect()
+    )
+
+
+def _with_variant_id(df):
+    """Add the pipeline's variant key id = chrom:pos:ref:alt."""
+    return df.with_columns(
+        id=pl.concat_str(
+            [pl.col("chrom"), pl.col("pos").cast(pl.Utf8), pl.col("ref"), pl.col("alt")],
+            separator=":",
+        )
+    )
+
+
+def _prepare_tabix_score(
+    vep_processed_path, score_file, score_col_hint, out_col, output_path,
+    tabix_bin=None, work_dir=None,
+):
+    """One score from a tabix-indexed chr-prefixed TSV for the dataset's variants.
+
+    The score column is the first header column containing score_col_hint, or
+    else the last non-key column (see _tabix_fetch_scores). Writes (id, out_col).
+    """
+    global _TABIX
+    if tabix_bin:
+        _TABIX = tabix_bin
+    work_dir = work_dir or str(Path(output_path).parent)
+    Path(work_dir).mkdir(parents=True, exist_ok=True)
+
+    variants = _dataset_variants(vep_processed_path)
+    logger.info(f"{out_col}: fetching scores for {variants.height:,} variants")
+    scores = _tabix_fetch_scores(
+        score_file, variants, score_col_hint, out_col,
+        chrom_prefix="chr", work_dir=work_dir,
+    )
+    scores = (
+        _with_variant_id(scores)
+        .unique(subset=["id"], keep="first")
+        .select(["id", out_col])
+    )
+    logger.info(f"{out_col}: scores for {scores.height:,} variants")
+    scores.write_parquet(output_path)
+
+
+def prepare_alphagenome_avi(
+    vep_processed_path, avi_file, output_path, tabix_bin=None, work_dir=None
+):
+    """AlphaGenome variant impact score (SNVs) for the dataset's variants.
+
+    Tabix lookup as in annotate_AGavi_GPNstar.ipynb: score column "raw_score",
+    renamed to alphagenome_avi. Writes (id, alphagenome_avi).
+    """
+    _prepare_tabix_score(
+        vep_processed_path, avi_file, "raw_score", "alphagenome_avi", output_path,
+        tabix_bin=tabix_bin, work_dir=work_dir,
+    )
+
+
+def prepare_alphagenome_splicing(
+    vep_processed_path, splicing_file, output_path, tabix_bin=None, work_dir=None
+):
+    """AlphaGenome splicing score (SNVs) for the dataset's variants.
+
+    Tabix lookup in combined_alphagenome_splicing_snvs.tsv.gz
+    (#CHROM POS REF ALT <score>). Writes (id, alphagenome_splicing).
+    """
+    _prepare_tabix_score(
+        vep_processed_path, splicing_file, "splicing", "alphagenome_splicing",
+        output_path, tabix_bin=tabix_bin, work_dir=work_dir,
+    )
+
+
+GPN_STAR_MODELS = [
+    "gpn-star-hg38-v100-200m",
+    "gpn-star-hg38-p243-200m",
+    "gpn-star-hg38-m447-200m",
+]
+
+
+def prepare_gpn_star(vep_processed_path, gpn_star_dir, output_path, models=None):
+    """GPN-Star calibrated LLRs for the dataset's variants.
+
+    As in annotate_AGavi_GPNstar.ipynb: for each model, reads
+    <gpn_star_dir>/<model>/*.parquet (chrom without "chr"), keeps the dataset's
+    variants, and renames llr_calibrated -> <model> and
+    abs_llr_calibrated -> abs_<model>. Writes (id, <model>, abs_<model>, ...).
+    """
+    models = models or GPN_STAR_MODELS
+    variants = _dataset_variants(vep_processed_path).lazy()
+    out = _with_variant_id(variants).select("id")
+    for model in models:
+        logger.info(f"GPN-Star: {model}")
+        scores = (
+            pl.scan_parquet(f"{gpn_star_dir}/{model}/*.parquet")
+            .with_columns(
+                chrom=pl.lit("chr") + pl.col("chrom").cast(pl.Utf8),
+                pos=pl.col("pos").cast(pl.Int64),
+            )
+            .rename({"llr_calibrated": model, "abs_llr_calibrated": f"abs_{model}"})
+            .join(variants, on=["chrom", "pos", "ref", "alt"], how="semi")
+            .pipe(_with_variant_id)
+            .select(["id", model, f"abs_{model}"])
+            .unique(subset=["id"], keep="first")
+        )
+        out = out.join(scores, on="id", how="left")
+    out = out.collect(engine="streaming")
+    logger.info(f"GPN-Star scores for {out.height:,} variants")
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    out.write_parquet(output_path)
+
+
 # ── Step 2c: AbExp ─────────────────────────────────────────────────────────
 
 
@@ -1278,6 +1606,9 @@ def merge_all_pre_cadd(
     encode_path=None,
     loftee2_file=None,
     alphamissense_path=None,
+    alphagenome_avi_path=None,
+    gpn_star_path=None,
+    alphagenome_splicing_path=None,
 ):
     """
     Merge external scores (except CADD) into the main annotation table:
@@ -1340,6 +1671,30 @@ def merge_all_pre_cadd(
         annos = annos.join(gpn_msa, on="id", how="left", validate="m:1")
     else:
         logger.info("Skipping GPN-MSA (disabled)")
+
+    # ── GPN-Star ──────────────────────────────────────────────────────────
+    if gpn_star_path is not None:
+        logger.info("Merging GPN-Star scores")
+        gpn_star = pl.scan_parquet(gpn_star_path)
+        annos = annos.join(gpn_star, on="id", how="left", validate="m:1")
+    else:
+        logger.info("Skipping GPN-Star (disabled)")
+
+    # ── AlphaGenome AVI ───────────────────────────────────────────────────
+    if alphagenome_avi_path is not None:
+        logger.info("Merging AlphaGenome AVI scores")
+        avi = pl.scan_parquet(alphagenome_avi_path)
+        annos = annos.join(avi, on="id", how="left", validate="m:1")
+    else:
+        logger.info("Skipping AlphaGenome AVI (disabled)")
+
+    # ── AlphaGenome splicing ──────────────────────────────────────────────
+    if alphagenome_splicing_path is not None:
+        logger.info("Merging AlphaGenome splicing scores")
+        ag_splicing = pl.scan_parquet(alphagenome_splicing_path)
+        annos = annos.join(ag_splicing, on="id", how="left", validate="m:1")
+    else:
+        logger.info("Skipping AlphaGenome splicing (disabled)")
 
     # # ── AbExp ─────────────────────────────────────────────────────────────
     if abexp_path is not None:
@@ -1614,7 +1969,10 @@ def fill_nulls(input_path, annotation_specs, cols_to_keep, output_path):
     Fill missing values, add per-column _is_na indicators, and select the
     final output schema.
 
-    annotation_specs: dict mapping column name → [fill_value]  (from config)
+    annotation_specs: dict mapping column name → [fill_value]  (from config).
+        fill_value may also be "min" or "max": the column's own min / max over
+        its non-null values (as annotate_AGavi_GPNstar.ipynb does for
+        AlphaGenome AVI and GPN-Star, whose benign end is data-dependent).
     cols_to_keep: list of columns to keep in the output
     Consequence columns (consequence_*) are always filled with 0; no _is_na
     indicator is added for them.
@@ -1646,6 +2004,24 @@ def fill_nulls(input_path, annotation_specs, cols_to_keep, output_path):
     # annotation_specs entries not listed in annotation_columns).
     schema_names = set(annos.collect_schema().names())
     fill_vals = {col: val for col, val in fill_vals.items() if col in schema_names}
+
+    # Resolve data-dependent fills ("min" / "max") in one pass over the data.
+    stat_cols = {col: val for col, val in fill_vals.items() if val in ("min", "max")}
+    if stat_cols:
+        stats = annos.select(
+            [
+                (pl.col(c).min() if how == "min" else pl.col(c).max()).alias(c)
+                for c, how in stat_cols.items()
+            ]
+        ).collect()
+        for col, how in stat_cols.items():
+            value = stats[col][0]
+            if value is None:
+                logger.warning(f"{col}: no non-null values, leaving nulls as they are")
+                del fill_vals[col]
+            else:
+                logger.info(f"{col}: fill_null <- {how} = {value}")
+                fill_vals[col] = value
     logger.info(f"Filling {len(fill_vals)} columns")
 
     logger.info("Filling nulls and adding _is_na indicators")

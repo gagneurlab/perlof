@@ -3,12 +3,12 @@
 # annotation_config_general.yaml, which the Snakefile loads automatically.
 #
 # Usage:
-#   snakemake --snakefile ~/deeprvat_wgs/annotation/Snakefile \
-#             --workflow-profile ~/snakemake_profile/profiles/prod/ \
-#             --configfile annotation_config.yaml
+  # snakemake --snakefile ~/deeprvat2_sumstats/utils/annotation/Snakefile \
+  #           --workflow-profile ~/snakemake_profile/profiles/prod/ \
+  #           --configfile annotation_config.yaml
 
 # annotation_dir: ${PERLOF_DATA}/project/deeprvat_wgs/input_data/annotations/annotation_pipeline_test
-annotation_dir: ${PERLOF_DATA}/project/ukbbgym/annotation_files/clinvar
+# annotation_dir: ${PERLOF_DATA}/project/ukbbgym/annotation_files/clinvar
 
 gene_filters:
   biotypes:
@@ -21,16 +21,19 @@ n_samples: 490_541
 
 # Score sources to run. Replaces the default list (all tools) in
 # annotation_config_general.yaml; anything not listed is skipped.
-# tools:
-#   - alphamissense
-#   - absplice2
-#   - gpn_msa
-#   - protein_domains
-#   - encode
-#   - cpt1
-#   - promoter_ai
-#   - pai3
-#   - loftee2
+tools:
+  - alphamissense
+  - absplice2
+  - gpn_msa
+  - gpn_star
+  - alphagenome_avi
+  - alphagenome_splicing
+  - protein_domains
+  - encode
+  - cpt1
+  # - promoter_ai
+  # - pai3
+  - loftee2
 
 annotation_columns:
   - id
@@ -72,6 +75,14 @@ annotation_columns:
   - five_prime_utr_variant_consequence_ustop_lost
   - variant_length
   - gpn_score
+  - gpn-star-hg38-v100-200m
+  - abs_gpn-star-hg38-v100-200m
+  - gpn-star-hg38-p243-200m
+  - abs_gpn-star-hg38-p243-200m
+  - gpn-star-hg38-m447-200m
+  - abs_gpn-star-hg38-m447-200m
+  - alphagenome_avi
+  - alphagenome_splicing
   - promoterai
   - score_pai3d
   - blosum62

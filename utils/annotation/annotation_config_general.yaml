@@ -13,6 +13,9 @@ tools:
   - alphamissense
   - absplice2
   - gpn_msa
+  - gpn_star
+  - alphagenome_avi
+  - alphagenome_splicing
   - abexp
   - protein_domains
   - encode
@@ -35,17 +38,30 @@ vep:
   utr_annotator_file: ${PERLOF_DATA}/raw/utr_annotator/uORF_5UTR_GRCh38_PUBLIC.txt
   conda_env: /opt/conda/envs/vep_v113
 
+# tabix used by step2_alphagenome_avi
+tabix_bin: /opt/conda/envs/vep_v113/bin/tabix
+
+# GPN-Star models read by step2_gpn_star from <gpn_star_dir>/<model>/*.parquet
+gpn_star_models:
+  - gpn-star-hg38-v100-200m
+  - gpn-star-hg38-p243-200m
+  - gpn-star-hg38-m447-200m
+
 input_files:
   fasta_path: ${PERLOF_DATA}/genomes/Gencode/Gencode_human/release_40/GRCh38.primary_assembly.genome.fa # needs to be dependent on  the genome build
   gtf_path: ${PERLOF_DATA}/genomes/Gencode/Gencode_human/release_40/gencode.v40.annotation.gtf.gz
   absp_dir: ${PERLOF_DATA}/project/absplice/AbSplice_2_0/data/results/snv_avsplice2_all_max_preds_NEW/hg38/model_27
   scores_gpn_msa_file: ${PERLOF_DATA}/raw/gpn_msa/scores_gpn_msa_parquet/
+  am_tsv: ${PERLOF_DATA}/databases/alphamissense/AlphaMissense_hg38.tsv.gz
+  gpn_star_dir: ${PERLOF_DATA}/raw/gpn_msa  # from annotate_AGavi_GPNstar.ipynb
+  alphagenome_avi_file: ${PERLOF_DATA}/raw/alphagenome/alphagenome_variant_impact_score_snvs.tsv.gz  # tabix-indexed
+  alphagenome_splicing_file: ${PERLOF_DATA}/raw/alphagenome/restricted/combined_alphagenome_splicing_snvs.tsv.gz  # tabix-indexed
   promoter_ai_file: ${PERLOF_DATA}/raw/promoter_ai/promoterAI_tss500.parquet
   abexp_dir: ${PERLOF_DATA}/public_webshare/public/abexp/hg38/chrom=
   cadd_file: ${PERLOF_DATA}/raw/cadd/v1.7/GRCh38/whole_genome_SNVs.parquet
   pai3_file: ${PERLOF_DATA}/databases/PrimateAI-3D/primate_ai_3d_scores.parquet
   loftee2_file: ${PERLOF_DATA}/raw/loftee2/loftee2_scores.tsv
-  uniprot_idmap_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/HUMAN_9606_idmapping.dat.gz
+  # uniprot_idmap_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/HUMAN_9606_idmapping.dat.gz
   # Protein domain annotation files
   ginfo_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/genes_info_biomart.parquet
   mobi_db_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/mobidb_search_2025-11-27-human_proteins.tsv
@@ -103,6 +119,24 @@ annotation_specs:
     - 0 # will anyways not be missing
   gpn_score: #median across all precomputed scores
     - -1.41
+  # AlphaGenome AVI / GPN-Star: fill with the benign end of the column's own
+  # range, as annotate_AGavi_GPNstar.ipynb does ("min" / "max" over non-nulls)
+  alphagenome_avi:
+    - 0.0009
+  alphagenome_splicing:
+    - 0.0284
+  gpn-star-hg38-v100-200m:
+    - -0.061
+  abs_gpn-star-hg38-v100-200m:
+    - 0.085
+  gpn-star-hg38-p243-200m:
+    - 0.346
+  abs_gpn-star-hg38-p243-200m:
+    - -0.331
+  gpn-star-hg38-m447-200m:
+    - 0.035 
+  abs_gpn-star-hg38-m447-200m:
+    - -0.013
   promoterai:
     - 0
   score_pai3d:
