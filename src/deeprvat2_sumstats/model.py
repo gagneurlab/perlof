@@ -31,6 +31,29 @@ def get_hparam(module: lt.LightningModule, param: str, default: Any):
         return default
 
 
+def _rank(x: torch.Tensor) -> torch.Tensor:
+    """1-based ranks with ties averaged (scipy's `rankdata(method="average")`).
+
+    Ties matter here: variants with identical annotations get identical scores.
+    """
+    sorted_x, order = torch.sort(x)
+    _, inverse, counts = torch.unique_consecutive(
+        sorted_x, return_inverse=True, return_counts=True
+    )
+    ends = counts.cumsum(0)
+    avg_rank = (ends - counts + ends + 1).to(x.dtype) / 2  # mean of start+1 .. end
+    ranks = torch.empty_like(x)
+    ranks[order] = avg_rank[inverse]
+    return ranks
+
+
+def _spearman(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+    # float32: under bf16-mixed the scores arrive as bf16, which holds integers
+    # exactly only up to 256 and would round the ranks of larger genes
+    a, b = a.float(), b.float()
+    return torch.corrcoef(torch.stack([_rank(a), _rank(b)]))[0, 1]
+
+
 # --- DeepSetAgg Class (Retained) ---
 class DeepSetAgg(lt.LightningModule):
     """
@@ -519,6 +542,9 @@ class DeepSet(lt.LightningModule):
                 "gene_scores": all_scores,
                 "y_true": y_true,
                 "phenotype_mask": phenotype_mask,
+                # per-gene pLoF anchor (sumstats batches only); orients y_true for the
+                # rank metrics, since val genes have no trained beta to carry the sign
+                "beta1": batch.get("beta1"),
             }
         )
 
@@ -537,12 +563,19 @@ class DeepSet(lt.LightningModule):
             [batch["gene_scores"] for batch in self.validation_step_outputs],
             dim=0,
         )
+        # genes are the column axis and every val batch spans the same genes, so any
+        # batch's beta1 serves
+        beta1 = self.validation_step_outputs[0]["beta1"]
         self.validation_step_outputs.clear()
+
+        top_k = get_hparam(self, "val_top_k", 5)
 
         results = dict()
         results["MSE"] = torch.tensor(1, device=self.device)  # TODO fix
 
         corrs = []
+        spearmans = []
+        top_k_effects = []
         for i in range(all_y_true.shape[1]):  # for each gene
             phenotype_mask = all_phenotype_mask[:, i]
 
@@ -559,10 +592,31 @@ class DeepSet(lt.LightningModule):
             corr = torch.corrcoef(mat)[0, 1]
             corrs.append(corr)
 
+            if beta1 is None:
+                continue
+            # effect relative to the gene's pLoF effect: sign-aligned with the score
+            # (as in training, where y_hat = score * beta1) and comparable across genes
+            y_rel = y_true / beta1[i]
+            spearmans.append(_spearman(y_rel, y_pred))
+            # genes with <= k variants would just return their mean effect
+            if y_true.numel() > top_k:
+                top_idx = torch.topk(y_pred, top_k).indices
+                top_k_effects.append(y_rel[top_idx].mean())
+
         abs_corrs = torch.abs(torch.stack(corrs))  # [G]
         name = "avg_abs_correlation"
         results[name] = abs_corrs.mean(dim=0)
         self.log(f"val_{name}", results[name])
+
+        if spearmans:
+            # constant predictions within a gene give NaN; leave those genes out
+            name = "avg_spearman"
+            results[name] = torch.stack(spearmans).nanmean()
+            self.log(f"val_{name}", results[name])
+        if top_k_effects:
+            name = f"avg_top{top_k}_rel_effect"
+            results[name] = torch.stack(top_k_effects).mean()
+            self.log(f"val_{name}", results[name])
 
         # loss = results[self.hparams.metrics["loss"]]
         # if torch.isnan(loss):
