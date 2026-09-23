@@ -3,6 +3,23 @@
 # Run-specific settings (annotation_dir, gene_filters, n_samples) live in the
 # run config (annotation_config.yaml) passed via --configfile on the command line.
 
+# Score sources to merge: list the ones to run. This default runs all of them;
+# a `tools` list in the run config replaces it entirely (snakemake does not
+# merge lists), so it must name every tool you want. A tool that is not listed
+# has its step-2 rule skipped and its columns are absent from the output
+# (fill_nulls warns and skips them). VEP (step 0/1) always runs: every other
+# step builds on it.
+tools:
+  - absplice2
+  - gpn_msa
+  - abexp
+  - protein_domains
+  - encode
+  - cpt1
+  - promoter_ai
+  - pai3
+  - cadd
+
 vep:
   lines_per_chunk: 500000
   vep_dir: ${PERLOF_DATA}/raw/vep/113

@@ -53,6 +53,56 @@ TMP_DIR        = f"{ANNOTATION_DIR}/tmp"
 IN             = config["input_files"]
 VEP_CFG        = config.get("vep", {})
 
+# Score sources to merge: the `tools` list in the config names the ones to run
+# (see annotation_config_general.yaml). Anything not listed is skipped.
+ALL_TOOLS = [
+    "absplice2", "gpn_msa", "abexp", "protein_domains", "encode", "cpt1",
+    "promoter_ai", "pai3", "cadd",
+]
+_enabled_tools = config.get("tools")
+if not isinstance(_enabled_tools, list):
+    raise ValueError(
+        f"`tools` must be a list of the tools to run, got {_enabled_tools!r}; "
+        f"valid: {ALL_TOOLS}"
+    )
+_unknown_tools = set(_enabled_tools) - set(ALL_TOOLS)
+if _unknown_tools:
+    raise ValueError(
+        f"Unknown tools in config: {sorted(_unknown_tools)}; valid: {ALL_TOOLS}"
+    )
+TOOLS = {tool: tool in _enabled_tools for tool in ALL_TOOLS}
+print(f"Annotation tools enabled: {[t for t, on in TOOLS.items() if on]}")
+
+# merge_all_pre_cadd argument -> file, for each switchable score source
+PRE_CADD_SOURCES = {
+    "absplice2":       ("absplice2_path",       f"{TMP_DIR}/absplice2_scores.parquet"),
+    "gpn_msa":         ("gpn_msa_path",         f"{TMP_DIR}/gpn_msa_merged.parquet"),
+    "abexp":           ("abexp_path",           f"{TMP_DIR}/abexp_all_dataset_vars.parquet"),
+    "protein_domains": ("protein_domains_path", f"{TMP_DIR}/protein_domain_annotations.parquet"),
+    "cpt1":            ("cpt1_path",            f"{TMP_DIR}/cpt1_scores.parquet"),
+    "encode":          ("encode_path",          f"{TMP_DIR}/encode_annotations.parquet"),
+    # reference files consumed directly (no pre-processing rule)
+    "promoter_ai":     ("promoter_ai_file",     IN["promoter_ai_file"]),
+    "pai3":            ("pai3_file",            IN["pai3_file"]),
+}
+
+
+def pre_cadd_inputs(wildcards):
+    """VEP output plus only the enabled score sources, so disabled step-2 rules never run."""
+    inputs = {"vep_processed_path": f"{TMP_DIR}/vep_processed.parquet"}
+    for tool, (arg, path) in PRE_CADD_SOURCES.items():
+        if TOOLS[tool]:
+            inputs[arg] = path
+    return inputs
+
+
+def cadd_inputs(wildcards):
+    inputs = {"nocadd": f"{ANNOTATION_DIR}/vep_annotations_processed_nonan_nocadd.parquet"}
+    if TOOLS["cadd"]:
+        inputs["cadd"] = IN["cadd_file"]
+    return inputs
+
+
 skip_vep = False
 # ── Target ────────────────────────────────────────────────────────────────
 
@@ -348,20 +398,12 @@ rule step2_cpt1:
 
 
 # ── Step 3: Merge all scores (pre-CADD) ──────────────────────────────────
-# All parallel step-2 outputs feed into this single merge step.
+# The enabled step-2 outputs feed into this single merge step; disabled tools
+# are neither requested here nor passed on (their argument stays None).
 
 rule step3_merge_all_pre_cadd:
     input:
-        vep             = f"{TMP_DIR}/vep_processed.parquet",
-        absplice2       = f"{TMP_DIR}/absplice2_scores.parquet",
-        gpn_msa         = f"{TMP_DIR}/gpn_msa_merged.parquet",
-        abexp           = f"{TMP_DIR}/abexp_all_dataset_vars.parquet",
-        protein_domains = f"{TMP_DIR}/protein_domain_annotations.parquet",
-        cpt1            = f"{TMP_DIR}/cpt1_scores.parquet",
-        encode          = f"{TMP_DIR}/encode_annotations.parquet",
-        # Reference files consumed directly (no pre-processing needed)
-        promoter_ai     = IN["promoter_ai_file"],
-        pai3            = IN["pai3_file"],
+        unpack(pre_cadd_inputs)
     output:
         f"{ANNOTATION_DIR}/vep_annotations_processed_nonan_nocadd.parquet"
     threads: 8
@@ -370,38 +412,32 @@ rule step3_merge_all_pre_cadd:
     run:
         from annotation_functions import merge_all_pre_cadd
         merge_all_pre_cadd(
-            vep_processed_path  = input.vep,
-            absplice2_path      = input.absplice2,
-            gpn_msa_path        = input.gpn_msa,
-            protein_domains_path= input.protein_domains,
-            abexp_path          = input.abexp,
-            cpt1_path           = input.cpt1,
-            promoter_ai_file    = input.promoter_ai,
-            pai3_file           = input.pai3,
-            encode_path         = input.encode,
-            output_path         = output[0],
+            output_path = output[0],
+            **{name: getattr(input, name) for name in input.keys()},
         )
 
 
 # ── Step 4: CADD merge ────────────────────────────────────────────────────
 # Kept separate because the CADD file is very large; reloading after step 3
-# frees the memory used by all the intermediate joins.
+# frees the memory used by all the intermediate joins. Runs even with CADD
+# disabled: it also lowercases column names and casts float64 -> float32.
 
 rule step4_merge_cadd:
     input:
-        nocadd = f"{ANNOTATION_DIR}/vep_annotations_processed_nonan_nocadd.parquet",
-        cadd   = IN["cadd_file"],
+        unpack(cadd_inputs)
     output:
         f"{ANNOTATION_DIR}/vep_annotations_processed_nonan_cadd.parquet"
     threads: 8
     resources:
         # mem_mb  = 256_000 + 64_000,
-        mem_mb = lambda wildcards, attempt: 256_000 + 128_000 + (64_000 * attempt)
+        mem_mb = lambda wildcards, attempt: (
+            (256_000 + 128_000 if TOOLS["cadd"] else 64_000) + (64_000 * attempt)
+        )
     run:
         from annotation_functions import merge_cadd
         merge_cadd(
             nocadd_path  = input.nocadd,
-            cadd_file    = input.cadd,
+            cadd_file    = input.cadd if TOOLS["cadd"] else None,
             annotation_columns = config["annotation_columns"],
             output_path  = output[0],
         )

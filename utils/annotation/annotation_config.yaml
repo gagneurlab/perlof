@@ -19,6 +19,17 @@ gene_filters:
 
 n_samples: 490_541
 
+# Score sources to run. Replaces the default list (all tools) in
+# annotation_config_general.yaml; anything not listed is skipped.
+# tools:
+#   - absplice2
+#   - gpn_msa
+#   - protein_domains
+#   - encode
+#   - cpt1
+#   - promoter_ai
+#   - pai3
+
 annotation_columns:
   - id
   - chrom
