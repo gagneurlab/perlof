@@ -1,6 +1,6 @@
-# Genebass summary-statistic training run. This is
-# deeprvat2_analysis/deeprvat2_sumstats/model_config.yaml plus the `sumstats` block
-# that implement_sumstat_training.ipynb defines in its CONFIG cell.
+# Genebass summary-statistic training run, read by notebooks/implement_sumstat_training.ipynb.
+# Only keys the notebook's code path (prepare_data_sumstats, run_trainer_sweep_local /
+# train_once, DeepSet) actually reads.
 
 sumstats:
   # `mean_pheno_value` is the raw effect estimate; the sign is carried by beta1.
@@ -28,12 +28,9 @@ sumstats:
 repeat: rep0
 base_seed: 1000
 
-
+# The summary-statistic table is read from anngeno_file / annotation_file.
 anngeno_file: ${PERLOF_DATA}/project/ukbbgym/data/old_files/
-# gt_long_file: gt_long_sc_cohort_1.parquet
 annotation_file: ukbbgym_genebass_all_20260824.parquet
-map_regions_to_genes: false # annotations already carry a gene-level `region`
-gene_file: ${PERLOF_DATA}/project/deeprvat/deeprvat_input/protein_coding_genes.parquet
 
 # Median/IQR scaling of continuous features, binary ones untouched. On this feature
 # set nothing is wildly scaled (cadd_raw is the widest at roughly -3..40), but the
@@ -41,7 +38,7 @@ gene_file: ${PERLOF_DATA}/project/deeprvat/deeprvat_input/protein_coding_genes.p
 # different model.
 standardize_annotations: true
 
-rare_variant_annotations_all: &annotations
+rare_variant_annotations:
   # --- base: AlphaMissense, LOFTEE, consequence terms ---------------------
   - am_pathogenicity
   - am_pathogenicity_is_na
@@ -79,10 +76,6 @@ rare_variant_annotations_all: &annotations
   # - next_in_frame_relative_is_na
   - variant_length
 
-# What this run trains on. Same list; the runner needs the superset separately
-# because a sweep would slice subsets out of it.
-rare_variant_annotations: *annotations
-
 model:
   config:
     activation: LeakyReLU
@@ -104,58 +97,17 @@ model:
     phi_layers: 5
     pool: sum
     use_batchnorm: false
-    use_sigmoid: false
     use_skip_connection: false
   kwargs:
     phi_only: true
   type: DeepSet
 
-phenotypes:
-  - apolipoprotein_a
-  - apolipoprotein_b
-  - calcium
-  - cholesterol_statin_corrected
-  - red_blood_cell_erythrocyte_count
-  - hdl_cholesterol
-  - igf_1
-  - ldl_direct_statin_corrected
-  - lymphocyte_percentage
-  - mean_platelet_thrombocyte_volume
-  - mean_corpuscular_volume
-  - mean_reticulocyte_volume
-  - neutrophill_count
-  - platelet_count
-  - platelet_crit
-  - platelet_distribution_width
-  - shbg
-  - standing_height
-  - total_bilirubin
-  - triglycerides
-  - urate
-
-pheno_suffix: _prs_corrected_qt
-
 training:
-  dataloader_config:
-    # Recorded for wandb only: training uses one full batch (all samples, all train
-    # genes), as in train_wes.ipynb.
-    batch_size: full
-    num_workers: 0
-    quantile_transform_phenotypes: false
   early_stopping:
     min_delta: 1.0e-07
     mode: max
     patience: 50
     verbose: true
-  # pl_trainer:
-  #   accelerator: gpu
-  #   devices: 1
-  #   check_val_every_n_epoch: 1
-  #   log_every_n_steps: 1
-  #   # Production budget, not the shortened sweep one: a final model is trained long.
-  #   max_epochs: 2000
-  #   min_epochs: 1000
-  #   precision: bf16-mixed
   pl_trainer:
     accelerator: "auto" #gpu
     devices: 1
@@ -168,14 +120,7 @@ training:
     # min_epochs: 10
     precision: bf16-mixed # bf16-mixed #"precision": "32-true",
   config:
-    train_proportion: 1 # all samples train, the split is on genes
-    sample_file: ${PERLOF_DATA}/project/deeprvat/deeprvat_input/samples_161k_urnel_cauc.pkl
-    seed_gene_file: ${PERLOF_DATA}/project/deeprvat_wgs/test_training_simulated_genotypes/experiments/wes_models_new_architecture/baseline_burdens/association_tests/alphamissense_loftee_hc/derived_seed_gene_df.parquet
-    vars_to_remove_file: ${PERLOF_DATA}/project/deeprvat_wgs/test_training_simulated_genotypes/experiments/nc_loftee_vars_to_remove.pkl
-    mac_threshold: 1
-    n_repeats: 1
     wandb_project: deeprvat_sumstats
     wandb_entity: deeprvat2
-    packed_genotypes: false
 
 compile_model: false # train_wes.ipynb does not torch.compile
