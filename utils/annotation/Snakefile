@@ -18,7 +18,9 @@ DAG overview:
            ┌───────────────────┼────────────────────┐
            ▼                   ▼                    ▼
   step1a_alphamissense step2_gpn_msa        step2_protein_domains
-  step2_absplice2              │            step2_encode  step2_cpt1
+  step2_absplice2      step2_gpn_star       step2_encode  step2_cpt1
+                       step2_alphagenome_avi
+                       step2_alphagenome_splicing
            └────────────────────┴───────────────────┘
                                │
                      step3_merge_all_pre_cadd
@@ -56,8 +58,9 @@ VEP_CFG        = config.get("vep", {})
 # Score sources to merge: the `tools` list in the config names the ones to run
 # (see annotation_config_general.yaml). Anything not listed is skipped.
 ALL_TOOLS = [
-    "alphamissense", "absplice2", "gpn_msa", "abexp", "protein_domains", "encode",
-    "cpt1", "promoter_ai", "pai3", "loftee2", "cadd",
+    "alphamissense", "absplice2", "gpn_msa", "gpn_star", "alphagenome_avi",
+    "alphagenome_splicing", "abexp",
+    "protein_domains", "encode", "cpt1", "promoter_ai", "pai3", "loftee2", "cadd",
 ]
 _enabled_tools = config.get("tools")
 if not isinstance(_enabled_tools, list):
@@ -75,9 +78,12 @@ print(f"Annotation tools enabled: {[t for t, on in TOOLS.items() if on]}")
 
 # merge_all_pre_cadd argument -> file, for each switchable score source
 PRE_CADD_SOURCES = {
-    "alphamissense":   ("am_tsv",   f"{TMP_DIR}/alphamissense_scores.parquet"),
+    "alphamissense":   ("alphamissense_path",   f"{TMP_DIR}/alphamissense_scores.parquet"),
     "absplice2":      ("absplice2_path",       f"{TMP_DIR}/absplice2_scores.parquet"),
     "gpn_msa":         ("gpn_msa_path",         f"{TMP_DIR}/gpn_msa_merged.parquet"),
+    "gpn_star":        ("gpn_star_path",        f"{TMP_DIR}/gpn_star_scores.parquet"),
+    "alphagenome_avi": ("alphagenome_avi_path", f"{TMP_DIR}/alphagenome_avi_scores.parquet"),
+    "alphagenome_splicing": ("alphagenome_splicing_path", f"{TMP_DIR}/alphagenome_splicing_scores.parquet"),
     "abexp":           ("abexp_path",           f"{TMP_DIR}/abexp_all_dataset_vars.parquet"),
     "protein_domains": ("protein_domains_path", f"{TMP_DIR}/protein_domain_annotations.parquet"),
     "cpt1":            ("cpt1_path",            f"{TMP_DIR}/cpt1_scores.parquet"),
@@ -191,13 +197,14 @@ if not skip_vep:
             --per_gene \
             --pick_order biotype,mane_select,canonical,appris,tsl,ccds,rank,length,ensembl,refseq \
             --plugin "CADD,{params.cadd_snv},{params.cadd_indel}" \
-            # --plugin "AlphaMissense,file={params.am_tsv}" \
             --plugin SpliceAI,snv={params.spliceai_snv},indel={params.spliceai_indel} \
             --plugin "LoF,data_path:{params.loftee_data},loftee_path:$LOFTEE_SRC,gerp_bigwig:{params.loftee_data}/gerp_conservation_scores.homo_sapiens.GRCh38.bw,human_ancestor_fa:{params.loftee_data}/human_ancestor.fa.gz,conservation_file:{params.loftee_data}/loftee.sql" \
             --plugin "UTRannotator,{params.utr_file}" \
             --check_ref \
             --dont_skip
             """
+                        # --plugin "AlphaMissense,file={params.am_tsv}" \
+
 
     def get_vep_annotated_chunks(wildcards):
         # try:
@@ -300,7 +307,7 @@ if not IN.get("uniprot_idmap_file"):
 rule step1a_alphamissense:
     input:
         vep    = f"{TMP_DIR}/vep_processed.parquet",
-        am_tsv = IN["alphamissense_file"],
+        am_tsv = IN["am_tsv"],
         idmap  = UNIPROT_IDMAP,
     output:
         f"{TMP_DIR}/alphamissense_scores.parquet"
@@ -353,6 +360,83 @@ rule step2_gpn_msa:
             variant_metadata_path = input.vm,
             scores_gpn_msa_file   = IN["scores_gpn_msa_file"],
             output_path           = output[0],
+        )
+
+
+# ── Step 2g: GPN-Star ─────────────────────────────────────────────────────
+# Calibrated LLRs of the GPN-Star models in `gpn_star_models`, read from
+# <gpn_star_dir>/<model>/*.parquet (annotate_AGavi_GPNstar.ipynb).
+
+rule step2_gpn_star:
+    input:
+        vep = f"{TMP_DIR}/vep_processed.parquet",
+    output:
+        f"{TMP_DIR}/gpn_star_scores.parquet"
+    params:
+        gpn_star_dir = IN.get("gpn_star_dir", ""),
+        models       = config.get("gpn_star_models"),
+    threads: 8
+    resources:
+        mem_mb = lambda wildcards, attempt: 64_000 * (attempt + 1)
+    run:
+        from annotation_functions import prepare_gpn_star
+        prepare_gpn_star(
+            vep_processed_path = input.vep,
+            gpn_star_dir       = params.gpn_star_dir,
+            output_path        = output[0],
+            models             = params.models,
+        )
+
+
+# ── Step 2h: AlphaGenome AVI ──────────────────────────────────────────────
+# Tabix lookup in the AlphaGenome variant impact score file (SNVs only).
+
+rule step2_alphagenome_avi:
+    input:
+        vep = f"{TMP_DIR}/vep_processed.parquet",
+        avi = IN.get("alphagenome_avi_file", ""),
+    output:
+        f"{TMP_DIR}/alphagenome_avi_scores.parquet"
+    params:
+        tabix_bin = config.get("tabix_bin"),
+        work_dir  = f"{TMP_DIR}/alphagenome_avi_work",
+    threads: 8
+    resources:
+        mem_mb = lambda wildcards, attempt: 32_000 * (attempt + 1)
+    run:
+        from annotation_functions import prepare_alphagenome_avi
+        prepare_alphagenome_avi(
+            vep_processed_path = input.vep,
+            avi_file           = input.avi,
+            output_path        = output[0],
+            tabix_bin          = params.tabix_bin,
+            work_dir           = params.work_dir,
+        )
+
+
+# ── Step 2i: AlphaGenome splicing ─────────────────────────────────────────
+# Tabix lookup in the AlphaGenome splicing score file (SNVs only).
+
+rule step2_alphagenome_splicing:
+    input:
+        vep      = f"{TMP_DIR}/vep_processed.parquet",
+        splicing = IN.get("alphagenome_splicing_file", ""),
+    output:
+        f"{TMP_DIR}/alphagenome_splicing_scores.parquet"
+    params:
+        tabix_bin = config.get("tabix_bin"),
+        work_dir  = f"{TMP_DIR}/alphagenome_splicing_work",
+    threads: 8
+    resources:
+        mem_mb = lambda wildcards, attempt: 32_000 * (attempt + 1)
+    run:
+        from annotation_functions import prepare_alphagenome_splicing
+        prepare_alphagenome_splicing(
+            vep_processed_path = input.vep,
+            splicing_file      = input.splicing,
+            output_path        = output[0],
+            tabix_bin          = params.tabix_bin,
+            work_dir           = params.work_dir,
         )
 
 

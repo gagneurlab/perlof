@@ -34,6 +34,8 @@ tools:
   # - promoter_ai
   # - pai3
   - loftee2
+  # - cadd
+
 
 annotation_columns:
   - id
