@@ -1,0 +1,45 @@
+# mamba env create -f environment.yaml
+# mamba activate deeprvat2_sumstats
+# pip install -e ".[dev,docs]"      # the package itself, editable
+
+name: deeprvat2_sumstats
+
+channels:
+  - pytorch
+  - nvidia
+  - conda-forge
+
+dependencies:
+  - python=3.11
+  - pip
+
+  # --- arrays / dataframes ---
+  - numpy=2.2
+  - polars=1.30
+  - pyarrow=16.1
+  - pandas=2.3            # run_burdens.py bgen / allele-counts
+
+  # --- ML ---
+  - pytorch=2.4
+  - pytorch-cuda=12.4
+  - pytorch-lightning=2.5
+  - wandb=0.20
+
+  # --- misc runtime ---
+  - pyyaml=6.0
+  - tqdm
+
+  # --- notebooks / benchmarking ---
+  - ipykernel
+  - plotnine=0.14
+  - statsmodels=0.14      # FDR correction of association results
+
+  # --- dev / docs ---
+  - pytest=8.4
+  - pre-commit
+  - mkdocs<2               # MkDocs 2.0 drops the plugin system
+  - mkdocs-material
+  - mkdocstrings-python
+
+  - pip:
+      - bgen==1.8.1       # run_burdens.py bgen

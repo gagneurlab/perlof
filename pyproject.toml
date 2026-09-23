@@ -1,0 +1,45 @@
+[build-system]
+build-backend = "hatchling.build"
+requires = [ "hatchling" ]
+
+[project]
+name = "deeprvat2-sumstats"
+version = "0.1.0"
+description = "DeepRVAT2 gene impairment model trained from single-variant summary statistics"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+classifiers = [
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+]
+# torch / pytorch-lightning are expected from conda (environment.yaml) for CUDA builds
+dependencies = [
+  "numpy",
+  "pandas",
+  "polars>=1.30",
+  "pyarrow",
+  "pytorch-lightning>=2.5",
+  "pyyaml",
+  "torch>=2.4",
+  "tqdm",
+  "wandb",
+]
+optional-dependencies.bgen = [ "bgen==1.8.1" ]
+optional-dependencies.dev = [ "pre-commit", "pytest" ]
+optional-dependencies.docs = [ "mkdocs<2", "mkdocs-material", "mkdocstrings[python]" ]
+optional-dependencies.notebooks = [ "ipykernel", "plotnine", "statsmodels" ]
+scripts.deeprvat2-sumstats-burdens = "deeprvat2_sumstats.run_burdens:main"
+
+[tool.hatch.build.targets.wheel]
+packages = [ "src/deeprvat2_sumstats" ]
+
+[tool.ruff]
+line-length = 88
+src = [ "src", "tests" ]
+extend-exclude = [ "*.ipynb" ]
+
+[tool.pytest.ini_options]
+testpaths = [ "tests" ]
+pythonpath = [ "tests" ]
+filterwarnings = [ "ignore::DeprecationWarning" ]

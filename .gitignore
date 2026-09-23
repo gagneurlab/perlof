@@ -1,0 +1,42 @@
+# --- data: never commit it (UK Biobank) -------------------------------------
+*.parquet
+*.pkl
+*.pickle
+*.h5
+*.zarr/
+*.bgen
+*.bgi
+*.sample
+*.npy
+*.npz
+
+# --- training outputs -------------------------------------------------------
+*.ckpt
+wandb/
+lightning_logs/
+logs/
+experiments/
+
+# --- notebooks --------------------------------------------------------------
+.ipynb_checkpoints/
+
+# --- python -----------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+
+# --- docs -------------------------------------------------------------------
+site/
+
+# --- snakemake / editors / OS -----------------------------------------------
+.snakemake/
+.vscode/
+.idea/
+.DS_Store
