@@ -30,7 +30,6 @@ Usage examples
   python run_burdens.py vep \\
       --annotation-file data/batch_0/annotations_fill_na.parquet \\
       --model-dir models/my_model \\
-      --wgs-training-dir /path/to/wgs_training \\
       --model-name deeprvat_wgs \\
       --output burdens/deeprvat_wgs/vep_scores/batch_0.parquet
 
@@ -117,11 +116,8 @@ def cmd_vep(args):
     import torch
     import yaml
 
-    # Add wgs_training/ to path so deeprvat is importable
-    sys.path.insert(0, str(args.wgs_training_dir))
-    logger.info(sys.path)
-    import deeprvat.deeprvat.models_anngeno_gene_batch as deeprvat_models  # noqa: E402
-    from train_data_loader import smart_standardize
+    import deeprvat2_sumstats.model as deeprvat_models
+    from deeprvat2_sumstats.wes_data_loader import smart_standardize
 
     model_dir = Path(args.model_dir)
     model_name = args.model_name
@@ -815,14 +811,9 @@ def build_parser():
     p.add_argument(
         "--model-type",
         default="DeepSet",
-        help="Model class in deeprvat.deeprvat.models_anngeno_gene_batch. Only used "
+        help="Model class in deeprvat2_sumstats.model. Only used "
         "when there is no model_config.yaml to read `model.type` from "
         "(default: DeepSet)",
-    )
-    p.add_argument(
-        "--wgs-training-dir",
-        required=True,
-        help="wgs_training/ directory (contains train_data_loader.py)",
     )
     p.add_argument(
         "--model-name",

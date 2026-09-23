@@ -34,10 +34,8 @@ from pytorch_lightning.callbacks import Callback, EarlyStopping, ModelCheckpoint
 from pytorch_lightning.loggers import WandbLogger
 import wandb
 
-import deeprvat.deeprvat.models_anngeno_gene_batch as deeprvat_models
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from wes_data_loader import (  # noqa: E402
+import deeprvat2_sumstats.model as deeprvat_models
+from deeprvat2_sumstats.wes_data_loader import (
     available_annotation_columns,
     make_single_batch_dataloaders,
     prepare_data_wes,
