@@ -18,6 +18,7 @@ tools:
   - cpt1
   - promoter_ai
   - pai3
+  - loftee2
   - cadd
 
 vep:
@@ -42,6 +43,7 @@ input_files:
   abexp_dir: ${PERLOF_DATA}/public_webshare/public/abexp/hg38/chrom=
   cadd_file: ${PERLOF_DATA}/raw/cadd/v1.7/GRCh38/whole_genome_SNVs.parquet
   pai3_file: ${PERLOF_DATA}/databases/PrimateAI-3D/primate_ai_3d_scores.parquet
+  loftee2_file: ${PERLOF_DATA}/raw/loftee2/loftee2_scores.tsv
   # Protein domain annotation files
   ginfo_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/genes_info_biomart.parquet
   mobi_db_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/mobidb_search_2025-11-27-human_proteins.tsv

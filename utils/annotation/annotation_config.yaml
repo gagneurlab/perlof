@@ -29,6 +29,7 @@ n_samples: 490_541
 #   - cpt1
 #   - promoter_ai
 #   - pai3
+#   - loftee2
 
 annotation_columns:
   - id
@@ -53,6 +54,9 @@ annotation_columns:
   - am_pathogenicity
   - loftee_hc
   - loftee_lc
+  - loftee2_relaxed
+  - loftee2_strict
+  - loftee2_is_na
   - relative_cds_position
   - next_in_frame_relative
   - spliceai_delta_score

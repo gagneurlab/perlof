@@ -1161,11 +1161,12 @@ def merge_all_pre_cadd(
     promoter_ai_file=None,
     pai3_file=None,
     encode_path=None,
+    loftee2_file=None,
 ):
     """
     Merge external scores (except CADD) into the main annotation table:
       AbSplice2, GPN-MSA, AbExp, PromoterAI, PrimateAI3D,
-      protein domains (MobiDB/TED/LC), CPT-1, ENCODE.
+      protein domains (MobiDB/TED/LC), CPT-1, ENCODE, LOFTEE-2.
     Every score is optional: a source whose path is None is skipped, and its
     columns are then absent from the output (fill_nulls warns and drops them).
     Writes to output_path (the pre-CADD intermediate).
@@ -1365,6 +1366,53 @@ def merge_all_pre_cadd(
         annos = annos.join(encode_df, on="id", how="left", validate="m:1")
     else:
         logger.info("Skipping ENCODE (disabled)")
+
+    # ── LOFTEE-2 ──────────────────────────────────────────────────────────
+    # Precomputed LOFTEE-2 (gnomAD v4 flagship paper, Supplementary Dataset 1):
+    # covers only stop-gained / essential-splice SNVs, so indels (incl.
+    # frameshifts) and all other variants get loftee2_is_na = 1.
+    if loftee2_file is not None:
+        logger.info(f"Merging LOFTEE-2 annotations from {loftee2_file}")
+        loftee2 = (
+            pl.read_csv(
+                loftee2_file,
+                separator="\t",
+                columns=["chrom", "pos", "ref", "alt", "gene_id", "relaxed", "strict"],
+                schema_overrides={
+                    "chrom": pl.Utf8,
+                    "pos": pl.Utf8,
+                    "relaxed": pl.Utf8,
+                    "strict": pl.Utf8,
+                },
+            )
+            .select(
+                pl.concat_str(
+                    [pl.col("chrom"), pl.col("pos"), pl.col("ref"), pl.col("alt")],
+                    separator=":",
+                ).alias("id"),
+                pl.col("gene_id").alias("gene"),
+                (pl.col("relaxed").str.to_lowercase() == "true")
+                .cast(pl.Int8)
+                .alias("loftee2_relaxed"),
+                (pl.col("strict").str.to_lowercase() == "true")
+                .cast(pl.Int8)
+                .alias("loftee2_strict"),
+            )
+            # Max over transcripts: relaxed/strict in any transcript of the
+            # gene makes the variant relaxed/strict for that gene.
+            .group_by(["id", "gene"])
+            .agg(pl.col("loftee2_relaxed").max(), pl.col("loftee2_strict").max())
+            .with_columns(loftee2_is_na=pl.lit(0, dtype=pl.Int8))
+        )
+        annos = annos.join(
+            loftee2.lazy(), on=["id", "gene"], how="left", validate="m:1"
+        ).with_columns(
+            pl.col("loftee2_relaxed").fill_null(0),
+            pl.col("loftee2_strict").fill_null(0),
+            pl.col("loftee2_is_na").fill_null(1),
+        )
+    else:
+        logger.info("Skipping LOFTEE-2 (disabled)")
 
     logger.info(f"Writing pre-CADD annotations to {output_path}")
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)

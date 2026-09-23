@@ -57,7 +57,7 @@ VEP_CFG        = config.get("vep", {})
 # (see annotation_config_general.yaml). Anything not listed is skipped.
 ALL_TOOLS = [
     "absplice2", "gpn_msa", "abexp", "protein_domains", "encode", "cpt1",
-    "promoter_ai", "pai3", "cadd",
+    "promoter_ai", "pai3", "loftee2", "cadd",
 ]
 _enabled_tools = config.get("tools")
 if not isinstance(_enabled_tools, list):
@@ -84,6 +84,7 @@ PRE_CADD_SOURCES = {
     # reference files consumed directly (no pre-processing rule)
     "promoter_ai":     ("promoter_ai_file",     IN["promoter_ai_file"]),
     "pai3":            ("pai3_file",            IN["pai3_file"]),
+    "loftee2":         ("loftee2_file",         IN["loftee2_file"]),
 }
 
 
