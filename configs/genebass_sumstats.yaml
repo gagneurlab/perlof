@@ -9,6 +9,9 @@ sumstats:
   plof_col: loftee_hc
   variant_threshold_col: AC_proxy
   variant_threshold: 1
+  gene_pval_col: Pvalue_Burden
+  gene_pval_threshold: 6.7e-7
+  pheno_col: phenocode
   # variant_threshold_col: AF
   # variant_threshold: 1.0e-3
   # Per-trait standardisation of the targets (tex, "Calibration anchor"): the
@@ -29,8 +32,8 @@ repeat: rep0
 base_seed: 1000
 
 # The summary-statistic table is read from anngeno_file / annotation_file.
-anngeno_file: ${PERLOF_DATA}/project/ukbbgym/data/old_files/
-annotation_file: ukbbgym_genebass_all_20260824.parquet
+sumstats_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/genebass/genebass_variant_effects_genebass_pairs_processed.parquet
+annotation_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/genebass/vep_annotations_processed_cadd_fill_na.parquet
 
 # Median/IQR scaling of continuous features, binary ones untouched. On this feature
 # set nothing is wildly scaled (cadd_raw is the widest at roughly -3..40), but the
@@ -43,7 +46,7 @@ rare_variant_annotations:
   - am_pathogenicity
   - am_pathogenicity_is_na
   - loftee_hc
-  - loftee_hc_is_na
+  # - loftee_hc_is_na
   - consequence_frameshift_variant
   - consequence_inframe_deletion
   - consequence_inframe_insertion
@@ -56,17 +59,17 @@ rare_variant_annotations:
   - consequence_stop_gained
   - consequence_stop_lost
   # --- missense effect predictors ----------------------------------------
-  - esmscoremissense
-  - esmscoremissense_is_na
+  # - esmscoremissense
+  # - esmscoremissense_is_na
   - cpt1_llr
   - cpt1_llr_is_na
   # --- splicing ----------------------------------------------------------
-  - delta_score
-  - delta_score_is_na
+  - spliceai_delta_score
+  - spliceai_delta_score_is_na
   # Drop these two for `helpful_minus_pangolin`, if stage A2 showed Pangolin to be
   # redundant with SpliceAI. Nothing else changes.
-  - pangolin_score
-  - pangolin_score_is_na
+  # - pangolin_score
+  # - pangolin_score_is_na
   # --- ensemble score ----------------------------------------------------
   - cadd_raw
   - cadd_raw_is_na

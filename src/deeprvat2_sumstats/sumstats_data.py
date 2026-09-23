@@ -105,7 +105,8 @@ def make_batch_sumstats(df, genes, anno_cols, weighted_mask):
     return batch
 
 
-def prepare_data_sumstats(config, anno_cols, seed_gene_val_frac=0.3):
+
+def prepare_data_sumstats(config, anno_cols, seed_gene_val_frac=0.3, sanity_check=False):
     """Build the train/val batches over the full annotation superset.
 
     Returns ``(batch_dict, betas, standardize_dict, variant_df)``; as in the WES runner,
@@ -113,27 +114,34 @@ def prepare_data_sumstats(config, anno_cols, seed_gene_val_frac=0.3):
     sees exactly the same variants and genes.
     """
     kw = config["sumstats"]
-    parquet = Path(config["anngeno_file"]) / config["annotation_file"]
+    sumstat_parquet = Path(config["sumstats_file"])
+    annotation_parquet = Path(config["annotation_file"])
 
     meta_cols = [
         "id",
         "region",
-        "phenotype",
+        kw["pheno_col"],
         kw["target_col"],
         kw["se_col"],
         kw["variant_threshold_col"],
+        kw["gene_pval_col"],
         "AC_proxy",
-        "pval_fdr",
         kw["plof_col"],
-        "is_cross_gene_beta",
     ]
     keep = list(dict.fromkeys(meta_cols + list(anno_cols)))
 
+    sumstats = pl.scan_parquet(sumstat_parquet)
+    annotations = pl.scan_parquet(annotation_parquet)
+    if sanity_check:
+        sumstats.join(annotations, on=["id", "region"], how="left", validate = "m:1").collect()
+
     df = (
-        pl.scan_parquet(parquet)
+        sumstats
+        .join(annotations, on = ['id', 'region'], how = 'inner')
         .select(keep)
         .filter(
-            (~pl.col("is_cross_gene_beta"))
+            # (~pl.col("is_cross_gene_beta"))
+            (pl.col(kw['gene_pval_col']) <= kw["gene_pval_threshold"])
             & (pl.col(kw["variant_threshold_col"]).round() <= kw["variant_threshold"])
             # & (pl.col("AF") < kw["max_af"])
             & (pl.col(kw["se_col"]) > 0)
@@ -143,7 +151,9 @@ def prepare_data_sumstats(config, anno_cols, seed_gene_val_frac=0.3):
         .collect()
     )
     print(len(df), "variants after filtering")
-    df = df.rename({kw["target_col"]: "beta", "region": "gene_id"})
+    df = df.rename({kw["target_col"]: "beta", "region": "gene_id", 
+                    kw["pheno_col"]: "phenotype", kw["gene_pval_col"]: "Pvalue"})
+
     if kw["se_col"] != "SE":
         df = df.rename({kw["se_col"]: "SE"})
     logger.info(
@@ -162,10 +172,10 @@ def prepare_data_sumstats(config, anno_cols, seed_gene_val_frac=0.3):
     scales = _trait_scale(df, kw["standardize_targets_per_trait"])
 
     pairs = (
-        df.select("gene_id", "phenotype", "pval_fdr")
+        df.select("gene_id", "phenotype", "Pvalue")
         .unique(maintain_order=True)
         .filter(~pl.col("gene_id").is_in(list(excluded)) if excluded else pl.lit(True))
-        .sort("pval_fdr", "phenotype")
+        .sort("Pvalue", "phenotype")
         .unique(subset=["gene_id"], keep="first", maintain_order=True)
     )
     df = df.join(pairs.select("gene_id", "phenotype"), on=["gene_id", "phenotype"], how="semi")
@@ -225,9 +235,8 @@ def prepare_data_sumstats(config, anno_cols, seed_gene_val_frac=0.3):
     # `_split_seed_genes` splits along the p-value rank within each trait, so the sort
     # has to be total -- `gene_id` breaks ties in pval_fdr.
     seed_df = (
-        df.select("gene_id", "phenotype", "pval_fdr")
+        df.select("gene_id", "phenotype", "Pvalue")
         .unique(maintain_order=True)
-        .rename({"pval_fdr": "Pvalue"})
         .sort("phenotype", "Pvalue", "gene_id")
     )
     gene_dict = _split_seed_genes(seed_df, seed_gene_val_frac)
