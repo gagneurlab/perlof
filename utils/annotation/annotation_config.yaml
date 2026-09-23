@@ -22,6 +22,7 @@ n_samples: 490_541
 # Score sources to run. Replaces the default list (all tools) in
 # annotation_config_general.yaml; anything not listed is skipped.
 # tools:
+#   - alphamissense
 #   - absplice2
 #   - gpn_msa
 #   - protein_domains

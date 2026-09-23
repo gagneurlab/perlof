@@ -636,6 +636,121 @@ def process_vep(
     logger.info("VEP processing complete")
 
 
+# ── Step 1a: AlphaMissense ─────────────────────────────────────────────────
+# Replaces the VEP AlphaMissense plugin, which misses variants. Ported from
+# ukbbgym utils/annotations/add_more_annotations.py (_build_am_id_maps,
+# step1a_alphamissense), restricted to the dataset's variants and written to a
+# file so merge_all_pre_cadd can join it like the other step-2 outputs.
+
+
+def _build_am_id_maps(idmap_path: str) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Build the two ID maps used by the AlphaMissense merge.
+
+    Returns:
+      uniprot_to_ensg : (uniprot_id, region) — FULL map, no dedup. Captures every
+                        UniProt accession listed in idmapping with an Ensembl gene.
+      enst_to_ensg    : (enst_id, region)    — derived via UniProt as bridge,
+                        version suffix stripped.
+    Both maps are needed because AM `uniprot_id`s and `transcript_id`s have
+    partially overlapping coverage of the human proteome.
+    """
+    df = pl.read_csv(
+        idmap_path,
+        separator="\t",
+        has_header=False,
+        new_columns=["uniprot_id", "id_type", "value"],
+        schema_overrides={"uniprot_id": pl.Utf8, "id_type": pl.Utf8, "value": pl.Utf8},
+    )
+    uniprot_to_ensg = (
+        df.filter(pl.col("id_type") == "Ensembl")
+        .select(["uniprot_id", "value"])
+        .with_columns(region=pl.col("value").str.split(".").list.first())
+        .select(["uniprot_id", "region"])
+        .unique()
+    )
+    enst_uid = (
+        df.filter(pl.col("id_type") == "Ensembl_TRS")
+        .select(["uniprot_id", "value"])
+        .with_columns(enst_id=pl.col("value").str.split(".").list.first())
+        .select(["uniprot_id", "enst_id"])
+    )
+    enst_to_ensg = (
+        enst_uid.join(uniprot_to_ensg, on="uniprot_id", how="inner")
+        .select(["enst_id", "region"]).unique()
+    )
+    return uniprot_to_ensg, enst_to_ensg
+
+
+def prepare_alphamissense(vep_processed_path, am_tsv_path, idmap_path, output_path):
+    """Add AlphaMissense pathogenicity scores.
+
+    Joins on (chrom, pos, ref, alt, region) where region is the Ensembl gene ID.
+    Resolves AM rows to ENSG via TWO independent maps and coalesces:
+      1. Primary  : AM `uniprot_id`     → ENSG (full uniprot→ENSG, no dedup)
+      2. Fallback : AM `transcript_id`  → ENSG (via Ensembl_TRS bridge)
+    The full uniprot map captures more genes than the deduped version used
+    elsewhere; the transcript map fills any gaps where AM's uniprot_id is
+    missing from idmapping (e.g., deprecated accessions).
+
+    Writes (id, gene, am_pathogenicity) for the dataset's (id, gene) pairs that
+    have a score; merge_all_pre_cadd left-joins it on (id, gene).
+    """
+    logger.info("Step 1a: Preparing AlphaMissense scores")
+    uniprot_to_ensg, enst_to_ensg = _build_am_id_maps(idmap_path)
+
+    base = (
+        pl.scan_csv(
+            am_tsv_path, separator="\t", skip_rows=3,
+            schema_overrides={
+                "#CHROM": pl.Utf8, "POS": pl.Int64, "am_pathogenicity": pl.Float32,
+            },
+        )
+        .rename({"#CHROM": "chrom", "POS": "pos", "REF": "ref", "ALT": "alt"})
+        # the pipeline's variant key, as built in process_vep
+        .with_columns(
+            id=pl.concat_str(
+                [pl.col("chrom"), pl.col("pos").cast(pl.Utf8), pl.col("ref"), pl.col("alt")],
+                separator=":",
+            )
+        )
+    )
+
+    am_via_uniprot = (
+        base.select(["id", "uniprot_id", "am_pathogenicity"])
+        .join(uniprot_to_ensg.lazy(), on="uniprot_id", how="left")
+        .filter(pl.col("region").is_not_null())
+        .group_by(["id", "region"])
+        .agg(pl.col("am_pathogenicity").max().alias("am_uniprot"))
+    )
+    am_via_transcript = (
+        base.select(["id", "transcript_id", "am_pathogenicity"])
+        .with_columns(enst_id=pl.col("transcript_id").str.split(".").list.first())
+        .join(enst_to_ensg.lazy(), on="enst_id", how="left")
+        .filter(pl.col("region").is_not_null())
+        .group_by(["id", "region"])
+        .agg(pl.col("am_pathogenicity").max().alias("am_transcript"))
+    )
+
+    dataset_pairs = (
+        pl.scan_parquet(vep_processed_path)
+        .select(["id", pl.col("gene").alias("region")])
+        .unique()
+    )
+    am = (
+        dataset_pairs
+        .join(am_via_uniprot,    on=["id", "region"], how="left")
+        .join(am_via_transcript, on=["id", "region"], how="left")
+        .with_columns(am_pathogenicity=pl.coalesce(["am_uniprot", "am_transcript"]))
+        .filter(pl.col("am_pathogenicity").is_not_null())
+        .select(["id", pl.col("region").alias("gene"), "am_pathogenicity"])
+        .collect()
+    )
+    logger.info(f"AlphaMissense scores for {am.height:,} (variant, gene) pairs")
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    am.write_parquet(output_path)
+    logger.info(f"AlphaMissense scores written to {output_path}")
+
+
 # ── Step 2a: AbSplice2 ─────────────────────────────────────────────────────
 
 
@@ -1162,10 +1277,11 @@ def merge_all_pre_cadd(
     pai3_file=None,
     encode_path=None,
     loftee2_file=None,
+    alphamissense_path=None,
 ):
     """
     Merge external scores (except CADD) into the main annotation table:
-      AbSplice2, GPN-MSA, AbExp, PromoterAI, PrimateAI3D,
+      AlphaMissense, AbSplice2, GPN-MSA, AbExp, PromoterAI, PrimateAI3D,
       protein domains (MobiDB/TED/LC), CPT-1, ENCODE, LOFTEE-2.
     Every score is optional: a source whose path is None is skipped, and its
     columns are then absent from the output (fill_nulls warns and drops them).
@@ -1189,6 +1305,19 @@ def merge_all_pre_cadd(
         .unique(subset=["id", "feature"], keep="first")
         .lazy()
     )
+
+    # ── AlphaMissense (step 1a) ───────────────────────────────────────────
+    if alphamissense_path is not None:
+        logger.info("Merging AlphaMissense scores")
+        # VEP output from a run with the AlphaMissense plugin still carries its
+        # own (incomplete) am_pathogenicity: replace it rather than clash.
+        if "am_pathogenicity" in annos.collect_schema().names():
+            logger.info("Replacing VEP-plugin am_pathogenicity with step 1a scores")
+            annos = annos.drop("am_pathogenicity")
+        am = pl.scan_parquet(alphamissense_path)
+        annos = annos.join(am, on=["id", "gene"], how="left", validate="m:1")
+    else:
+        logger.info("Skipping AlphaMissense (disabled)")
 
     # ── AbSplice2 ─────────────────────────────────────────────────────────
     if absplice2_path is not None:

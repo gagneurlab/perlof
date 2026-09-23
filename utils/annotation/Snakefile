@@ -6,7 +6,7 @@ DAG overview:
                          │
                step0_chunk_variants  (checkpoint)
                          │  (N VCF chunks)
-               step0_run_vep × N    (VEP + LOFTEE + SpliceAI + AM + UTR)
+               step0_run_vep × N    (VEP + LOFTEE + SpliceAI + UTR; AM is step 1a)
                          │
                step0_consolidate_vep → annotations_vep.parquet
                          │
@@ -17,8 +17,8 @@ DAG overview:
                                │            dist-to-TSS)
            ┌───────────────────┼────────────────────┐
            ▼                   ▼                    ▼
-  step2_absplice2      step2_gpn_msa        step2_protein_domains
-           │                   │            step2_encode  step2_cpt1
+  step1a_alphamissense step2_gpn_msa        step2_protein_domains
+  step2_absplice2              │            step2_encode  step2_cpt1
            └────────────────────┴───────────────────┘
                                │
                      step3_merge_all_pre_cadd
@@ -56,8 +56,8 @@ VEP_CFG        = config.get("vep", {})
 # Score sources to merge: the `tools` list in the config names the ones to run
 # (see annotation_config_general.yaml). Anything not listed is skipped.
 ALL_TOOLS = [
-    "absplice2", "gpn_msa", "abexp", "protein_domains", "encode", "cpt1",
-    "promoter_ai", "pai3", "loftee2", "cadd",
+    "alphamissense", "absplice2", "gpn_msa", "abexp", "protein_domains", "encode",
+    "cpt1", "promoter_ai", "pai3", "loftee2", "cadd",
 ]
 _enabled_tools = config.get("tools")
 if not isinstance(_enabled_tools, list):
@@ -75,7 +75,8 @@ print(f"Annotation tools enabled: {[t for t, on in TOOLS.items() if on]}")
 
 # merge_all_pre_cadd argument -> file, for each switchable score source
 PRE_CADD_SOURCES = {
-    "absplice2":       ("absplice2_path",       f"{TMP_DIR}/absplice2_scores.parquet"),
+    "alphamissense":   ("am_tsv",   f"{TMP_DIR}/alphamissense_scores.parquet"),
+    "absplice2":      ("absplice2_path",       f"{TMP_DIR}/absplice2_scores.parquet"),
     "gpn_msa":         ("gpn_msa_path",         f"{TMP_DIR}/gpn_msa_merged.parquet"),
     "abexp":           ("abexp_path",           f"{TMP_DIR}/abexp_all_dataset_vars.parquet"),
     "protein_domains": ("protein_domains_path", f"{TMP_DIR}/protein_domain_annotations.parquet"),
@@ -190,7 +191,7 @@ if not skip_vep:
             --per_gene \
             --pick_order biotype,mane_select,canonical,appris,tsl,ccds,rank,length,ensembl,refseq \
             --plugin "CADD,{params.cadd_snv},{params.cadd_indel}" \
-            --plugin "AlphaMissense,file={params.am_tsv}" \
+            # --plugin "AlphaMissense,file={params.am_tsv}" \
             --plugin SpliceAI,snv={params.spliceai_snv},indel={params.spliceai_indel} \
             --plugin "LoF,data_path:{params.loftee_data},loftee_path:$LOFTEE_SRC,gerp_bigwig:{params.loftee_data}/gerp_conservation_scores.homo_sapiens.GRCh38.bw,human_ancestor_fa:{params.loftee_data}/human_ancestor.fa.gz,conservation_file:{params.loftee_data}/loftee.sql" \
             --plugin "UTRannotator,{params.utr_file}" \
@@ -268,6 +269,51 @@ rule step1_process_vep:
             output_path          = output[0],
             gene_filters         = config.get("gene_filters", None),
             n_samples            = config.get("n_samples", None),
+        )
+
+
+# ── Step 1a: AlphaMissense ────────────────────────────────────────────────
+# Scored from the AlphaMissense TSV directly instead of the VEP plugin, which
+# misses variants. AM rows are mapped to Ensembl genes via the UniProt
+# idmapping file (uniprot_id, with transcript_id as fallback).
+
+# Use input_files.uniprot_idmap_file if set, otherwise download it into TMP_DIR.
+UNIPROT_IDMAP = IN.get("uniprot_idmap_file") or f"{TMP_DIR}/HUMAN_9606_idmapping.dat.gz"
+
+if not IN.get("uniprot_idmap_file"):
+
+    rule download_uniprot_idmap:
+        output:
+            UNIPROT_IDMAP
+        params:
+            url = (
+                "https://ftp.uniprot.org/pub/databases/uniprot/current_release/"
+                "knowledgebase/idmapping/by_organism/HUMAN_9606_idmapping.dat.gz"
+            ),
+        resources:
+            mem_mb = 2_000,
+        shell:
+            "mkdir -p $(dirname {output}) && "
+            "curl -fsSL --retry 5 -o {output}.part {params.url} && mv {output}.part {output}"
+
+
+rule step1a_alphamissense:
+    input:
+        vep    = f"{TMP_DIR}/vep_processed.parquet",
+        am_tsv = IN["alphamissense_file"],
+        idmap  = UNIPROT_IDMAP,
+    output:
+        f"{TMP_DIR}/alphamissense_scores.parquet"
+    threads: 8
+    resources:
+        mem_mb = lambda wildcards, attempt: 64_000 * (attempt + 1)
+    run:
+        from annotation_functions import prepare_alphamissense
+        prepare_alphamissense(
+            vep_processed_path = input.vep,
+            am_tsv_path        = input.am_tsv,
+            idmap_path         = input.idmap,
+            output_path        = output[0],
         )
 
 

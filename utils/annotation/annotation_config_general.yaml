@@ -10,6 +10,7 @@
 # (fill_nulls warns and skips them). VEP (step 0/1) always runs: every other
 # step builds on it.
 tools:
+  - alphamissense
   - absplice2
   - gpn_msa
   - abexp
@@ -44,6 +45,7 @@ input_files:
   cadd_file: ${PERLOF_DATA}/raw/cadd/v1.7/GRCh38/whole_genome_SNVs.parquet
   pai3_file: ${PERLOF_DATA}/databases/PrimateAI-3D/primate_ai_3d_scores.parquet
   loftee2_file: ${PERLOF_DATA}/raw/loftee2/loftee2_scores.tsv
+  uniprot_idmap_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/HUMAN_9606_idmapping.dat.gz
   # Protein domain annotation files
   ginfo_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/genes_info_biomart.parquet
   mobi_db_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/mobidb_search_2025-11-27-human_proteins.tsv
