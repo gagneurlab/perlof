@@ -1152,20 +1152,22 @@ def merge_cpt1(vep_processed_path, cpt1_dir, uniprot_map_file, ginfo_file, outpu
 
 def merge_all_pre_cadd(
     vep_processed_path,
-    absplice2_path,
-    gpn_msa_path,
-    abexp_path,
-    protein_domains_path,
-    cpt1_path,
-    promoter_ai_file,
-    pai3_file,
-    encode_path,
     output_path,
+    absplice2_path=None,
+    gpn_msa_path=None,
+    abexp_path=None,
+    protein_domains_path=None,
+    cpt1_path=None,
+    promoter_ai_file=None,
+    pai3_file=None,
+    encode_path=None,
 ):
     """
-    Merge all external scores (except CADD) into the main annotation table:
+    Merge external scores (except CADD) into the main annotation table:
       AbSplice2, GPN-MSA, AbExp, PromoterAI, PrimateAI3D,
       protein domains (MobiDB/TED/LC), CPT-1, ENCODE.
+    Every score is optional: a source whose path is None is skipped, and its
+    columns are then absent from the output (fill_nulls warns and drops them).
     Writes to output_path (the pre-CADD intermediate).
     """
     logger.info("Loading VEP-processed annotations")
@@ -1188,69 +1190,89 @@ def merge_all_pre_cadd(
     )
 
     # ── AbSplice2 ─────────────────────────────────────────────────────────
-    logger.info("Merging AbSplice2 scores")
-    # AbSplice2 also has fully-identical duplicate rows for chrX PAR variants.
-    absplice2 = pl.scan_parquet(absplice2_path).unique()
-    annos = annos.join(
-        absplice2,
-        on=["chrom", "pos", "ref", "alt", "gene"],
-        how="left",
-        validate="1:1",
-    ).rename({col: col.lower() for col in absplice2.collect_schema().names()})
+    if absplice2_path is not None:
+        logger.info("Merging AbSplice2 scores")
+        # AbSplice2 also has fully-identical duplicate rows for chrX PAR variants.
+        absplice2 = pl.scan_parquet(absplice2_path).unique()
+        annos = annos.join(
+            absplice2,
+            on=["chrom", "pos", "ref", "alt", "gene"],
+            how="left",
+            validate="1:1",
+        ).rename({col: col.lower() for col in absplice2.collect_schema().names()})
+    else:
+        logger.info("Skipping AbSplice2 (disabled)")
 
     # ── GPN-MSA ───────────────────────────────────────────────────────────
-    logger.info("Merging GPN-MSA scores")
-    gpn_msa = pl.scan_parquet(gpn_msa_path)
-    annos = annos.join(gpn_msa, on="id", how="left", validate="m:1")
+    if gpn_msa_path is not None:
+        logger.info("Merging GPN-MSA scores")
+        gpn_msa = pl.scan_parquet(gpn_msa_path)
+        annos = annos.join(gpn_msa, on="id", how="left", validate="m:1")
+    else:
+        logger.info("Skipping GPN-MSA (disabled)")
 
     # # ── AbExp ─────────────────────────────────────────────────────────────
-    logger.info("Merging AbExp scores")
-    abexp = pl.scan_parquet(abexp_path).drop(["chrom", "ref", "alt", "pos"])
-    annos = annos.join(abexp, on=["id", "region"], how="left", validate="1:1")
+    if abexp_path is not None:
+        logger.info("Merging AbExp scores")
+        abexp = pl.scan_parquet(abexp_path).drop(["chrom", "ref", "alt", "pos"])
+        annos = annos.join(abexp, on=["id", "region"], how="left", validate="1:1")
+    else:
+        logger.info("Skipping AbExp (disabled)")
 
     # ── PromoterAI ────────────────────────────────────────────────────────
-    logger.info("Merging PromoterAI scores")
-    promoter_ai = (
-        pl.scan_parquet(promoter_ai_file)
-        .with_columns(
-            pl.concat_str(
-                [
-                    pl.col("chrom"),
-                    pl.col("pos").cast(pl.Utf8),
-                    pl.col("ref"),
-                    pl.col("alt"),
-                ],
-                separator=":",
-            ).alias("id")
+    if promoter_ai_file is not None:
+        logger.info("Merging PromoterAI scores")
+        promoter_ai = (
+            pl.scan_parquet(promoter_ai_file)
+            .with_columns(
+                pl.concat_str(
+                    [
+                        pl.col("chrom"),
+                        pl.col("pos").cast(pl.Utf8),
+                        pl.col("ref"),
+                        pl.col("alt"),
+                    ],
+                    separator=":",
+                ).alias("id")
+            )
+            .rename(
+                {"gene": "gene_name", "gene_id": "gene", "promoterAI": "promoterai"}
+            )
+            .with_columns(pl.col("promoterai").abs().alias("promoterai_abs"))
+            .select("promoterai", "promoterai_abs", "id", "gene")
         )
-        .rename({"gene": "gene_name", "gene_id": "gene", "promoterAI": "promoterai"})
-        .with_columns(pl.col("promoterai").abs().alias("promoterai_abs"))
-        .select("promoterai", "promoterai_abs", "id", "gene")
-    )
-    scores = annos.select("gene", "id").join(
-        promoter_ai, how="left", on=["id", "gene"], validate="1:m"
-    )
-    scores_grouped = scores.group_by(["gene", "id"]).agg(
-        pl.col("promoterai").sort_by(pl.col("promoterai_abs"), descending=True).first()
-    )
-    annos = annos.join(
-        scores_grouped.select("promoterai", "id", "gene"),
-        how="left",
-        on=["id", "gene"],
-        validate="1:1",
-    )
+        scores = annos.select("gene", "id").join(
+            promoter_ai, how="left", on=["id", "gene"], validate="1:m"
+        )
+        scores_grouped = scores.group_by(["gene", "id"]).agg(
+            pl.col("promoterai")
+            .sort_by(pl.col("promoterai_abs"), descending=True)
+            .first()
+        )
+        annos = annos.join(
+            scores_grouped.select("promoterai", "id", "gene"),
+            how="left",
+            on=["id", "gene"],
+            validate="1:1",
+        )
+    else:
+        logger.info("Skipping PromoterAI (disabled)")
 
     # ── PrimateAI-3D ─────────────────────────────────────────────────────
-    logger.info("Merging PrimateAI-3D scores")
-    paidf = pl.scan_parquet(pai3_file)
-    annos = annos.join(paidf, how="left", on=["id", "feature"], validate="1:1")
+    if pai3_file is not None:
+        logger.info("Merging PrimateAI-3D scores")
+        paidf = pl.scan_parquet(pai3_file)
+        annos = annos.join(paidf, how="left", on=["id", "feature"], validate="1:1")
+    else:
+        logger.info("Skipping PrimateAI-3D (disabled)")
 
     # ── Protein domains ───────────────────────────────────────────────────
-    logger.info("Merging protein domain annotations")
-    all_domains = pl.read_parquet(protein_domains_path)
     schema_names = annos.collect_schema().names()
-
-    if "protein_position" in schema_names:
+    if protein_domains_path is None:
+        logger.info("Skipping protein domain annotations (disabled)")
+    elif "protein_position" in schema_names:
+        logger.info("Merging protein domain annotations")
+        all_domains = pl.read_parquet(protein_domains_path)
         anno_coding = (
             annos.select(["id", "region", "protein_position"])
             .drop_nulls("protein_position")
@@ -1318,12 +1340,14 @@ def merge_all_pre_cadd(
         )
 
     # ── CPT-1 ─────────────────────────────────────────────────────────────
-    logger.info("Merging CPT-1 scores")
-    cpt1_scores = pl.scan_parquet(cpt1_path)
-    if (
+    if cpt1_path is None:
+        logger.info("Skipping CPT-1 (disabled)")
+    elif (
         "protein_position" in annos.collect_schema().names()
         and "amino_acids" in annos.collect_schema().names()
     ):
+        logger.info("Merging CPT-1 scores")
+        cpt1_scores = pl.scan_parquet(cpt1_path)
         annos = (
             annos.with_columns(
                 prot_pos=pl.col("protein_position").str.split("/").list.get(0)
@@ -1334,10 +1358,13 @@ def merge_all_pre_cadd(
 
     # ── ENCODE ────────────────────────────────────────────────────────────
     # ENCODE is position-based (not gene-specific) → join on id only.
-    logger.info("Merging ENCODE cCRE annotations")
-    encode_bool_cols = list(CCRE_COLUMN_MAP.values())
-    encode_df = pl.scan_parquet(encode_path).select(["id"] + encode_bool_cols)
-    annos = annos.join(encode_df, on="id", how="left", validate="m:1")
+    if encode_path is not None:
+        logger.info("Merging ENCODE cCRE annotations")
+        encode_bool_cols = list(CCRE_COLUMN_MAP.values())
+        encode_df = pl.scan_parquet(encode_path).select(["id"] + encode_bool_cols)
+        annos = annos.join(encode_df, on="id", how="left", validate="m:1")
+    else:
+        logger.info("Skipping ENCODE (disabled)")
 
     logger.info(f"Writing pre-CADD annotations to {output_path}")
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
@@ -1352,39 +1379,45 @@ def merge_cadd(nocadd_path, cadd_file, annotation_columns, output_path):
     """
     Merge CADD scores and write the final annotation file.
     Casts all float64 columns to float32 to reduce disk size.
+    With cadd_file=None the CADD join is skipped; column names are still
+    lowercased and floats cast, so the output schema conventions do not depend
+    on whether CADD ran.
     """
     logger.info("Loading pre-CADD annotations")
     gc.collect()
     annos = pl.scan_parquet(nocadd_path)
 
-    logger.info(f"Loading CADD scores from {cadd_file}")
-    cadd = (
-        pl.scan_parquet(cadd_file)
-        .with_columns(
-            pl.concat_str(
-                [
-                    "chr" + pl.col("#Chrom"),
-                    pl.col("Pos"),
-                    pl.col("Ref"),
-                    pl.col("Alt"),
-                ],
-                separator=":",
-            ).alias("id"),
-            pl.col("GeneID").alias("region"),
+    if cadd_file is not None:
+        logger.info(f"Loading CADD scores from {cadd_file}")
+        cadd = (
+            pl.scan_parquet(cadd_file)
+            .with_columns(
+                pl.concat_str(
+                    [
+                        "chr" + pl.col("#Chrom"),
+                        pl.col("Pos"),
+                        pl.col("Ref"),
+                        pl.col("Alt"),
+                    ],
+                    separator=":",
+                ).alias("id"),
+                pl.col("GeneID").alias("region"),
+            )
+            .drop(["#Chrom", "Pos", "Ref", "Alt", "GeneID"])
         )
-        .drop(["#Chrom", "Pos", "Ref", "Alt", "GeneID"])
-    )
-    to_lower_renamer = {i: i.lower() for i in cadd.columns}
-    cadd = cadd.rename(to_lower_renamer)
-    col_set = list(set(["id", "region"] + annotation_columns))
-    col_set = [col for col in col_set if col in cadd.columns]
-    logger.info(f"Joining columns from cadd: {col_set}")
-    gene_set = set(annos.select(pl.col("region").unique()).collect().to_series())
-    logger.info(f"Filtering CADD for {len(gene_set)} genes")
-    cadd_small = cadd.select(*col_set).filter(pl.col("region").is_in(gene_set))
+        to_lower_renamer = {i: i.lower() for i in cadd.columns}
+        cadd = cadd.rename(to_lower_renamer)
+        col_set = list(set(["id", "region"] + annotation_columns))
+        col_set = [col for col in col_set if col in cadd.columns]
+        logger.info(f"Joining columns from cadd: {col_set}")
+        gene_set = set(annos.select(pl.col("region").unique()).collect().to_series())
+        logger.info(f"Filtering CADD for {len(gene_set)} genes")
+        cadd_small = cadd.select(*col_set).filter(pl.col("region").is_in(gene_set))
 
-    logger.info("Joining CADD scores")
-    annos = annos.join(cadd_small, on=["id", "region"], how="left")
+        logger.info("Joining CADD scores")
+        annos = annos.join(cadd_small, on=["id", "region"], how="left")
+    else:
+        logger.info("Skipping CADD (disabled)")
     annos = annos.rename({col: col.lower() for col in annos.collect_schema().names()})
 
     logger.info("Casting float64 columns to float32")
