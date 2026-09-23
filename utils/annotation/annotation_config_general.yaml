@@ -1,0 +1,192 @@
+# General configuration – stable across runs.
+# Paths to reference data, tool resources, fill-null defaults, and column specs.
+# Run-specific settings (annotation_dir, gene_filters, n_samples) live in the
+# run config (annotation_config.yaml) passed via --configfile on the command line.
+
+vep:
+  lines_per_chunk: 500000
+  vep_dir: ${PERLOF_DATA}/raw/vep/113
+  cadd_snv: ${PERLOF_DATA}/raw/cadd/v1.7/GRCh38/whole_genome_SNVs.tsv.gz
+  cadd_indel: ${PERLOF_DATA}/raw/cadd/v1.7/GRCh38/gnomad.genomes.r4.0.indel.tsv.gz
+  spliceai_snv: ${PERLOF_DATA}/project/absplice/AbSplice_analysis/data/resources/common/hg38/SpliceAI/spliceai_scores/spliceai_scores.raw.snv.hg38.vcf.gz
+  spliceai_indel: ${PERLOF_DATA}/project/absplice/AbSplice_analysis/data/resources/common/hg38/SpliceAI/spliceai_scores/spliceai_scores.raw.indel.hg38.vcf.gz
+  am_tsv: ${PERLOF_DATA}/databases/alphamissense/AlphaMissense_hg38.tsv.gz
+  loftee_data_dir: ${PERLOF_DATA}/raw/loftee/GRCh38
+  loftee_src_path: ${PERLOF_DATA}/raw/loftee/GRCh38_src
+  utr_annotator_file: ${PERLOF_DATA}/raw/utr_annotator/uORF_5UTR_GRCh38_PUBLIC.txt
+  conda_env: /opt/conda/envs/vep_v113
+
+input_files:
+  fasta_path: ${PERLOF_DATA}/genomes/Gencode/Gencode_human/release_40/GRCh38.primary_assembly.genome.fa # needs to be dependent on  the genome build
+  gtf_path: ${PERLOF_DATA}/genomes/Gencode/Gencode_human/release_40/gencode.v40.annotation.gtf.gz
+  absp_dir: ${PERLOF_DATA}/project/absplice/AbSplice_2_0/data/results/snv_avsplice2_all_max_preds_NEW/hg38/model_27
+  scores_gpn_msa_file: ${PERLOF_DATA}/raw/gpn_msa/scores_gpn_msa_parquet/
+  promoter_ai_file: ${PERLOF_DATA}/raw/promoter_ai/promoterAI_tss500.parquet
+  abexp_dir: ${PERLOF_DATA}/public_webshare/public/abexp/hg38/chrom=
+  cadd_file: ${PERLOF_DATA}/raw/cadd/v1.7/GRCh38/whole_genome_SNVs.parquet
+  pai3_file: ${PERLOF_DATA}/databases/PrimateAI-3D/primate_ai_3d_scores.parquet
+  # Protein domain annotation files
+  ginfo_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/genes_info_biomart.parquet
+  mobi_db_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/mobidb_search_2025-11-27-human_proteins.tsv
+  ted_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/filtered_human_TED_entries.txt
+  lc_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/LowComplexity_Cascarina2021_SuppT3.tsv
+  # CPT-1 annotation files
+  cpt1_dir: ${PERLOF_DATA}/project/ukbbgym/annotation_files/cpt1_song
+  uniprot_map_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/uniprot_df.csv
+  # ENCODE cCRE BED file – cCRE types in the BlockCount column (e.g. PLS, pELS, dELS, CA, ...)
+  encode_bed_file: ${PERLOF_DATA}/project/benchmark-lm/data/ENCFF420VPZ.bed
+  blosum62_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/blosum62.sij
+
+# Default fill-null values for each annotation column.
+# Consequence columns (consequence_*) are always filled with 0 automatically.
+annotation_specs:
+  sift:
+    - 1
+  polyphen:
+    - 0
+  cadd_phred: #TODO
+    - 0
+  cadd_raw:
+    - 0.28051 #Median
+  # am_class:
+  #   - 0
+  am_pathogenicity:
+    - 0
+  spliceai_pred:
+    - 0
+  relative_cds_position:
+    - 0
+  next_in_frame_relative:
+    - 0
+  spliceai_delta_score:
+    - 0
+  pangolin_score:
+    - 0
+  delta_score:
+    - 0
+  absplice_dna_max:
+    - 0
+  absplice2_max:
+    - 0
+  five_prime_utr_variant_consequence_uaug_gained:
+    - 0
+  five_prime_utr_variant_consequence_uaug_lost:
+    - 0
+  five_prime_utr_variant_consequence_uframeshift:
+    - 0
+  five_prime_utr_variant_consequence_ustop_gained:
+    - 0
+  five_prime_utr_variant_consequence_ustop_lost:
+    - 0
+  variant_length:
+    - 0 # will anyways not be missing
+  gpn_score: #median across all precomputed scores
+    - -1.41
+  promoterai:
+    - 0
+  score_pai3d:
+    - 0
+  abexp_abs_max:
+    - 0
+  gene_length: #remove genes with no length from annotation data frame
+    - 0
+  dist_to_tss:
+    - 0 #checked
+  aparent2:
+    - 0 #checked
+  cdspos: #Do not use in DeepRVAT!
+    - 0 #checked
+  cpg:
+    - 0 #checked
+  dst2splice:
+    - 0 #checked
+  esmscoreframeshift:
+    - 0 #checked
+  esmscoreinframe:
+    - 0 #checked
+  esmscoremissense:
+    - 0 #checked
+  gc:
+    - 0 #checked, not missing for anything
+  gerpn:
+    - 0.291 #median across cadd precomputed, missing for almost no variant
+  # gerprs:
+  #   - 0
+  # gerprspval:
+  # - 0
+  gerps:
+    - 0.116 #median across cadd precomputed, missing for almost no variant
+  grantham:
+    - 0 #checked, is for AA chemical distance, higher = worse
+  remapoverlapcl:
+    - 0 #checked, is overlap of tfs
+  remapoverlaptf:
+    - 0 #checked, is overlap of tfs
+  roulette-ar:
+    - 0 #missing for  96% percent of the variants, set to 0
+  roulette-mr:
+    - 0.041 #median across cadd precomputed, missing for 7%
+  zoopriphylop: #median across cadd precomputed, missing for almost no variant
+    - 0.016
+  # zoorocc: Don't use, mostly missing and hard to impute
+  #   - 0
+  zoouce: #ultra conserved elements
+    - 0
+  zooverphylop:
+    - 0.133 #median across cadd precomputed, missing for almost no variant
+  bstatistic:
+    - 850 #median across cadd precomputed, missing for almost no variant
+  cdnapos: #Do not use in DeepRVAT!
+    - 0
+  dbscsnv-ada_score:
+    - 0 #checked
+  dbscsnv-rf_score:
+    - 0 #checked
+  mamphcons:
+    - 0.002 #median across cadd precomputed, missing for almost no variant
+  mamphylop:
+    - 0.129
+  mindisttse:
+    - 0 # checked  (not-null anywhere)
+  mindisttss:
+    - 0 # checked (not-null anywhere)
+  mirsvr-aln:
+    - 0 # checked, too many missing
+  mirsvr-e:
+    - 0 # checked, too many missing
+  mirsvr-score:
+    - 0 # checked, too many missing
+  motifdist:
+    - 0 # checked
+  motifecount:
+    - 0 # checked
+  motifehipos:
+    - 0 # checked
+  motifescorechng:
+    - 0 # checked
+  priphcons:
+    - 0.045 #median across cadd precomputed, missing for almost no variant
+  priphylop:
+    - 0.295 #median across cadd precomputed, missing for almost no variant
+  relcdspos:
+    - 1 #checked
+  relprotpos:
+    - 1 #checked
+  relcdnapos:
+    - 1 #checked
+  toverlapmotifs:
+    - 0 #checked
+  targetscan:
+    - 0 #checked
+  verphcons:
+    - 0.002 #median across cadd precomputed, missing for almost no variant
+  verphylop:
+    - 0.129 #median across cadd precomputed, missing for almost no variant
+  cpt1_llr:
+    - 0
+  blosum62:
+    - 0
+  # domain:
+  #   - 0
+  # ensembleregulatoryfeature:
+  #   - 0
