@@ -1,0 +1,497 @@
+"""Cross-fitted (held-out) variant scores for the summary-statistic model.
+
+The training table (every variant `prepare_data_sumstats` keeps, over train *and* val
+genes) is dealt into N_FOLDS gene folds (`assign_gene_folds`: round-robin along the
+p-value rank within each trait, the K-fold version of the notebook's train/val split).
+
+* `fold{k}`: trained on every gene outside fold k -- split into train/val exactly as in
+  implement_sumstat_training.ipynb -- so it has seen none of fold k's variants, neither
+  as a training target nor for early stopping. Its scores on fold k are the held-out
+  predictions. Rows of other genes that share a variant id with fold k are dropped too.
+* `full`: the notebook's run, unchanged (all genes, the notebook's train/val split).
+  It scores every variant that is not in the training table, and its scores on the
+  training variants are the "has seen it" check against the held-out ones.
+
+Everything else (config, data prep, `run_trainer_sweep_local` / `train_once`) is the
+notebook's. Scores are computed with `run_burdens.cmd_vep`, which reads each model's
+annotation list and scaling factors from its checkpoint.
+
+    mkdir -p slurm_logs
+    # N_FOLDS + 1 training jobs: task k < N_FOLDS trains fold k, the last one `full`
+    jid=$(sbatch --parsable --array=0-5 sumstats_crossfit.sbatch)
+    sbatch --dependency=afterok:$jid sumstats_crossfit.sbatch --score
+
+    # or directly
+    python sumstats_crossfit.py --train fold0      # ... fold4, full
+    python sumstats_crossfit.py --score
+
+    # any other annotation parquet (id, region, the raw annotation columns)
+    python sumstats_crossfit.py --apply new_variants.parquet --output new_scores.parquet
+
+Routing (`apply_models`, used by --score and --apply): a training row (id, region) is
+scored by the fold model that held out its gene; a variant id that is in the training
+data under another gene by a fold model that held out that id; everything else by the
+full model. `model` in the output says which.
+
+Outputs in <exp-dir>/<name>/:
+    gene_folds.parquet                   gene_id, phenotype, fold
+    {fold0..fold4,full}/                 best_model.ckpt, gene_roles.parquet, scaling pkl
+    training_variant_annotations.parquet raw annotations of the training variants
+    variant_scores_long.parquet          every model x every training variant, with the
+                                         variant's role for that model (train/val/test)
+    training_variant_scores.parquet      one row per training variant: heldout_score,
+                                         full_score (+ full_role), fold_train_score_mean
+    per_gene_correlation.parquet         per-gene corr(beta, beta1 * score) per score
+    variant_scores.parquet               every variant of annotation_file, routed as
+                                         above: score, model, is_training_row,
+                                         id_in_training_data
+"""
+
+import argparse
+import copy
+import logging
+from pathlib import Path
+from types import SimpleNamespace
+
+import polars as pl
+import torch
+import yaml
+
+from deeprvat2_sumstats.run_burdens import cmd_vep
+from deeprvat2_sumstats.sumstats_data import (
+    assign_gene_folds,
+    drop_heldout,
+    load_sumstats_table,
+    make_batches_sumstats,
+    split_train_val_genes,
+)
+from deeprvat2_sumstats.train_wes_hyperopt import (
+    run_trainer_sweep_local,
+    save_standardize_dict,
+)
+
+REPO_DIR = Path(__file__).resolve().parent.parent  # notebooks/ lives in the repo root
+EXP_DIR = Path(
+    "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/sumstats_run_2_sig_single_trait"
+)
+SEED_GENE_VAL_FRAC = 0.3
+N_FOLDS = 5
+FULL = "full"
+
+logger = logging.getLogger("sumstats_crossfit")
+logging.basicConfig(level=logging.INFO)
+torch.set_float32_matmul_precision("medium")
+
+
+def load_config(config_path, max_epochs=None, min_epochs=None):
+    config_path = Path(config_path).resolve()  # relative to the current directory
+    logger.info("Config: %s", config_path)
+    with open(config_path, "rb") as f:
+        config = yaml.safe_load(f)
+    if config["sumstats"].get("val_genes_file"):
+        # a pinned val set is fixed across models, so it would overlap the held-out
+        # fold of some of them
+        raise ValueError("sumstats.val_genes_file cannot be combined with cross-fitting")
+    trainer = config["training"]["pl_trainer"]
+    if max_epochs is not None:
+        trainer["max_epochs"] = max_epochs
+    if min_epochs is not None:
+        trainer["min_epochs"] = min_epochs
+    return config
+
+
+def model_names(n_folds):
+    return [f"fold{k}" for k in range(n_folds)] + [FULL]
+
+
+def check_folds(folds, out_dir):
+    """Every job prepares its own data: make sure they all got the same folds."""
+    path = out_dir / "gene_folds.parquet"
+    if not path.exists():
+        tmp = path.with_name(path.name + ".tmp")
+        folds.write_parquet(tmp)
+        tmp.replace(path)  # atomic, the training jobs run in parallel
+        return
+    if not pl.read_parquet(path).sort("gene_id").equals(folds.sort("gene_id")):
+        raise ValueError(
+            f"Gene folds differ from {path}: the data prep or config changed since the "
+            "first model was trained"
+        )
+
+
+def load_table(config):
+    anno_cols = config["rare_variant_annotations"]
+    df, _ = load_sumstats_table(config, anno_cols)
+    return df, anno_cols
+
+
+def gene_split(df, folds, config, name):
+    """The rows a model trains on and its genes by role: train, val, test (held out)."""
+    if name == FULL:
+        test_genes = []
+        rest = df
+    else:
+        k = int(name.removeprefix("fold"))
+        test_genes = folds.filter(pl.col("fold") == k)["gene_id"].to_list()
+        rest = drop_heldout(df, test_genes)
+    gene_dict = split_train_val_genes(rest, config, SEED_GENE_VAL_FRAC)
+    return rest, {**gene_dict, "test": test_genes}
+
+
+def train(config, out_dir, name, n_folds):
+    df, anno_cols = load_table(config)
+    folds = assign_gene_folds(df, n_folds)
+    check_folds(folds, out_dir)
+    train_df, gene_dict = gene_split(df, folds, config, name)
+
+    model_dir = out_dir / name
+    model_dir.mkdir(parents=True, exist_ok=True)
+    # a record of what this model was trained with; not model_config.yaml, which
+    # cmd_vep would read in place of the checkpoint's hparams
+    with open(model_dir / "train_config.yaml", "w") as f:
+        yaml.safe_dump(config, f, sort_keys=False)
+    gene_dtype = df.schema["gene_id"]
+    pl.concat(
+        [
+            pl.DataFrame(
+                {"gene_id": pl.Series(genes, dtype=gene_dtype), "role": role}
+            )
+            for role, genes in gene_dict.items()
+            if genes
+        ]
+    ).write_parquet(model_dir / "gene_roles.parquet")
+    logger.info(
+        "%s: %s",
+        name,
+        ", ".join(f"{len(g)} {role} genes" for role, g in gene_dict.items()),
+    )
+
+    batch_dict, betas, standardize_dict = make_batches_sumstats(
+        train_df,
+        {"train": gene_dict["train"], "val": gene_dict["val"]},
+        config,
+        anno_cols,
+    )
+    save_standardize_dict(standardize_dict, model_dir)
+
+    # same call as the notebook's train cell
+    cfg = copy.deepcopy(config)
+    cfg["run_name"] = f"crossfit_{name}"
+    kwargs = {
+        "batch_dict_all": batch_dict,
+        "betas": betas,
+        "anno_cols_all": anno_cols,
+        "feature_groups": None,
+        "feature_group_sets": None,
+        "arch_presets": None,
+        "standardize_dict": standardize_dict,
+        "checkpoint_dir": model_dir,
+        "sweep_mode": False,
+    }
+    run_trainer_sweep_local(config=cfg, log_dir=out_dir / "logs", **kwargs)
+
+
+def vep(config, annotation_file, model_dir, score_col):
+    # cmd_vep takes an argparse.Namespace; SimpleNamespace does the same job
+    return cmd_vep(
+        SimpleNamespace(
+            annotation_file=str(annotation_file),
+            model_dir=str(model_dir),
+            model_type=config["model"]["type"],
+            model_name=score_col,
+            return_only=True,
+        )
+    )
+
+
+def per_gene_correlation(scores, score_cols):
+    """corr(beta, beta1 * score) within each gene -- the notebook's validation metric,
+    `val_avg_correlation` -- for each score column."""
+    return (
+        scores.group_by("region", "full_role", "fold")
+        .agg(
+            pl.len().alias("n_variants"),
+            *[
+                (pl.corr("beta", c) * pl.col("beta1").first().sign()).alias(c)
+                for c in score_cols
+            ],
+        )
+        .unpivot(
+            index=["region", "full_role", "fold", "n_variants"],
+            on=score_cols,
+            variable_name="score",
+            value_name="correlation",
+        )
+    )
+
+
+def score(config, out_dir, n_folds):
+    names = model_names(n_folds)
+    missing = [n for n in names if not (out_dir / n / "best_model.ckpt").exists()]
+    if missing:
+        raise FileNotFoundError(f"No best_model.ckpt yet for {missing} in {out_dir}")
+
+    df, anno_cols = load_table(config)
+    folds = assign_gene_folds(df, n_folds)
+    check_folds(folds, out_dir)  # the table is the one the models were trained on
+    training = (
+        df.select("id", "gene_id", "phenotype", "beta", "SE", "w", "beta1")
+        .rename({"gene_id": "region"})
+        .join(
+            folds.select(pl.col("gene_id").alias("region"), "fold"),
+            on="region",
+            how="left",
+            validate="m:1",
+        )
+    )
+    assert training.select("id", "region").is_duplicated().sum() == 0
+
+    # Raw annotations of the training variants: cmd_vep applies each model's own
+    # scaling, so the (train-fitted, per-model) scaled batch annotations are not used.
+    train_anno_file = out_dir / "training_variant_annotations.parquet"
+    (
+        pl.scan_parquet(config["annotation_file"])
+        .join(training.lazy().select("id", "region"), on=["id", "region"], how="semi")
+        .select("id", "region", *anno_cols)
+        .sink_parquet(train_anno_file)
+    )
+
+    # --- every model on every training variant -------------------------------
+    long = []
+    for name in names:
+        roles = pl.read_parquet(out_dir / name / "gene_roles.parquet").rename(
+            {"gene_id": "region"}
+        )
+        scored = vep(config, train_anno_file, out_dir / name, "score").join(
+            roles, on="region", how="left", validate="m:1"
+        )
+        # rows `drop_heldout` removed: their gene is train/val, but they share a
+        # variant id with the held-out fold, so this model never saw them
+        test_ids = scored.filter(pl.col("role") == "test")["id"].implode()
+        long.append(
+            scored.with_columns(
+                model=pl.lit(name),
+                role=pl.when((pl.col("role") != "test") & pl.col("id").is_in(test_ids))
+                .then(pl.lit("dropped_shared_id"))
+                .otherwise(pl.col("role")),
+            )
+        )
+    long = pl.concat(long)
+    long.write_parquet(out_dir / "variant_scores_long.parquet")
+
+    heldout = long.filter(pl.col("role") == "test")
+    assert heldout.select("id", "region").is_duplicated().sum() == 0
+    fold_train = (
+        long.filter((pl.col("model") != FULL) & (pl.col("role") == "train"))
+        .group_by("id", "region")
+        .agg(
+            pl.col("score").mean().alias("fold_train_score_mean"),
+            pl.len().alias("n_fold_models_trained_on"),
+        )
+    )
+    per_variant = (
+        training.join(
+            heldout.select(
+                "id", "region", pl.col("score").alias("heldout_score"),
+                pl.col("model").alias("heldout_model"),
+            ),
+            on=["id", "region"],
+            how="left",
+            validate="1:1",
+        )
+        .join(
+            long.filter(pl.col("model") == FULL).select(
+                "id", "region", pl.col("score").alias("full_score"),
+                pl.col("role").alias("full_role"),
+            ),
+            on=["id", "region"],
+            how="left",
+            validate="1:1",
+        )
+        .join(fold_train, on=["id", "region"], how="left", validate="1:1")
+    )
+    n_unscored = per_variant["heldout_score"].null_count()
+    if n_unscored:
+        raise ValueError(
+            f"{n_unscored} training variants have no held-out score (no annotation row?)"
+        )
+    per_variant.write_parquet(out_dir / "training_variant_scores.parquet")
+
+    # --- sanity check: held-out vs seen, per-gene correlation with the target ------
+    score_cols = ["heldout_score", "full_score", "fold_train_score_mean"]
+    corr = per_gene_correlation(per_variant, score_cols)
+    corr.write_parquet(out_dir / "per_gene_correlation.parquet")
+    with pl.Config(tbl_rows=-1):
+        print(
+            # NaN: constant score/target in a gene, or no fold model trained on it
+            corr.filter(pl.col("correlation").is_not_nan())
+            .group_by("full_role", "score")
+            .agg(
+                pl.len().alias("n_genes"),
+                pl.col("correlation").mean().alias("avg_correlation"),
+                pl.col("correlation").abs().mean().alias("avg_abs_correlation"),
+            )
+            .sort("full_role", "score")
+        )
+        print(
+            per_variant.group_by("full_role").agg(
+                pl.corr("heldout_score", "full_score").alias("corr_heldout_vs_full"),
+                pl.corr("heldout_score", "full_score", method="spearman").alias(
+                    "spearman_heldout_vs_full"
+                ),
+            )
+        )
+
+    # --- every variant of annotation_file, each by a model that has not seen it ---
+    all_scores = apply_models(
+        config,
+        out_dir,
+        n_folds,
+        config["annotation_file"],
+        out_dir / "variant_scores.parquet",
+        df=df,
+    )
+    n_missing = training.height - all_scores["is_training_row"].sum()
+    if n_missing:
+        raise ValueError(f"{n_missing} training variants not found in annotation_file")
+
+
+def routing(df, folds):
+    """Which model may score a variant: ``(exact, by_id)``.
+
+    * exact: (id, region) -> fold, for the training rows -- the fold that holds out the
+      row's gene, i.e. the model whose held-out scores are in
+      training_variant_scores.parquet.
+    * by_id: id -> fold, for a variant id that is in the training table under some gene
+      but is now asked for in another one. Any fold holding out one of its genes has
+      dropped all copies of the id (`drop_heldout`), so the lowest one is taken.
+
+    Everything else has been seen by no model and goes to the full model.
+    """
+    rows = df.select("id", pl.col("gene_id").alias("region")).join(
+        folds.select(pl.col("gene_id").alias("region"), "fold"), on="region"
+    )
+    return rows, rows.group_by("id").agg(pl.col("fold").min().alias("id_fold"))
+
+
+def apply_models(config, out_dir, n_folds, annotation_file, output, df=None):
+    """Score every (id, region) of `annotation_file` with a model that has never seen
+    the variant: its held-out fold model if it is in the training data, else the full
+    model. `annotation_file` needs `id`, `region` and the raw (unscaled) annotation
+    columns the models were trained on, as `annotation_file` in the config has."""
+    names = model_names(n_folds)
+    missing = [n for n in names if not (out_dir / n / "best_model.ckpt").exists()]
+    if missing:
+        raise FileNotFoundError(f"No best_model.ckpt yet for {missing} in {out_dir}")
+    if df is None:
+        df, _ = load_table(config)
+    folds = assign_gene_folds(df, n_folds)
+    check_folds(folds, out_dir)  # the table is the one the models were trained on
+    exact, by_id = routing(df, folds)
+
+    annotations = pl.scan_parquet(annotation_file)
+    routed = (
+        annotations.select("id", "region")
+        .collect()
+        .join(exact, on=["id", "region"], how="left", validate="1:1")
+        .join(by_id, on="id", how="left", validate="m:1")
+        .with_columns(
+            is_training_row=pl.col("fold").is_not_null(),
+            id_in_training_data=pl.col("id_fold").is_not_null(),
+            model=pl.when(pl.col("id_fold").is_not_null())
+            .then(pl.lit("fold") + pl.coalesce("fold", "id_fold").cast(pl.String))
+            .otherwise(pl.lit(FULL)),
+        )
+        .drop("fold", "id_fold")
+    )
+    logger.info(
+        "Routing %s: %s",
+        annotation_file,
+        dict(routed.group_by("model").len().sort("model").iter_rows()),
+    )
+
+    # one annotation subset per model, so each variant is scored exactly once
+    tmp_dir = Path(output).parent / f".{Path(output).stem}_tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    parts = []
+    for name in names:
+        keys = routed.filter(pl.col("model") == name).select("id", "region")
+        if keys.is_empty():
+            continue
+        subset = tmp_dir / f"{name}.parquet"
+        annotations.join(keys.lazy(), on=["id", "region"], how="semi").sink_parquet(
+            subset
+        )
+        parts.append(vep(config, subset, out_dir / name, "score"))
+        subset.unlink()
+    tmp_dir.rmdir()
+
+    scores = routed.join(
+        pl.concat(parts), on=["id", "region"], how="left", validate="1:1"
+    ).select("id", "region", "score", "model", "is_training_row", "id_in_training_data")
+    assert scores["score"].null_count() == 0
+    scores.write_parquet(output)
+    logger.info(
+        "Wrote %s: %d variants, %d by a held-out fold model",
+        output,
+        scores.height,
+        (scores["model"] != FULL).sum(),
+    )
+    return scores
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=REPO_DIR / "configs" / "genebass_sumstats.yaml",
+        help="config yaml, relative to the current directory "
+        "(default: configs/genebass_sumstats.yaml in the repo)",
+    )
+    parser.add_argument("--exp-dir", type=Path, default=EXP_DIR)
+    parser.add_argument("--name", default="crossfit", help="subdirectory of --exp-dir")
+    parser.add_argument("--n-folds", type=int, default=N_FOLDS)
+    parser.add_argument(
+        "--train",
+        default=None,
+        help="model to train: fold0..fold{n-1} or full, or its index in that list "
+        "(the slurm array task id)",
+    )
+    parser.add_argument("--score", action="store_true", help="score, once all are trained")
+    parser.add_argument(
+        "--apply",
+        type=Path,
+        default=None,
+        help="annotation parquet (id, region, raw annotations) to score, each variant "
+        "with a model that has not seen it; needs --output",
+    )
+    parser.add_argument("--output", type=Path, default=None)
+    parser.add_argument("--max-epochs", type=int, default=None)
+    parser.add_argument("--min-epochs", type=int, default=None)
+    args = parser.parse_args()
+    if sum([args.train is not None, args.score, args.apply is not None]) != 1:
+        parser.error("give exactly one of --train, --score and --apply")
+    if (args.apply is None) != (args.output is None):
+        parser.error("--apply and --output go together")
+
+    config = load_config(args.config, args.max_epochs, args.min_epochs)
+    out_dir = args.exp_dir / args.name
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.score:
+        score(config, out_dir, args.n_folds)
+        return
+    if args.apply is not None:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        apply_models(config, out_dir, args.n_folds, args.apply, args.output)
+        return
+    names = model_names(args.n_folds)
+    name = names[int(args.train)] if args.train.isdigit() else args.train
+    if name not in names:
+        parser.error(f"--train must be one of {names}")
+    train(config, out_dir, name, args.n_folds)
+
+
+if __name__ == "__main__":
+    main()
