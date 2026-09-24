@@ -242,7 +242,6 @@ def load_sumstats_table(config, anno_cols, sanity_check=False):
         SE=pl.col("SE") / pl.col("trait_sd"),
     )
     df = df.with_columns(w=1.0 / pl.col("SE") ** 2)
-
     # --- calibration anchor beta_{1,j} over high-confidence pLoF variants ------
     anchor = (
         df.filter(pl.col(kw["plof_col"]) == 1)

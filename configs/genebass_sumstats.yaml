@@ -102,6 +102,13 @@ rare_variant_annotations:
   - consequence_start_retained_variant
   - consequence_stop_retained_variant
   - consequence_synonymous_variant
+  # avi and cadd
+  - alphagenome_avi
+  - alphagenome_avi_is_na
+  - cadd_raw
+  - cadd_raw_is_na
+  - alphagenome_splicing
+  - alphagenome_splicing_is_na
 
 model:
   config:
