@@ -1,5 +1,114 @@
 files:
-   protein_gym: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/ukbbgym_hugging_face/proteingym_snv_annotated.parquet
-   clinvar: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/ukbbgym_hugging_face/clinvar_annotated.parquet
+  protein_gym: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/ukbbgym_hugging_face/proteingym_snv_annotated.parquet
+  clinvar: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/ukbbgym_hugging_face/clinvar_annotated.parquet
 
 benchmark_annotation_dir: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/benchmark_vars_v1
+
+variant_scores:
+  deeprvat:
+    deeprvat:
+      color: "Purple"
+      label: "DeepRVAT2 (sumstats)"
+
+  plof:
+    loftee_hc:
+      color: "#E31A1C" # Dark Red
+      label: "LOFTEE HC"
+    loftee2_relaxed:
+      color: "#E31A1C" # Dark Red
+      label: "LOFTEE2 relaxed"
+    loftee2_strict:
+      color: "#E31A1C" # Dark Red
+      label: "LOFTEE2 strict"
+
+  missense:
+    polyphen:
+      color: "#feb72d"
+      label: "PolyPhen2"
+    sift:
+      color: "#feb72d"
+      label: "SIFT"
+      direction: -1
+    polyphen_score:
+      color: "#feb72d"
+      label: "PolyPhen2"
+    sift_score:
+      color: "#feb72d"
+      label: "SIFT"
+      direction: -1
+    am_pathogenicity:
+      color: "#feb72d"
+      label: "AlphaMissense"
+    esm1v:
+      color: "#feb72d"
+      label: "ESM1v"
+      direction: -1
+    msa_pairformer_llr:
+      color: "#feb72d"
+      label: "MSA Pairformer"
+      direction: -1
+    cpt1_llr:
+      color: "#feb72d"
+      label: "CPT-1"
+    revel_score:
+      color: "#feb72d"
+      label: "REVEL"
+    clinpred_score:
+      color: "#feb72d"
+      label: "ClinPred"
+    bayes_del:
+      color: "#feb72d"
+      label: "BayesDel"
+    popeve:
+      color: "#feb72d"
+      label: "popEVE"
+      direction: -1
+
+  genetic_diversity:
+    cadd_raw:
+      color: "chocolate"
+      label: "CADD Raw"
+    alphagenome_avi:
+      color: "chocolate"
+      label: "AVI"
+
+  conservation:
+    gpn_score: 
+      color: "Teal"  # Vibrant Magenta/Pink-Purple
+      label: "GPN-MSA"
+      direction: -1
+    gpn-star-hg38-v100-200m: 
+      color: "Teal"  # Vibrant Magenta/Pink-Purple
+      label: "GPN-Star (V)"
+      direction: -1
+    gpn-star-hg38-m447-200m: 
+      color: "Teal"  # Vibrant Magenta/Pink-Purple
+      label: "GPN-Star (M)"
+      direction: -1
+    gpn-star-hg38-p243-200m: 
+      color: "Teal"  # Vibrant Magenta/Pink-Purple
+      label: "GPN-Star (P)"
+      direction: -1
+    verphylop: 
+      color: "Teal"  # Darkest Blue
+      label: "Vertebrate PhyloP"
+    mamphylop: 
+      color: "Teal"  # Teal
+      label: "Mammalian PhyloP"
+    priphylop:
+      color: "Teal"  # Darkest Purple
+      label: "Primate PhyloP"
+
+  splicing:
+    pangolin_score:
+      color: "#28A745"
+      label: "Pangolin"
+    delta_score:
+      color: "#28A745"
+      label: "SpliceAI"
+    absplice_dna_max:
+      color: "#28A745"
+      label: "AbSplice (max)"
+    alphagenome_splicing:
+      color: "#28A745"
+      label: "AlphaGenome Splicing"
