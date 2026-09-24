@@ -106,12 +106,50 @@ def make_batch_sumstats(df, genes, anno_cols, weighted_mask):
 
 
 
+def _fixed_val_split(df, val_genes_file):
+    """Val = the genes listed in `val_genes_file`, train = every other surviving gene.
+
+    The rank-based split moves whenever the set of surviving genes changes (e.g. with
+    `gene_pval_threshold`), so validation scores across data-prep settings are only
+    comparable on a pinned val set. Every listed gene has to survive the filters:
+    silently validating on a subset would defeat the point.
+    """
+    val_genes = Path(val_genes_file).read_text().split()
+    present = set(df.get_column("gene_id").unique().to_list())
+    missing = [g for g in val_genes if g not in present]
+    if missing:
+        raise ValueError(
+            f"{len(missing)} of {len(val_genes)} genes from {val_genes_file} do not "
+            f"survive the filters, e.g. {missing[:5]}"
+        )
+    val_set = set(val_genes)
+    return {
+        "train": sorted(present - val_set),
+        "val": val_genes,
+    }
+
+
 def prepare_data_sumstats(config, anno_cols, seed_gene_val_frac=0.3, sanity_check=False):
     """Build the train/val batches over the full annotation superset.
 
-    Returns ``(batch_dict, betas, standardize_dict, variant_df)``; as in the WES runner,
-    trials slice annotation columns out of the cached batches, so every trial of a sweep
-    sees exactly the same variants and genes.
+    Returns ``(batch_dict, betas, standardize_dict, variant_df, scales)``; as in the WES
+    runner, trials slice annotation columns out of the cached batches, so every trial of
+    a sweep sees exactly the same variants and genes.
+    """
+    df, scales = load_sumstats_table(config, anno_cols, sanity_check=sanity_check)
+    gene_dict = split_train_val_genes(df, config, seed_gene_val_frac)
+    batch_dict, betas, standardize_dict = make_batches_sumstats(
+        df, gene_dict, config, anno_cols
+    )
+    return batch_dict, betas, standardize_dict, df, scales
+
+
+def load_sumstats_table(config, anno_cols, sanity_check=False):
+    """The filtered per-variant training table, one trait per gene, with targets,
+    weights and the calibration anchor. Returns ``(df, scales)``.
+
+    This is everything `prepare_data_sumstats` does before the train/val split, so a
+    different split (e.g. the cross-fitting folds) sees exactly the same variants.
     """
     kw = config["sumstats"]
     sumstat_parquet = Path(config["sumstats_file"])
@@ -135,13 +173,26 @@ def prepare_data_sumstats(config, anno_cols, seed_gene_val_frac=0.3, sanity_chec
     if sanity_check:
         sumstats.join(annotations, on=["id", "region"], how="left", validate = "m:1").collect()
 
+    pval = pl.col(kw["gene_pval_col"])
+    gene_filter = pval <= kw["gene_pval_threshold"]
+    if kw.get("val_genes_file"):
+        # A pinned val set is exempt from the gene threshold, which then only selects
+        # training genes: otherwise a threshold stricter than the one the val genes were
+        # drawn at would drop some of them. Only a val gene's most significant trait is
+        # let through, the one the gene-trait pairing below picks anyway, so thresholds
+        # at least as loose as the reference see exactly the rows they saw before.
+        val_genes = Path(kw["val_genes_file"]).read_text().split()
+        gene_filter = gene_filter | (
+            pl.col("region").is_in(val_genes) & (pval == pval.min().over("region"))
+        )
+
     df = (
         sumstats
         .join(annotations, on = ['id', 'region'], how = 'inner')
         .select(keep)
         .filter(
             # (~pl.col("is_cross_gene_beta"))
-            (pl.col(kw['gene_pval_col']) <= kw["gene_pval_threshold"])
+            gene_filter
             & (pl.col(kw["variant_threshold_col"]).round() <= kw["variant_threshold"])
             # & (pl.col("AF") < kw["max_af"])
             & (pl.col(kw["se_col"]) > 0)
@@ -230,22 +281,34 @@ def prepare_data_sumstats(config, anno_cols, seed_gene_val_frac=0.3, sanity_chec
         df["gene_id"].n_unique(),
         int(df.group_by("gene_id").len()["len"].median()),
     )
+    return df, scales
 
-    # --- train/val split on genes (imported from the WES data loader) ----------
-    # `_split_seed_genes` splits along the p-value rank within each trait, so the sort
-    # has to be total -- `gene_id` breaks ties in pval_fdr.
-    seed_df = (
-        df.select("gene_id", "phenotype", "Pvalue")
-        .unique(maintain_order=True)
-        .sort("phenotype", "Pvalue", "gene_id")
-    )
-    gene_dict = _split_seed_genes(seed_df, seed_gene_val_frac)
+
+def split_train_val_genes(df, config, seed_gene_val_frac=0.3):
+    """Train/val split on genes (imported from the WES data loader)."""
+    kw = config["sumstats"]
+    if kw.get("val_genes_file"):
+        gene_dict = _fixed_val_split(df, kw["val_genes_file"])
+    else:
+        # `_split_seed_genes` splits along the p-value rank within each trait, so the
+        # sort has to be total -- `gene_id` breaks ties in pval_fdr.
+        seed_df = (
+            df.select("gene_id", "phenotype", "Pvalue")
+            .unique(maintain_order=True)
+            .sort("phenotype", "Pvalue", "gene_id")
+        )
+        gene_dict = _split_seed_genes(seed_df, seed_gene_val_frac)
     logger.info(
         "Split into %d train genes and %d val genes",
         len(gene_dict["train"]),
         len(gene_dict["val"]),
     )
+    return gene_dict
 
+
+def make_batches_sumstats(df, gene_dict, config, anno_cols):
+    """Train/val batches for a given gene split, annotations scaled with factors fitted
+    on the train batch. Returns ``(batch_dict, betas, standardize_dict)``."""
     batch_dict = {
         split: make_batch_sumstats(
             # the w_k are all the same (~1) for MAC =1. 
@@ -262,4 +325,38 @@ def prepare_data_sumstats(config, anno_cols, seed_gene_val_frac=0.3, sanity_chec
         batch_dict, standardize_dict = standardize_batches(batch_dict, anno_cols)
 
     betas = batch_dict["train"]["beta1"].clone()
-    return batch_dict, betas, standardize_dict, df, scales
+    return batch_dict, betas, standardize_dict
+
+
+def assign_gene_folds(df, n_folds):
+    """Deal the genes into `n_folds` cross-fitting folds.
+
+    The K-fold version of `_split_seed_genes`: within each trait, genes are ranked by
+    p-value and gene k of the ranking goes to fold k mod n_folds, so every fold spans the
+    whole significance range of every trait. Deterministic -- `gene_id` breaks ties.
+    """
+    return (
+        df.select("gene_id", "phenotype", "Pvalue")
+        .unique()
+        .sort("phenotype", "Pvalue", "gene_id")
+        .with_columns(
+            fold=(pl.int_range(pl.len()).over("phenotype") % n_folds).cast(pl.Int32)
+        )
+        .select("gene_id", "phenotype", "fold")
+    )
+
+
+def drop_heldout(df, heldout_genes):
+    """The table without the held-out genes, and without any row that shares a variant
+    id with them: a variant in two overlapping genes would otherwise be trained on
+    through the gene that is not held out."""
+    heldout_ids = df.filter(pl.col("gene_id").is_in(heldout_genes)).get_column("id")
+    rest = df.filter(~pl.col("gene_id").is_in(heldout_genes))
+    shared = rest.filter(pl.col("id").is_in(heldout_ids.implode()))
+    if shared.height:
+        logger.info(
+            "Dropping %d rows of %d genes that share a variant id with a held-out gene",
+            shared.height,
+            shared["gene_id"].n_unique(),
+        )
+    return rest.filter(~pl.col("id").is_in(heldout_ids.implode()))

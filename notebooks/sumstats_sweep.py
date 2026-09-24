@@ -50,19 +50,21 @@ REPEATS = ["rep0", "rep1", "rep2"]
 logger = logging.getLogger("sumstats_sweep")
 torch.set_float32_matmul_precision("medium")
 
+# current config set, minus loftee_hc (a group of its own so it can be swapped out)
+_CORE = [
+    "am_pathogenicity",
+    "consequence_frameshift_variant", "consequence_inframe_deletion",
+    "consequence_inframe_insertion", "consequence_missense_variant",
+    "consequence_protein_altering_variant", "consequence_splice_acceptor_variant",
+    "consequence_splice_donor_variant", "consequence_splice_region_variant",
+    "consequence_start_lost", "consequence_stop_gained", "consequence_stop_lost",
+    "pangolin_score",
+    "relative_cds_position", "variant_length",
+]
+
 # Bare features only: the NA flags are appended automatically.
 FEATURE_GROUPS = {
-    # current config set, minus loftee_hc (a group of its own so it can be swapped out)
-    "core": [
-        "am_pathogenicity",
-        "consequence_frameshift_variant", "consequence_inframe_deletion",
-        "consequence_inframe_insertion", "consequence_missense_variant",
-        "consequence_protein_altering_variant", "consequence_splice_acceptor_variant",
-        "consequence_splice_donor_variant", "consequence_splice_region_variant",
-        "consequence_start_lost", "consequence_stop_gained", "consequence_stop_lost",
-        "pangolin_score",
-        "relative_cds_position", "variant_length",
-    ],
+    "core": _CORE,
     "loftee_hc": ["loftee_hc"],
     "loftee_lc": ["loftee_lc"],
     "loftee2_relaxed": ["loftee2_relaxed"],
@@ -84,19 +86,36 @@ FEATURE_GROUPS = {
         "consequence_splice_donor_region_variant", "consequence_start_retained_variant",
         "consequence_stop_retained_variant", "consequence_synonymous_variant",
     ],
+    "alphagenome_splicing": ["alphagenome_splicing"],
+    # building block for replacing pangolin, not a candidate of its own
+    "core_minus_pangolin": [f for f in _CORE if f != "pangolin_score"],
 }
 
 # add-one-in on top of the baseline, plus loftee2 as a replacement for loftee_hc
 BASELINE = ["core", "loftee_hc"]
+HELPER_GROUPS = ["core_minus_pangolin"]
 FEATURE_GROUP_SETS = {"baseline": BASELINE}
 FEATURE_GROUP_SETS |= {
-    f"plus_{g}": BASELINE + [g] for g in FEATURE_GROUPS if g not in BASELINE
+    f"plus_{g}": BASELINE + [g]
+    for g in FEATURE_GROUPS
+    if g not in BASELINE and g not in HELPER_GROUPS
 }
+FEATURE_GROUP_SETS["swap_pangolin_for_alphagenome_splicing"] = [
+    "core_minus_pangolin", "loftee_hc", "alphagenome_splicing"
+]
 FEATURE_GROUP_SETS |= {
     f"swap_hc_for_{g}": ["core", g] for g in ["loftee2_relaxed", "loftee2_strict"]
 }
 FEATURE_GROUP_SETS["swap_hc_for_loftee2_both"] = ["core", "loftee2_relaxed", "loftee2_strict"]
-FEATURE_GROUP_SETS["all"] = list(FEATURE_GROUPS)
+FEATURE_GROUP_SETS["all"] = [g for g in FEATURE_GROUPS if g not in HELPER_GROUPS]
+
+# `all` minus AlphaGenome (avi and splicing) and CADD: the list in
+# configs/genebass_sumstats.yaml
+FEATURE_GROUP_SETS["all_minimal"] = [
+    g
+    for g in FEATURE_GROUP_SETS["all"]
+    if g not in ("alphagenome", "alphagenome_splicing", "cadd_raw")
+]
 
 
 def load_config(
@@ -123,16 +142,21 @@ def load_config(
     return config
 
 
-def create_sweep(config):
+def create_sweep(config, sets=None):
+    # a grid sweep cannot be extended once created, so sets added later go into a
+    # sweep of their own
+    unknown = [s for s in sets or [] if s not in FEATURE_GROUP_SETS]
+    if unknown:
+        raise KeyError(f"Unknown feature_group_sets: {unknown}")
     sweep = {
-        "name": "annotation_sweep",
+        "name": "annotation_sweep" if sets is None else "annotation_sweep_extra",
         "method": "grid",
         "metric": {
             "name": "best_val_" + config["model"]["config"]["metrics"]["objective"],
             "goal": "maximize",
         },
         "parameters": {
-            "feature_group_set": {"values": list(FEATURE_GROUP_SETS)},
+            "feature_group_set": {"values": sets or list(FEATURE_GROUP_SETS)},
             "repeat": {"values": REPEATS},
         },
     }
@@ -216,7 +240,7 @@ def main():
         "--sets",
         nargs="+",
         default=None,
-        help="feature_group_sets for the sequential loop; default: all",
+        help="feature_group_sets for the sequential loop or a new sweep; default: all",
     )
     parser.add_argument("--sweep-name", default="annotation_sweep")
     parser.add_argument(
@@ -234,7 +258,7 @@ def main():
         args.val_genes_file,
     )
     if args.create_sweep:
-        create_sweep(config)
+        create_sweep(config, args.sets)
         return
 
     sweep_dir = args.exp_dir / args.sweep_name

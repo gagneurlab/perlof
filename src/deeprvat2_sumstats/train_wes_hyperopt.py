@@ -139,8 +139,19 @@ def is_cuda_oom(err: BaseException) -> bool:
 # --------------------------------------------------------------------------
 # feature and architecture selection
 # --------------------------------------------------------------------------
+# Features whose NA flag is not named `<feature>_is_na`: both LOFTEE2 calls are
+# missing on the same variants and share one flag.
+SHARED_NA_FLAGS = {
+    "loftee2_relaxed": "loftee2_is_na",
+    "loftee2_strict": "loftee2_is_na",
+}
+
+
 def with_na_flags(features, available):
-    """Append ``<feature>_is_na`` right after each feature that has such a column.
+    """Append each feature's NA flag right after it, if the column exists.
+
+    The flag is ``<feature>_is_na`` unless ``SHARED_NA_FLAGS`` says otherwise; a flag
+    shared by several features is added once, after the first of them.
 
     Unconditional by design: every annotation that has an NA flag is always used
     together with it, so the flags can never fall out of sync with the features and
@@ -148,9 +159,10 @@ def with_na_flags(features, available):
     """
     out = []
     for feature in features:
-        out.append(feature)
-        na_flag = f"{feature}_is_na"
-        if na_flag in available and na_flag not in features:
+        if feature not in out:
+            out.append(feature)
+        na_flag = SHARED_NA_FLAGS.get(feature, f"{feature}_is_na")
+        if na_flag in available and na_flag not in features and na_flag not in out:
             out.append(na_flag)
     return out
 
@@ -497,6 +509,9 @@ def train_once(
                 "seed": seed,
                 "n_train_genes": len(batch_dict["train"]["genes"]),
                 "n_val_genes": len(batch_dict["val"]["genes"]),
+                # rows of the batch: variants for the sumstats data, samples for WES
+                "n_train_variants": batch_dict["train"].get("n_variants"),
+                "n_val_variants": batch_dict["val"].get("n_variants"),
                 "dropped_features": this_config.get("dropped_features", {}),
                 "standardize_annotations": bool(trial_standardize_dict),
                 "n_standardized": len(trial_standardize_dict or {}),
