@@ -41,12 +41,14 @@ annotation_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotati
 # different model.
 standardize_annotations: true
 
+# The annotation sweep's `all_minimal` set (notebooks/sumstats_sweep.py): `all` minus
+# AlphaGenome (avi, splicing) and CADD, in the sweep's column order. An explicit list
+# is used verbatim, so the NA flags are listed too; `loftee2_is_na` is shared by both
+# LOFTEE2 calls.
 rare_variant_annotations:
-  # --- base: AlphaMissense, LOFTEE, consequence terms ---------------------
+  # --- core: AlphaMissense, consequence terms, splicing, position ---------
   - am_pathogenicity
   - am_pathogenicity_is_na
-  - loftee_hc
-  # - loftee_hc_is_na
   - consequence_frameshift_variant
   - consequence_inframe_deletion
   - consequence_inframe_insertion
@@ -58,26 +60,48 @@ rare_variant_annotations:
   - consequence_start_lost
   - consequence_stop_gained
   - consequence_stop_lost
-  # --- missense effect predictors ----------------------------------------
-  # - esmscoremissense
-  # - esmscoremissense_is_na
-  - cpt1_llr
-  - cpt1_llr_is_na
-  # --- splicing ----------------------------------------------------------
-  - spliceai_delta_score
-  - spliceai_delta_score_is_na
-  # Drop these two for `helpful_minus_pangolin`, if stage A2 showed Pangolin to be
-  # redundant with SpliceAI. Nothing else changes.
-  # - pangolin_score
-  # - pangolin_score_is_na
-  # --- ensemble score ----------------------------------------------------
-  - cadd_raw
-  - cadd_raw_is_na
+  - pangolin_score
+  - pangolin_score_is_na
   - relative_cds_position
   - relative_cds_position_is_na
-  # - next_in_frame_relative
-  # - next_in_frame_relative_is_na
   - variant_length
+  - variant_length_is_na
+  # --- LOFTEE ------------------------------------------------------------
+  - loftee_hc
+  - loftee_lc
+  - loftee2_relaxed
+  - loftee2_is_na
+  - loftee2_strict
+  - next_in_frame_relative
+  - next_in_frame_relative_is_na
+  # --- conservation / language models -----------------------------------
+  - gpn_score
+  - gpn_score_is_na
+  - gpn-star-hg38-v100-200m
+  - gpn-star-hg38-v100-200m_is_na
+  - gpn-star-hg38-p243-200m
+  - gpn-star-hg38-p243-200m_is_na
+  - gpn-star-hg38-m447-200m
+  - gpn-star-hg38-m447-200m_is_na
+  # --- protein, indels, splicing ----------------------------------------
+  - blosum62
+  - blosum62_is_na
+  - is_indel
+  - is_insertion
+  - is_deletion
+  - ted_domain
+  - low_complexity_domain
+  - absplice2_max
+  - absplice2_max_is_na
+  - cpt1_llr
+  - cpt1_llr_is_na
+  # --- extra consequence terms ------------------------------------------
+  - consequence_coding_sequence_variant
+  - consequence_intron_variant
+  - consequence_splice_donor_region_variant
+  - consequence_start_retained_variant
+  - consequence_stop_retained_variant
+  - consequence_synonymous_variant
 
 model:
   config:
@@ -117,8 +141,8 @@ training:
     check_val_every_n_epoch: 1
     log_every_n_steps: 1
     # Production budget, not the shortened sweep one: a final model is trained long.
-    max_epochs: 900
-    min_epochs: 600
+    max_epochs: 2000
+    min_epochs: 1000
     # max_epochs: 30
     # min_epochs: 10
     precision: bf16-mixed # bf16-mixed #"precision": "32-true",
