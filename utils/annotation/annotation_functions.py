@@ -855,9 +855,12 @@ def merge_gpn_msa(variant_metadata_path, scores_gpn_msa_file, output_path):
 # ── Step 2g/2h: AlphaGenome AVI, GPN-Star ──────────────────────────────────
 # From utils/annotation/annotate_AGavi_GPNstar.ipynb. The tabix helpers are
 # ported from ukbbgym utils/annotations/add_more_annotations.py
-# (_find_tabix, _tabix_bin, _tabix_fetch_scores); the only changes are that the
-# directory for the temporary position files is a parameter instead of the
-# module-level WORK_DIR, and that the tabix binary can be passed in.
+# (_find_tabix, _tabix_bin, _tabix_fetch_scores). Changes: the directory for
+# the temporary position files is a parameter instead of the module-level
+# WORK_DIR; the tabix binary can be passed in; tabix reads merged regions
+# around the dataset's positions instead of streaming whole chromosomes under
+# a 600s timeout; and fetch failures raise instead of returning no rows (which
+# silently made whole chromosomes NA).
 
 
 def _find_tabix() -> str:
@@ -915,8 +918,8 @@ def _tabix_fetch_scores(
             header = header_line.lstrip("#").strip().split("\t")
             col_lower = [c.lower() for c in header]
     except Exception as e:
-        logger.warning(f"  {out_col}: failed to fetch header: {e}")
-        return pl.DataFrame(schema={"chrom": pl.Utf8, "pos": pl.Int64, "ref": pl.Utf8, "alt": pl.Utf8, out_col: pl.Float32})
+        # An empty frame here would silently make every variant NA downstream.
+        raise RuntimeError(f"{out_col}: failed to fetch header from {url}") from e
 
     # Fallback for headerless tabix files (CADD, GPN-MSA): standard VCF-like format
     if col_lower is None:
@@ -932,9 +935,6 @@ def _tabix_fetch_scores(
         positions = sorted(set(group["pos"].to_list()))
 
         # Write positions to a temp file for awk to use as a lookup set.
-        # We stream the full chromosome through tabix and filter with awk at
-        # C speed — this avoids random BGZF seeks (which are catastrophically
-        # slow on network filesystems for millions of query positions).
         pos_path = os.path.join(
             work_dir, f"_tabix_pos_{chrom_bare}_{os.getpid()}.txt"
         )
@@ -942,14 +942,39 @@ def _tabix_fetch_scores(
             for p in positions:
                 f.write(f"{p}\n")
 
+        # Merge positions into intervals (gap <= merge_gap) and let tabix read
+        # only those: a few thousand sequential reads instead of either one
+        # BGZF seek per position (catastrophically slow on network filesystems)
+        # or streaming the full chromosome (a whole-genome file took >600s for
+        # large chromosomes, which then silently came back all-NA).
+        # Regions file: CHR BEG END, 1-based inclusive, non-overlapping so no
+        # record is emitted twice.
+        merge_gap = 100_000
+        regions_path = os.path.join(
+            work_dir, f"_tabix_regions_{chrom_bare}_{os.getpid()}.txt"
+        )
+        n_regions = 0
+        with open(regions_path, "w") as f:
+            start = end = positions[0]
+            for p in positions[1:]:
+                if p - end > merge_gap:
+                    f.write(f"{chrom_query}\t{start}\t{end}\n")
+                    n_regions += 1
+                    start = p
+                end = p
+            f.write(f"{chrom_query}\t{start}\t{end}\n")
+            n_regions += 1
+
         logger.info(
-            f"  {out_col}: {chrom_val} — {len(positions):,} positions, streaming"
+            f"  {out_col}: {chrom_val} — {len(positions):,} positions in "
+            f"{n_regions:,} regions"
         )
         t_chrom = time.time()
+        tabix_proc = awk_proc = None
         try:
-            # tabix streams the full chromosome; awk keeps only matching positions
+            # tabix reads the merged regions; awk keeps only matching positions
             tabix_proc = subprocess.Popen(
-                [_tabix_bin(), url, f"{chrom_query}:1-999999999"],
+                [_tabix_bin(), "-R", regions_path, url],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
             )
@@ -964,13 +989,20 @@ def _tabix_fetch_scores(
                 stderr=subprocess.PIPE,
             )
             tabix_proc.stdout.close()  # let tabix get SIGPIPE if awk exits early
-            out_bytes, _ = awk_proc.communicate(timeout=600)
-            tabix_proc.wait(timeout=30)
+            # No timeout: a slow read must not turn a chromosome into NAs.
+            out_bytes, awk_err = awk_proc.communicate()
+            tabix_proc.wait()
 
-            if tabix_proc.returncode not in (0, None):
+            if tabix_proc.returncode != 0:
                 err = tabix_proc.stderr.read().decode(errors="replace").strip()
-                logger.warning(f"  tabix stream failed for {chrom_val}: {err[:300]}")
-                return None
+                raise RuntimeError(
+                    f"tabix failed for {chrom_val} (exit {tabix_proc.returncode}): {err[:300]}"
+                )
+            if awk_proc.returncode != 0:
+                raise RuntimeError(
+                    f"awk failed for {chrom_val} (exit {awk_proc.returncode}): "
+                    f"{awk_err.decode(errors='replace').strip()[:300]}"
+                )
 
             t_io = time.time() - t_chrom
             if not out_bytes:
@@ -1008,7 +1040,7 @@ def _tabix_fetch_scores(
                 next((c for c in reversed(df.columns) if c not in key_cols), None),
             )
             if score_col is None:
-                return None
+                raise RuntimeError(f"{out_col}: no score column in {df.columns}")
             df = (
                 df.with_columns(
                     pl.col("pos").cast(pl.Int64),
@@ -1022,14 +1054,17 @@ def _tabix_fetch_scores(
                 f"  {out_col}: {chrom_val} done ({len(df):,} hits, {t_io:.0f}s I/O + {t_total-t_io:.0f}s parse, {t_total:.0f}s total)"
             )
             return df
-        except Exception as e:
-            logger.warning(f"  tabix fetch failed for {chrom_val}: {e}")
-            return None
         finally:
-            try:
-                os.unlink(pos_path)
-            except OSError:
-                pass
+            # Failures propagate (fut.result() re-raises) so the rule fails
+            # instead of writing a score file with whole chromosomes missing.
+            for proc in (tabix_proc, awk_proc):
+                if proc is not None and proc.poll() is None:
+                    proc.kill()
+            for path in (pos_path, regions_path):
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
 
     groups = [(str(cv), g) for (cv,), g in variants.group_by(["chrom"])]
     logger.info(f"  {out_col}: dispatching {len(groups)} chromosomes in parallel ...")
