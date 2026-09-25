@@ -596,7 +596,8 @@ class DeepSet(lt.LightningModule):
                 continue
             # effect relative to the gene's pLoF effect: sign-aligned with the score
             # (as in training, where y_hat = score * beta1) and comparable across genes
-            y_rel = y_true / beta1[i]
+            # y_rel = y_true / beta1[i]
+            y_rel = y * beta1[j].sign()
             spearmans.append(_spearman(y_rel, y_pred))
             # genes with <= k variants would just return their mean effect
             if y_true.numel() > top_k:
