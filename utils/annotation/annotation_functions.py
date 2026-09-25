@@ -1210,6 +1210,133 @@ def prepare_gpn_star(vep_processed_path, gpn_star_dir, output_path, models=None)
     out.write_parquet(output_path)
 
 
+# ── Step 2j: NMDetective ───────────────────────────────────────────────────
+# Precomputed NMD efficiency predictions for every stop-gain SNV along the
+# longest transcript of each gene (github.com/Vejni/NMDetectiveAI,
+# manuscript/predictions, hg38). Higher = stronger NMD: single-exon genes and
+# last-exon PTCs score negative.
+
+_COMPLEMENT = {"A": "T", "C": "G", "G": "C", "T": "A"}
+
+
+def _read_nmdetective_bed(bed_path, out_col, tx2gene):
+    """Stop-gain SNVs from an NMDetective prediction BED.
+
+    Each row is a codon (chromStart/chromEnd span its 3 bases) with refCodon ->
+    mutCodon differing in exactly one base, written in transcript orientation.
+    Converts it to a genomic SNV (1-based pos, + strand ref/alt), maps the
+    transcript to its unversioned Ensembl gene id, and takes the max over
+    transcripts of the same gene (a few genes carry several).
+    Returns (chrom, pos, ref, alt, gene, out_col), chrom in "chr1" form.
+    """
+    bed = pl.read_csv(
+        bed_path,
+        separator="\t",
+        columns=[
+            "#chrom", "chromStart", "chromEnd", "strand",
+            "prediction", "transcriptId", "refCodon", "mutCodon",
+        ],
+    ).rename({"#chrom": "chrom"})
+
+    # Offset of the mutated base within the codon (transcript orientation)
+    minus = pl.col("strand") == "-"
+
+    def codon_base(codon):
+        base = (
+            pl.when(pl.col("k") == 0).then(pl.col(codon).str.slice(0, 1))
+            .when(pl.col("k") == 1).then(pl.col(codon).str.slice(1, 1))
+            .otherwise(pl.col(codon).str.slice(2, 1))
+        )
+        return pl.when(minus).then(base.replace(_COMPLEMENT)).otherwise(base)
+
+    snvs = (
+        bed.with_columns(
+            k=pl.when(pl.col("refCodon").str.slice(0, 1) != pl.col("mutCodon").str.slice(0, 1))
+            .then(0)
+            .when(pl.col("refCodon").str.slice(1, 1) != pl.col("mutCodon").str.slice(1, 1))
+            .then(1)
+            .otherwise(2))
+        .with_columns(
+            # + strand: codon base k sits at chromStart + k (0-based);
+            # - strand: the codon is reversed, base k sits at chromEnd - 1 - k
+            pos=pl.when(minus)
+            .then(pl.col("chromEnd") - pl.col("k"))
+            .otherwise(pl.col("chromStart") + pl.col("k") + 1)
+            .cast(pl.Int64),
+            ref=codon_base("refCodon"),
+            alt=codon_base("mutCodon"),
+            transcript_id=pl.col("transcriptId").str.split(".").list.first(),
+        )
+        .join(tx2gene, on="transcript_id", how="left")
+    )
+    n_unmapped = snvs.filter(pl.col("gene").is_null()).height
+    if n_unmapped:
+        logger.warning(
+            f"{out_col}: {n_unmapped:,} of {snvs.height:,} predictions have a "
+            "transcript absent from the GTF, dropped"
+        )
+    return (
+        snvs.drop_nulls("gene")
+        .group_by(["chrom", "pos", "ref", "alt", "gene"])
+        .agg(pl.col("prediction").max().alias(out_col))
+    )
+
+
+def prepare_nmdetective(vep_processed_path, gtf_path, bed_files, output_path):
+    """NMDetective predictions for the dataset's stop-gain SNVs, per gene.
+
+    bed_files: {output column: prediction BED}, e.g. nmdetective_ai ->
+    NMDetectiveAI_stopgain_predictions.bed.gz. Transcripts are mapped to genes
+    through the GTF; predictions attach to (id, gene) of the VEP output, so a
+    variant in overlapping genes only gets the score of the matching gene.
+    Writes (id, gene, <col>, ...) for variants with at least one score.
+    """
+    logger.info(f"NMDetective: mapping transcripts to genes from {gtf_path}")
+    tx2gene = (
+        pl.from_pandas(pr.read_gtf(gtf_path, as_df=True))
+        .filter(pl.col("Feature") == "transcript")
+        .select(
+            transcript_id=pl.col("transcript_id").str.split(".").list.first(),
+            gene=pl.col("gene_id").str.split(".").list.first(),
+        )
+        .unique(subset="transcript_id")
+    )
+
+    chrom = pl.col("chrom").cast(pl.Utf8)
+    variants = (
+        pl.scan_parquet(vep_processed_path)
+        .select(["id", "gene", "chrom", "pos", "ref", "alt"])
+        .filter((pl.col("ref").str.len_chars() == 1) & (pl.col("alt").str.len_chars() == 1))
+        .unique(subset=["id", "gene"])
+        .with_columns(
+            pl.when(chrom.str.starts_with("chr")).then(chrom)
+            .otherwise(pl.lit("chr") + chrom)
+            .alias("chrom"),
+            pl.col("pos").cast(pl.Int64),
+        )
+    )
+
+    out = None
+    for out_col, bed_path in bed_files.items():
+        logger.info(f"NMDetective: {out_col} from {bed_path}")
+        scores = (
+            variants.join(
+                _read_nmdetective_bed(bed_path, out_col, tx2gene).lazy(),
+                on=["chrom", "pos", "ref", "alt", "gene"],
+                how="inner",
+            )
+            .select(["id", "gene", out_col])
+            .collect(engine="streaming")
+        )
+        logger.info(f"{out_col}: scores for {scores.height:,} variant-gene pairs")
+        out = scores if out is None else out.join(
+            scores, on=["id", "gene"], how="full", coalesce=True
+        )
+
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    out.write_parquet(output_path)
+
+
 # ── Step 2c: AbExp ─────────────────────────────────────────────────────────
 
 
@@ -1644,11 +1771,12 @@ def merge_all_pre_cadd(
     alphagenome_avi_path=None,
     gpn_star_path=None,
     alphagenome_splicing_path=None,
+    nmdetective_path=None,
 ):
     """
     Merge external scores (except CADD) into the main annotation table:
       AlphaMissense, AbSplice2, GPN-MSA, AbExp, PromoterAI, PrimateAI3D,
-      protein domains (MobiDB/TED/LC), CPT-1, ENCODE, LOFTEE-2.
+      protein domains (MobiDB/TED/LC), CPT-1, ENCODE, LOFTEE-2, NMDetective.
     Every score is optional: a source whose path is None is skipped, and its
     columns are then absent from the output (fill_nulls warns and drops them).
     Writes to output_path (the pre-CADD intermediate).
@@ -1932,6 +2060,15 @@ def merge_all_pre_cadd(
         )
     else:
         logger.info("Skipping LOFTEE-2 (disabled)")
+
+    # ── NMDetective ───────────────────────────────────────────────────────
+    # Stop-gain SNVs only; everything else stays null (fill_nulls adds _is_na).
+    if nmdetective_path is not None:
+        logger.info("Merging NMDetective predictions")
+        nmd = pl.scan_parquet(nmdetective_path)
+        annos = annos.join(nmd, on=["id", "gene"], how="left", validate="m:1")
+    else:
+        logger.info("Skipping NMDetective (disabled)")
 
     logger.info(f"Writing pre-CADD annotations to {output_path}")
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)

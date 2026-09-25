@@ -34,6 +34,7 @@ tools:
   # - promoter_ai
   # - pai3
   - loftee2
+  - nmdetective
   # - cadd
 
 
@@ -63,6 +64,8 @@ annotation_columns:
   - loftee2_relaxed
   - loftee2_strict
   - loftee2_is_na
+  - nmdetective_ai
+  - nmdetective_bplus
   - relative_cds_position
   - next_in_frame_relative
   - spliceai_delta_score

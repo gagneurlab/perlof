@@ -21,6 +21,7 @@ DAG overview:
   step2_absplice2      step2_gpn_star       step2_encode  step2_cpt1
                        step2_alphagenome_avi
                        step2_alphagenome_splicing
+                       step2_nmdetective
            └────────────────────┴───────────────────┘
                                │
                      step3_merge_all_pre_cadd
@@ -60,7 +61,8 @@ VEP_CFG        = config.get("vep", {})
 ALL_TOOLS = [
     "alphamissense", "absplice2", "gpn_msa", "gpn_star", "alphagenome_avi",
     "alphagenome_splicing", "abexp",
-    "protein_domains", "encode", "cpt1", "promoter_ai", "pai3", "loftee2", "cadd",
+    "protein_domains", "encode", "cpt1", "promoter_ai", "pai3", "loftee2",
+    "nmdetective", "cadd",
 ]
 _enabled_tools = config.get("tools")
 if not isinstance(_enabled_tools, list):
@@ -88,6 +90,7 @@ PRE_CADD_SOURCES = {
     "protein_domains": ("protein_domains_path", f"{TMP_DIR}/protein_domain_annotations.parquet"),
     "cpt1":            ("cpt1_path",            f"{TMP_DIR}/cpt1_scores.parquet"),
     "encode":          ("encode_path",          f"{TMP_DIR}/encode_annotations.parquet"),
+    "nmdetective":     ("nmdetective_path",     f"{TMP_DIR}/nmdetective_scores.parquet"),
     # reference files consumed directly (no pre-processing rule)
     "promoter_ai":     ("promoter_ai_file",     IN["promoter_ai_file"]),
     "pai3":            ("pai3_file",            IN["pai3_file"]),
@@ -437,6 +440,29 @@ rule step2_alphagenome_splicing:
             output_path        = output[0],
             tabix_bin          = params.tabix_bin,
             work_dir           = params.work_dir,
+        )
+
+
+# ── Step 2j: NMDetective ──────────────────────────────────────────────────
+# Precomputed NMD efficiency of stop-gain SNVs (NMDetective-AI and the
+# rule-based NMDetective-B+), matched per gene via the GTF transcript ids.
+
+rule step2_nmdetective:
+    input:
+        vep = f"{TMP_DIR}/vep_processed.parquet",
+        gtf = IN["gtf_path"],
+        beds = list(IN["nmdetective_files"].values()),
+    output:
+        f"{TMP_DIR}/nmdetective_scores.parquet"
+    resources:
+        mem_mb = lambda wildcards, attempt: 64_000 * (attempt + 1)
+    run:
+        from annotation_functions import prepare_nmdetective
+        prepare_nmdetective(
+            vep_processed_path = input.vep,
+            gtf_path           = input.gtf,
+            bed_files          = IN["nmdetective_files"],
+            output_path        = output[0],
         )
 
 

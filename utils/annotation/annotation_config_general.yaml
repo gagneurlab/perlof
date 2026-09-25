@@ -23,6 +23,7 @@ tools:
   - promoter_ai
   - pai3
   - loftee2
+  - nmdetective
   - cadd
 
 vep:
@@ -61,6 +62,11 @@ input_files:
   cadd_file: ${PERLOF_DATA}/raw/cadd/v1.7/GRCh38/whole_genome_SNVs.parquet
   pai3_file: ${PERLOF_DATA}/databases/PrimateAI-3D/primate_ai_3d_scores.parquet
   loftee2_file: ${PERLOF_DATA}/raw/loftee2/loftee2_scores.tsv
+  # NMDetective stop-gain predictions (hg38), output column -> BED from
+  # https://github.com/Vejni/NMDetectiveAI/tree/main/manuscript/predictions
+  nmdetective_files:
+    nmdetective_ai: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/nmdetective/NMDetectiveAI_stopgain_predictions.bed.gz
+    nmdetective_bplus: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/nmdetective/NMDetectiveBPlus_stopgain_predictions.bed.gz
   # uniprot_idmap_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/HUMAN_9606_idmapping.dat.gz
   # Protein domain annotation files
   ginfo_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/genes_info_biomart.parquet
@@ -239,6 +245,12 @@ annotation_specs:
     - 0.129 #median across cadd precomputed, missing for almost no variant
   cpt1_llr:
     - 0
+  # NMDetective: -log2(mutant / wild-type allele expression), rescaled so that
+  # -0.5 = complete NMD escape and +0.5 = full NMD (paper, not strictly bounded:
+  nmdetective_ai:
+    - -0.5
+  nmdetective_bplus:
+    - -0.5
   blosum62:
     - 0
   # domain:
