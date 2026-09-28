@@ -27,7 +27,32 @@ def _trait_scale(df, enabled):
     )
 
 
-def make_batch_sumstats(df, genes, anno_cols, weighted_mask):
+def train_mask(weight, gene_idx, n_genes, normalize_per_gene=True):
+    """[V, G] float mask of the train batch, one non-zero per variant.
+
+    `DeepSet.training_step` computes `sum(mask * err^2) / sum(mask)`, so the mask is
+    the loss weighting:
+
+    * normalize_per_gene (the tex objective): `w_k / W_j`, W_j = sum of the gene's
+      w_k. `mask.sum()` is n_genes, i.e. every gene counts equally, whatever its
+      number of variants.
+    * otherwise `w_k`: the loss is the IVW mean over all train variants, so a gene
+      counts in proportion to W_j (~ its variant count, the w_k being ~1 at MAC 1).
+    """
+    n_variants = weight.shape[0]
+    rows = torch.arange(n_variants, dtype=torch.long)
+    values = weight
+    if normalize_per_gene:
+        total_w = torch.zeros(n_genes, dtype=torch.float32).index_add_(
+            0, gene_idx, weight
+        )
+        values = weight / total_w[gene_idx]
+    mask = torch.zeros(n_variants, n_genes, dtype=torch.float32)
+    mask[rows, gene_idx] = values
+    return mask
+
+
+def make_batch_sumstats(df, genes, anno_cols, weighted_mask, normalize_per_gene=True):
     """One full batch in the layout the stock `DeepSet` expects: one pseudo-sample per
     variant.
 
@@ -40,7 +65,8 @@ def make_batch_sumstats(df, genes, anno_cols, weighted_mask):
     `weighted_mask` selects which of the two mask roles this batch plays:
 
     * True (train): float mask holding `w_k / W_j`, which turns `DeepSet.training_step`'s
-      `masked.sum() / mask.sum()` into exactly the tex objective.
+      `masked.sum() / mask.sum()` into exactly the tex objective; `w_k` alone with
+      `normalize_per_gene=False` (see `train_mask`).
     * False (val): boolean mask, because `on_validation_epoch_end` indexes with it.
     """
     sub = df.filter(pl.col("gene_id").is_in(genes)).sort("gene_id", "id")
@@ -68,12 +94,7 @@ def make_batch_sumstats(df, genes, anno_cols, weighted_mask):
     phenotypes[rows, gene_idx] = target
 
     if weighted_mask:
-        # W_j = sum of w_k over the gene's variants; mask.sum() is then exactly n_genes
-        total_w = torch.zeros(n_genes, dtype=torch.float32).index_add_(
-            0, gene_idx, weight
-        )
-        phenotype_mask = torch.zeros(n_variants, n_genes, dtype=torch.float32)
-        phenotype_mask[rows, gene_idx] = weight / total_w[gene_idx]
+        phenotype_mask = train_mask(weight, gene_idx, n_genes, normalize_per_gene)
     else:
         phenotype_mask = torch.zeros(n_variants, n_genes, dtype=torch.bool)
         phenotype_mask[rows, gene_idx] = True
@@ -314,7 +335,8 @@ def make_batches_sumstats(df, gene_dict, config, anno_cols):
             # but the weighting also normalizes for gene length (--> w_k / W_j) 
             # where W_j = sum_k w_k over the gene's variants so if w_k = 1 for all variants, 
             # then W_j = n_variants for that gene.
-            df, genes, anno_cols, weighted_mask= (split == "train") 
+            df, genes, anno_cols, weighted_mask= (split == "train"),
+            normalize_per_gene=config["sumstats"].get("normalize_per_gene", True),
         )
         for split, genes in gene_dict.items()
     }
