@@ -24,6 +24,7 @@ tools:
   - pai3
   - loftee2
   - nmdetective
+  - genebayes_shet
   - cadd
 
 vep:
@@ -67,6 +68,8 @@ input_files:
   nmdetective_files:
     nmdetective_ai: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/nmdetective/NMDetectiveAI_stopgain_predictions.bed.gz
     nmdetective_bplus: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/nmdetective/NMDetectiveBPlus_stopgain_predictions.bed.gz
+  # GeneBayes per-gene s_het estimates (Zeng et al. 2024), see README.md
+  genebayes_shet_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/genebayes/s_het_estimates.genebayes.tsv
   # uniprot_idmap_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/HUMAN_9606_idmapping.dat.gz
   # Protein domain annotation files
   ginfo_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/genes_info_biomart.parquet
@@ -125,8 +128,7 @@ annotation_specs:
     - 0 # will anyways not be missing
   gpn_score: #median across all precomputed scores
     - -1.41
-  # AlphaGenome AVI / GPN-Star: fill with the benign end of the column's own
-  # range, as annotate_AGavi_GPNstar.ipynb does ("min" / "max" over non-nulls)
+  # AlphaGenome AVI / GPN-Star: median
   alphagenome_avi:
     - 0.0009
   alphagenome_splicing:
@@ -253,6 +255,19 @@ annotation_specs:
     - -0.5
   blosum62:
     - 0
+  # GeneBayes s_het (per gene): median over the 19,071 genes with an estimate
+  shet_post_mean:
+    - 0.00899
+  shet_post_lower_95:
+    - 0.00135
+  shet_post_upper_95:
+    - 0.0218
+  shet_log10_post_mean:
+    - -2.046
+  shet_log10_post_lower_95:
+    - -2.869
+  shet_log10_post_upper_95:
+    - -1.662
   # domain:
   #   - 0
   # ensembleregulatoryfeature:

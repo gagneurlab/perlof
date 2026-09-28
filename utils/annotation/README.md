@@ -61,3 +61,42 @@ strictly bounded:
 | `nmdetective_ai`    | -1.04 | 0.25   | 1.14 |
 | `nmdetective_bplus` | -0.50 | 0.51   | 0.53 |
 
+
+## GeneBayes s_het (`genebayes_shet` tool)
+
+Per-gene selection against heterozygous LoF variants (s_het), estimated with
+GeneBayes from gnomAD LoF counts plus gene features.
+
+- Paper: Zeng et al. 2024 Nat Genet, <https://doi.org/10.1038/s41588-024-01820-9>
+- Code: <https://github.com/tkzeng/GeneBayes>
+- Files: <https://doi.org/10.5281/zenodo.7939767> (latest version: record 10403680)
+
+### Download
+
+```bash
+DEST=${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/genebayes
+mkdir -p $DEST
+curl -fsSL --retry 5 -o $DEST/s_het_estimates.genebayes.tsv \
+    https://zenodo.org/api/records/10403680/files/s_het_estimates.genebayes.tsv/content
+```
+
+
+### Format and scores
+
+One row per gene (19,071 genes, unversioned Ensembl ids in `ensg`):
+
+```
+ensg             hgnc        chrom obs_lof exp_lof prior_mean post_mean   post_lower_95 post_upper_95
+ENSG00000198488  HGNC:24141  chr11 12      8.9777  0.00199673 6.46629e-05 7.16256e-06   0.000178049
+```
+
+The merge in `merge_all_pre_cadd` joins on `gene`, so every variant of a
+gene gets the same value. `post_mean` is the s_het estimate; the CI
+columns show how uncertain it is (wide for short genes with few expected
+LoFs).
+
+| column          | min     | median  | max   |
+|-----------------|---------|---------|-------|
+| `post_mean`     | 6.5e-05 | 0.0090  | 0.88  |
+| `post_lower_95` | 9.7e-15 | 0.0014  | 0.57  |
+| `post_upper_95` | 1.8e-04 | 0.0218  | 1     |

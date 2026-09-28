@@ -22,6 +22,8 @@ DAG overview:
                        step2_alphagenome_avi
                        step2_alphagenome_splicing
                        step2_nmdetective
+                       (+ promoter_ai, pai3, loftee2, genebayes_shet:
+                          reference files read directly in step 3)
            └────────────────────┴───────────────────┘
                                │
                      step3_merge_all_pre_cadd
@@ -62,7 +64,7 @@ ALL_TOOLS = [
     "alphamissense", "absplice2", "gpn_msa", "gpn_star", "alphagenome_avi",
     "alphagenome_splicing", "abexp",
     "protein_domains", "encode", "cpt1", "promoter_ai", "pai3", "loftee2",
-    "nmdetective", "cadd",
+    "nmdetective", "genebayes_shet", "cadd",
 ]
 _enabled_tools = config.get("tools")
 if not isinstance(_enabled_tools, list):
@@ -95,6 +97,7 @@ PRE_CADD_SOURCES = {
     "promoter_ai":     ("promoter_ai_file",     IN["promoter_ai_file"]),
     "pai3":            ("pai3_file",            IN["pai3_file"]),
     "loftee2":         ("loftee2_file",         IN["loftee2_file"]),
+    "genebayes_shet":  ("genebayes_shet_file",  IN["genebayes_shet_file"]),
 }
 
 

@@ -35,6 +35,7 @@ tools:
   # - pai3
   - loftee2
   - nmdetective
+  - genebayes_shet
   # - cadd
 
 
@@ -66,6 +67,12 @@ annotation_columns:
   - loftee2_is_na
   - nmdetective_ai
   - nmdetective_bplus
+  - shet_post_mean
+  - shet_post_lower_95
+  - shet_post_upper_95
+  - shet_log10_post_mean
+  - shet_log10_post_lower_95
+  - shet_log10_post_upper_95
   - relative_cds_position
   - next_in_frame_relative
   - spliceai_delta_score

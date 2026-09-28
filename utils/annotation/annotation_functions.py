@@ -1772,11 +1772,13 @@ def merge_all_pre_cadd(
     gpn_star_path=None,
     alphagenome_splicing_path=None,
     nmdetective_path=None,
+    genebayes_shet_file=None,
 ):
     """
     Merge external scores (except CADD) into the main annotation table:
       AlphaMissense, AbSplice2, GPN-MSA, AbExp, PromoterAI, PrimateAI3D,
-      protein domains (MobiDB/TED/LC), CPT-1, ENCODE, LOFTEE-2, NMDetective.
+      protein domains (MobiDB/TED/LC), CPT-1, ENCODE, LOFTEE-2, NMDetective,
+      GeneBayes s_het.
     Every score is optional: a source whose path is None is skipped, and its
     columns are then absent from the output (fill_nulls warns and drops them).
     Writes to output_path (the pre-CADD intermediate).
@@ -2069,6 +2071,30 @@ def merge_all_pre_cadd(
         annos = annos.join(nmd, on=["id", "gene"], how="left", validate="m:1")
     else:
         logger.info("Skipping NMDetective (disabled)")
+
+    # ── GeneBayes s_het ───────────────────────────────────────────────────
+    # Per-gene constraint (Zeng et al. 2024 Nat Genet): posterior mean and
+    # 95% CI of s_het, constant across all variants of a gene. s_het spans
+    # ~1e-5..1, so log10 copies are added too. Genes without an estimate
+    # stay null (fill_nulls adds _is_na).
+    if genebayes_shet_file is not None:
+        logger.info(f"Merging GeneBayes s_het from {genebayes_shet_file}")
+        shet_cols = ["post_mean", "post_lower_95", "post_upper_95"]
+        shet = (
+            pl.read_csv(
+                genebayes_shet_file,
+                separator="\t",
+                columns=["ensg"] + shet_cols,
+            )
+            .select(
+                pl.col("ensg").str.split(".").list.first().alias("gene"),
+                *[pl.col(c).alias(f"shet_{c}") for c in shet_cols],
+                *[pl.col(c).log10().alias(f"shet_log10_{c}") for c in shet_cols],
+            )
+        )
+        annos = annos.join(shet.lazy(), on="gene", how="left", validate="m:1")
+    else:
+        logger.info("Skipping GeneBayes s_het (disabled)")
 
     logger.info(f"Writing pre-CADD annotations to {output_path}")
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
