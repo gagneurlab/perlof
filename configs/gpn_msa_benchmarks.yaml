@@ -1,0 +1,47 @@
+# GPN-MSA (Benegas et al., Nat. Biotechnol. 2025) Fig. 2 and GPN-Star (Ye, Benegas et al.,
+# Nature 2026) Figs. 2 and 4 benchmarks.
+# Run order: benchmarks/gpn_msa/README.md
+
+# Hugging Face variant sets, DepMap and gnomAD constraint (benchmarks/gpn_msa/download.py)
+data_dir: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/gpn_msa
+
+# ids are chrom:pos:ref:alt with this prefix on chrom, as the annotation pipeline writes them
+chrom_prefix: chr
+
+# Annotation pipeline run on the union of all benchmark variant sets
+# (benchmarks/gpn_msa/prepare_variants.py writes variant_metadata.parquet and the run config)
+annotation_dir: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/benchmark_vars_gpn_star
+
+# DeepRVAT versions: score column (as in configs/benchmarks.yaml) -> crossfit experiment
+deeprvat_models:
+  deeprvat: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/hyperopted_all_annos_sig_genes_cv
+  deeprvat_non_comm: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/hyperopted_all_annos_with_avi_cadd_sig_genes_cv
+
+depmap:
+  # every possible SNV of the labelled DepMap genes (benchmarks/gpn_msa/depmap_variants.py)
+  annotation_dir: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/depmap_snvs
+  # which SNVs of each gene's canonical transcript to enumerate (counts for the 4,734
+  # labelled genes, from `depmap_variants.py --dry-run` on GENCODE v40):
+  #   all         - the whole transcript span, as in the paper: 970M SNVs
+  #   exon_splice - exons +/- 2 bp, the paper's group 1 only:  52M
+  #   cds_splice  - coding exons +/- 2 bp:                    25M
+  region: cds_splice
+  # same reference as the annotation pipeline (utils/annotation/annotation_config_general.yaml)
+  fasta_path: ${PERLOF_DATA}/genomes/Gencode/Gencode_human/release_40/GRCh38.primary_assembly.genome.fa
+  gtf_path: ${PERLOF_DATA}/genomes/Gencode/Gencode_human/release_40/gencode.v40.annotation.gtf.gz
+
+downloads:
+  # DepMap Public 23Q4 (doi:10.25452/figshare.plus.24667905.v2)
+  CRISPRGeneDependency.csv: https://ndownloader.figshare.com/files/43346574
+  gnomad.v2.1.1.lof_metrics.by_gene.txt.bgz: https://storage.googleapis.com/gcp-public-data--gnomad/release/2.1.1/constraint/gnomad.v2.1.1.lof_metrics.by_gene.txt.bgz
+  # Hugging Face dataset repos, downloaded whole into <data_dir>/<name>/
+  hf_datasets:
+    - songlab/clinvar
+    - songlab/clinvar_vs_benign
+    - songlab/cosmic
+    - songlab/omim
+    - songlab/omim_traitgym
+    - songlab/ukb_finemapped_coding
+    - songlab/ukb_finemapped_nc_traitgym
+    - songlab/gnomad_balanced
+    - songlab/gpn-msa-hg38-gene-essentiality-scores
