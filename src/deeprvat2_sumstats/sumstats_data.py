@@ -194,6 +194,22 @@ def load_sumstats_table(config, anno_cols, sanity_check=False):
     if sanity_check:
         sumstats.join(annotations, on=["id", "region"], how="left", validate = "m:1").collect()
 
+    # Allele-count window, on the rounded `variant_threshold_col`. The reference window
+    # (<= variant_threshold) defines the val rows and the pLoF anchor. With
+    # `train_variant_range: [lo, hi]` the train genes are trained on the rows in
+    # [lo, hi] instead, so the val set and the anchors stay those of the reference.
+    ac = pl.col(kw["variant_threshold_col"]).round()
+    train_range = kw.get("train_variant_range")
+    max_ac = kw["variant_threshold"]
+    if train_range is not None:
+        if not kw.get("val_genes_file"):
+            raise ValueError(
+                "train_variant_range needs a pinned val set (val_genes_file): the "
+                "rank-based split would move with the training rows"
+            )
+        lo, hi = train_range
+        max_ac = max(max_ac, hi)
+
     pval = pl.col(kw["gene_pval_col"])
     gene_filter = pval <= kw["gene_pval_threshold"]
     if kw.get("val_genes_file"):
@@ -214,12 +230,13 @@ def load_sumstats_table(config, anno_cols, sanity_check=False):
         .filter(
             # (~pl.col("is_cross_gene_beta"))
             gene_filter
-            & (pl.col(kw["variant_threshold_col"]).round() <= kw["variant_threshold"])
+            & (ac <= max_ac)
             # & (pl.col("AF") < kw["max_af"])
             & (pl.col(kw["se_col"]) > 0)
             & pl.col(kw["target_col"]).is_not_null()
             & pl.col(kw["target_col"]).is_finite()
         )
+        .with_columns(is_reference=ac <= kw["variant_threshold"])
         .collect()
     )
     print(len(df), "variants after filtering")
@@ -264,8 +281,10 @@ def load_sumstats_table(config, anno_cols, sanity_check=False):
     )
     df = df.with_columns(w=1.0 / pl.col("SE") ** 2)
     # --- calibration anchor beta_{1,j} over high-confidence pLoF variants ------
+    # always from the reference window: a train AC range changes the targets only,
+    # not what "a pLoF effect" means for a gene
     anchor = (
-        df.filter(pl.col(kw["plof_col"]) == 1)
+        df.filter((pl.col(kw["plof_col"]) == 1) & pl.col("is_reference"))
         .group_by("gene_id")
         .agg(
             ((pl.col("w") * pl.col("beta")).sum() / pl.col("w").sum()).alias("beta1"),
@@ -286,6 +305,20 @@ def load_sumstats_table(config, anno_cols, sanity_check=False):
         kw["min_abs_beta1"],
     )
     df = df.join(anchor, on="gene_id", how="inner")
+
+    if train_range is not None:
+        val_genes = Path(kw["val_genes_file"]).read_text().split()
+        df = df.filter(
+            pl.when(pl.col("gene_id").is_in(val_genes))
+            .then(pl.col("is_reference"))
+            .otherwise((ac >= lo) & (ac <= hi))
+        )
+        logger.info(
+            "Train rows from %s in [%d, %d], val rows from %s <= %s",
+            kw["variant_threshold_col"], lo, hi,
+            kw["variant_threshold_col"], kw["variant_threshold"],
+        )
+    df = df.drop("is_reference")
 
     # --- genes with too few variants carry no within-gene signal ---------------
     big_enough = (

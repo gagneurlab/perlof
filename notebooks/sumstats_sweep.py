@@ -21,6 +21,9 @@ Three ways to run it:
     python sumstats_sweep.py --prepare-only --sweep-name val_reference   # writes val_genes.txt
     sbatch --array=0-5 pval_threshold_sweep.sbatch
 
+    # 5. train allele-count window scan, same pinned val set (one job per window)
+    sbatch --array=0-9 ac_bin_sweep.sbatch
+
 Architecture sweep (`--arch-stage`), on the `production` feature set only. The
 `dim9_l5` default was inherited from the WES stage-B sweep and never checked here.
 
@@ -225,6 +228,7 @@ def load_config(
     min_epochs=None,
     gene_pval_threshold=None,
     val_genes_file=None,
+    train_ac_range=None,
 ):
     with open(config_path, "rb") as f:
         config = yaml.safe_load(f)
@@ -240,6 +244,8 @@ def load_config(
         config["sumstats"]["gene_pval_threshold"] = gene_pval_threshold
     if val_genes_file is not None:
         config["sumstats"]["val_genes_file"] = str(val_genes_file)
+    if train_ac_range is not None:
+        config["sumstats"]["train_variant_range"] = list(train_ac_range)
     return config
 
 
@@ -343,6 +349,16 @@ def main():
         "rank-based split",
     )
     parser.add_argument(
+        "--train-ac-range",
+        type=int,
+        nargs=2,
+        metavar=("LO", "HI"),
+        default=None,
+        help="train genes on the variants with rounded AC_proxy in [LO, HI]; the val "
+        "rows and the pLoF anchors stay AC <= variant_threshold. Needs "
+        "--val-genes-file; trials are then named and stored under ac<LO>to<HI>",
+    )
+    parser.add_argument(
         "--sets",
         nargs="+",
         default=None,
@@ -378,6 +394,7 @@ def main():
         args.min_epochs,
         args.gene_pval_threshold,
         args.val_genes_file,
+        args.train_ac_range,
     )
     sets = args.sets
     presets = [None]
@@ -398,10 +415,14 @@ def main():
         "annotation_sweep" if args.arch_stage is None else "arch_sweep"
     )
     sweep_dir = args.exp_dir / sweep_name
-    tag = None
+    # the train set (and so the annotation scaling) differs per threshold / AC range
+    tags = []
     if args.gene_pval_threshold is not None:
-        # the train set (and so the annotation scaling) differs per threshold
-        tag = f"pval{args.gene_pval_threshold:g}"
+        tags.append(f"pval{args.gene_pval_threshold:g}")
+    if args.train_ac_range is not None:
+        tags.append("ac{}to{}".format(*args.train_ac_range))
+    tag = "_".join(tags) or None
+    if tag is not None:
         sweep_dir = sweep_dir / tag
     sweep_dir.mkdir(parents=True, exist_ok=True)
     trial_kwargs = prepare(config, sweep_dir)
