@@ -1974,19 +1974,16 @@ def merge_all_pre_cadd(
             .collect()
         )
 
-        domain_annos = (
-            annos.select(["id", "region"])
-            .join(overlap_df.lazy(), on=["id", "region"], how="left")
-            .with_columns(
-                pl.col("mobi_full_disorder_priority").fill_null(False),
-                pl.col("mobi_curated_disorder_priority").fill_null(False),
-                pl.col("mobi_full_lip_priority").fill_null(False),
-                pl.col("ted_domain").fill_null(False),
-                pl.col("low_complexity_domain").fill_null(False),
-            )
-        )
+        # Fill after the join: a left join never matches a null region, so filling
+        # before it would leave variants outside any gene with null domain flags.
         annos = annos.join(
-            domain_annos, on=["id", "region"], how="left", validate="1:1"
+            overlap_df.lazy(), on=["id", "region"], how="left", validate="1:1"
+        ).with_columns(
+            pl.col("mobi_full_disorder_priority").fill_null(False),
+            pl.col("mobi_curated_disorder_priority").fill_null(False),
+            pl.col("mobi_full_lip_priority").fill_null(False),
+            pl.col("ted_domain").fill_null(False),
+            pl.col("low_complexity_domain").fill_null(False),
         )
 
     # ── CPT-1 ─────────────────────────────────────────────────────────────
