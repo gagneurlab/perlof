@@ -31,27 +31,108 @@ def get_hparam(module: lt.LightningModule, param: str, default: Any):
         return default
 
 
-def _rank(x: torch.Tensor) -> torch.Tensor:
-    """1-based ranks with ties averaged (scipy's `rankdata(method="average")`).
+def _gene_metrics(scores, y_true, mask, beta1, top_k: int) -> dict:
+    """Per-gene agreement between gene scores and effects, without the prefix
+    (see `DeepSet.on_validation_epoch_end`).
+
+    `mask` may be the val batch's bool mask or the train batch's float weights.
+    All genes are computed at once with segment sums over the variants; genes
+    with fewer than 2 variants are left out.
+    """
+    rows, gene = (mask > 0).nonzero(as_tuple=True)
+    # float32: under bf16-mixed the scores arrive as bf16, which holds integers
+    # exactly only up to 256 and would round the ranks of larger genes
+    y = y_true[rows, gene].float()
+    s = scores[rows, gene].float()
+    G = y_true.shape[1]
+    counts = torch.bincount(gene, minlength=G)
+    ok = counts >= 2
+    if not ok.all():
+        logger.warning(f"{int((~ok).sum())} gene(s) with fewer than 2 variants; skipped")
+
+    metrics = {
+        "avg_abs_correlation": _segment_pearson(y, s, gene, counts)[ok].abs().mean()
+    }
+    if beta1 is None:
+        return metrics
+    beta1 = beta1.float()
+    # Sign-aligned with the score and comparable across genes
+    y_rel = y * beta1.sign()[gene]
+    y_beta_rel = y / beta1[gene]
+    metrics["avg_correlation"] = _segment_pearson(y_rel, s, gene, counts)[ok].nanmean()
+    metrics["avg_spearman"] = _segment_pearson(
+        _segment_rank(y_rel, gene, counts), _segment_rank(s, gene, counts), gene, counts
+    )[ok].nanmean()
+
+    big = counts > top_k  # with <= k variants this is just the gene mean
+    if big.any():
+        # the k top-scored variants of each gene; ties broken by row order
+        order = _sort_by_group(-s, gene)
+        top = _position_in_group(gene[order], counts) < top_k
+        g_top = gene[order][top]
+        for key, values in [("effect", y_rel), ("rel_effect", y_beta_rel)]:
+            mean = y.new_zeros(G).index_add_(0, g_top, values[order][top]) / top_k
+            metrics[f"avg_top{top_k}_{key}"] = mean[big].mean()
+    return metrics
+
+
+def _ivw_mse_free_bias(phi, target, weight, gene_idx, beta1) -> torch.Tensor:
+    """Mean over genes of Σ_k w_k (β̂_k − β1_j·φ_k − b̂_j)² / Σ_k w_k, where b̂_j is
+    the gene's weighted mean residual (the b_j that minimises the gene's term)."""
+    phi, target, weight = phi.float(), target.float(), weight.float()
+    gene_idx = gene_idx.long()
+    G = beta1.shape[0]
+    resid = target - beta1[gene_idx].float() * phi
+    total_w = weight.new_zeros(G).index_add_(0, gene_idx, weight)
+    b_hat = weight.new_zeros(G).index_add_(0, gene_idx, weight * resid) / total_w
+    sq = weight * (resid - b_hat[gene_idx]) ** 2
+    per_gene = weight.new_zeros(G).index_add_(0, gene_idx, sq) / total_w
+    return per_gene[total_w > 0].mean()
+
+
+def _sort_by_group(values: torch.Tensor, group: torch.Tensor) -> torch.Tensor:
+    """Permutation that sorts by group, then by value within the group (stable)."""
+    order = torch.argsort(values, stable=True)
+    return order[torch.argsort(group[order], stable=True)]
+
+
+def _position_in_group(sorted_group: torch.Tensor, counts: torch.Tensor) -> torch.Tensor:
+    """0-based position of each element within its group, for elements sorted by
+    group; `counts` are the group sizes."""
+    starts = counts.cumsum(0) - counts
+    return torch.arange(sorted_group.numel(), device=sorted_group.device) - starts[sorted_group]
+
+
+def _segment_pearson(a, b, group, counts) -> torch.Tensor:
+    """Pearson r(a, b) within each group, [G]; NaN for a constant group."""
+    G = counts.numel()
+    n = counts.clamp(min=1).to(a.dtype)
+    seg_sum = lambda v: a.new_zeros(G).index_add_(0, group, v)  # noqa: E731
+    a = a - (seg_sum(a) / n)[group]
+    b = b - (seg_sum(b) / n)[group]
+    r = seg_sum(a * b) / torch.sqrt(seg_sum(a * a) * seg_sum(b * b))
+    return r.clamp(-1, 1)  # as torch.corrcoef; NaN stays NaN
+
+
+def _segment_rank(x: torch.Tensor, group: torch.Tensor, counts: torch.Tensor) -> torch.Tensor:
+    """1-based ranks within each group, ties averaged (scipy's
+    `rankdata(method="average")` per group).
 
     Ties matter here: variants with identical annotations get identical scores.
     """
-    sorted_x, order = torch.sort(x)
-    _, inverse, counts = torch.unique_consecutive(
-        sorted_x, return_inverse=True, return_counts=True
-    )
-    ends = counts.cumsum(0)
-    avg_rank = (ends - counts + ends + 1).to(x.dtype) / 2  # mean of start+1 .. end
+    order = _sort_by_group(x, group)
+    xs, gs = x[order], group[order]
+    new_tie = torch.ones_like(xs, dtype=torch.bool)
+    new_tie[1:] = (gs[1:] != gs[:-1]) | (xs[1:] != xs[:-1])
+    tie_id = new_tie.cumsum(0) - 1
+    pos = _position_in_group(gs, counts).to(x.dtype)
+    # every member of a tie group gets the mean of the group's positions
+    n_ties = int(tie_id[-1]) + 1 if xs.numel() else 0
+    tie_sum = x.new_zeros(n_ties).index_add_(0, tie_id, pos)
+    tie_n = x.new_zeros(n_ties).index_add_(0, tie_id, torch.ones_like(pos))
     ranks = torch.empty_like(x)
-    ranks[order] = avg_rank[inverse]
+    ranks[order] = (tie_sum / tie_n)[tie_id] + 1
     return ranks
-
-
-def _spearman(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-    # float32: under bf16-mixed the scores arrive as bf16, which holds integers
-    # exactly only up to 256 and would round the ranks of larger genes
-    a, b = a.float(), b.float()
-    return torch.corrcoef(torch.stack([_rank(a), _rank(b)]))[0, 1]
 
 
 # --- DeepSetAgg Class (Retained) ---
@@ -413,6 +494,8 @@ class DeepSet(lt.LightningModule):
             raise ValueError("Unknown objective_mode configuration parameter")
 
         self.validation_step_outputs = []
+        # last train batch, re-scored in on_validation_epoch_end for the train_* metrics
+        self._train_batch = None
 
         logger.info("Initializing DeepSet model with parameters:")
         pprint(self.hparams)
@@ -532,97 +615,88 @@ class DeepSet(lt.LightningModule):
         """
         # Call the DeepSetAgg model's forward pass
         all_scores = self.agg_model(batch)
-        # all_scores = get_full_score_matrix(batch, gene_scores_list)
-
-        y_true = batch["phenotypes"]
-        phenotype_mask = batch["phenotype_mask"]
 
         self.validation_step_outputs.append(
             {
                 "gene_scores": all_scores,
-                "y_true": y_true,
-                "phenotype_mask": phenotype_mask,
+                "y_true": batch["phenotypes"],
+                "phenotype_mask": batch["phenotype_mask"],
                 # per-gene pLoF anchor (sumstats batches only); orients y_true for the
                 # rank metrics, since val genes have no trained beta to carry the sign
                 "beta1": batch.get("beta1"),
+                # per-variant score, effects and weights (sumstats batches only), for
+                # val_MSE_epoch. One sample is one variant, so its row holds its score.
+                "phi": all_scores[
+                    batch["variant_sample_idx"].long(), batch["variant_gene_idx"].long()
+                ],
+                "target": batch.get("target"),
+                "weight": batch.get("weight"),
+                "gene_idx": batch["variant_gene_idx"],
             }
         )
 
     def on_validation_epoch_end(self):
+        """Per-gene agreement between the gene scores and the measured effects, on
+        the val genes (`val_*`) and, once training has started, on the last train
+        batch (`train_*`, scored in eval mode, so without dropout).
+
+        Per gene j, β̂_k·sign(β1_j) is the effect sign-aligned with the gene's pLoF
+        effect, and β̂_k / β1_j the effect as a fraction of it. Each metric is a mean
+        over genes; genes with a NaN value (constant scores) are left out of the
+        signed correlations. All but the first need beta1 (sumstats batches).
+
+        * avg_abs_correlation: |Pearson r(β̂_k, φ_k)|.
+        * avg_correlation: Pearson r(β̂_k·sign(β1_j), φ_k), signed: a gene where φ ranks
+          variants against the direction of its pLoF effect counts negatively.
+        * avg_spearman: Spearman r(β̂_k·sign(β1_j), φ_k).
+        * avg_top{k}_effect: mean β̂_k·sign(β1_j) of the gene's k top-scored variants,
+          in the (per-trait standardised) units of the effects.
+        * avg_top{k}_rel_effect: mean β̂_k / β1_j of the gene's k top-scored variants,
+          i.e. as a fraction of the gene's pLoF effect, comparable across genes.
+        * val_MSE_epoch: the IVW-weighted per-gene MSE of ŷ = β1_j·φ + b̂_j on the val
+          genes. Val genes have no learned b_j, so b̂_j is the closed-form optimum,
+          the weighted mean residual of the gene.
+
+        The two top-k metrics are computed only for genes with more than k variants.
         """
-        Evaluate accumulated phenotype predictions at the end of the validation epoch.
-        """
-        all_y_true = torch.cat(
-            [batch["y_true"] for batch in self.validation_step_outputs], dim=0
-        )
-        all_phenotype_mask = torch.cat(
-            [batch["phenotype_mask"] for batch in self.validation_step_outputs],
-            dim=0,
-        )
-        all_scores = torch.cat(
-            [batch["gene_scores"] for batch in self.validation_step_outputs],
-            dim=0,
-        )
+        outputs = self.validation_step_outputs
+        cat = lambda k: torch.cat([o[k] for o in outputs])  # noqa: E731
         # genes are the column axis and every val batch spans the same genes, so any
         # batch's beta1 serves
-        beta1 = self.validation_step_outputs[0]["beta1"]
-        self.validation_step_outputs.clear()
-
+        beta1 = outputs[0]["beta1"]
         top_k = get_hparam(self, "val_top_k", 5)
 
-        results = dict()
+        results = _gene_metrics(
+            cat("gene_scores"), cat("y_true"), cat("phenotype_mask"), beta1, top_k
+        )
+        if (
+            beta1 is not None
+            and outputs[0]["target"] is not None
+            and outputs[0]["weight"] is not None
+        ):
+            results["MSE_epoch"] = _ivw_mse_free_bias(
+                cat("phi"), cat("target"), cat("weight"), cat("gene_idx"), beta1
+            )
+        outputs.clear()
+
+        for name, value in results.items():
+            self.log(f"val_{name}", value)
+
+        if self._train_batch is not None:
+            batch = self._train_batch
+            with torch.no_grad():
+                scores = self.agg_model(batch)
+            train_metrics = _gene_metrics(
+                scores,
+                batch["phenotypes"],
+                batch["phenotype_mask"],
+                batch.get("beta1"),
+                top_k,
+            )
+            for name, value in train_metrics.items():
+                self.log(f"train_{name}", value)
+
         results["MSE"] = torch.tensor(1, device=self.device)  # TODO fix
-
-        corrs = []
-        spearmans = []
-        top_k_effects = []
-        for i in range(all_y_true.shape[1]):  # for each gene
-            phenotype_mask = all_phenotype_mask[:, i]
-
-            y_true = all_y_true[:, i][phenotype_mask]
-            y_pred = all_scores[:, i][phenotype_mask]
-
-            if y_true.numel() < 2:
-                logger.warning(
-                    f"Not enough samples with phenotype for gene index {i} to compute correlation."
-                )
-                # corrs.append(torch.tensor(float("nan"), device=y_true.device))
-                continue
-            mat = torch.stack([y_true, y_pred], dim=0)
-            corr = torch.corrcoef(mat)[0, 1]
-            corrs.append(corr)
-
-            if beta1 is None:
-                continue
-            # effect relative to the gene's pLoF effect: sign-aligned with the score
-            # (as in training, where y_hat = score * beta1) and comparable across genes
-            # y_rel = y_true / beta1[i]
-            y_rel = y * beta1[j].sign()
-            spearmans.append(_spearman(y_rel, y_pred))
-            # genes with <= k variants would just return their mean effect
-            if y_true.numel() > top_k:
-                top_idx = torch.topk(y_pred, top_k).indices
-                top_k_effects.append(y_rel[top_idx].mean())
-
-        abs_corrs = torch.abs(torch.stack(corrs))  # [G]
-        name = "avg_abs_correlation"
-        results[name] = abs_corrs.mean(dim=0)
-        self.log(f"val_{name}", results[name])
-
-        if spearmans:
-            # constant predictions within a gene give NaN; leave those genes out
-            name = "avg_spearman"
-            results[name] = torch.stack(spearmans).nanmean()
-            self.log(f"val_{name}", results[name])
-        if top_k_effects:
-            name = f"avg_top{top_k}_rel_effect"
-            results[name] = torch.stack(top_k_effects).mean()
-            self.log(f"val_{name}", results[name])
-
-        # loss = results[self.hparams.metrics["loss"]]
-        # if torch.isnan(loss):
-        #     logger.debug("NaNs found in validation loss")
-
         self.best_objective = self.objective_operation(
             self.best_objective, results[self.hparams.metrics["objective"]].item()
         )
@@ -661,6 +735,7 @@ class DeepSet(lt.LightningModule):
         MSE and Biologically Informed Regularization terms.
         """
         batch = self._move_batch_to_device(batch, self.device)
+        self._train_batch = batch
         all_scores = self.agg_model(batch)
 
         # all_scores = get_full_score_matrix(batch, gene_scores_list)
