@@ -60,11 +60,23 @@ PROMOTER = pl.when(pl.col("tss_dist").abs() <= PROMOTER_TSS_DIST).then(
 # `metrics` what is computed, `label` turns the songlab `label` column into a boolean
 # (True = positive), `keep` filters rows, `group` (an expression on the raw columns)
 # gives the per-category breakdowns and `subsets` the categories shown (GPN-MSA
-# Extended Data Figs. 2 and 3, GPN-Star Fig. 2h), `sign` orients the songlab baseline
-# scores (default -1: lower = more deleterious in their files), `test_scores` says the
-# float columns of test.parquet are baseline scores (GPN-MSA-era sets; the newer ones
-# keep scores in predictions/ and have float metadata such as pip or maf), and
-# `bootstrap` whether CIs are computed (off for the sets with millions of variants).
+# Extended Data Figs. 2 and 3, GPN-Star Fig. 2h), `orient` how each precomputed score
+# is turned into higher = more deleterious (`default_orient` for the others; see
+# ORIENT), `main_figure` the precomputed scores the papers' main figures show (None:
+# all), `test_scores` says the float columns of test.parquet are baseline scores
+# (GPN-MSA-era sets; the newer ones keep scores in predictions/ and have float metadata
+# such as pip or maf), and `bootstrap` whether CIs are computed (off for the sets with
+# millions of variants).
+#
+# The orientations and main-figure lists are those of GPN-Star's analysis notebook
+# (gpn analysis/gpn-star/train_and_eval/workflow/notebooks/analysis_hg38.ipynb, removed
+# in commit d0e9aeb): the files mostly store lower = more deleterious, but AlphaMissense
+# is raw pathogenicity, gnomad_balanced stores all but GPN-Star already flipped, and on
+# the UKB fine-mapped sets GPN-MSA, Evo2 and NT are scored by their absolute value.
+_UKB_ABS = {m: "abs" for m in ["GPN-MSA", "Evo2_40B", "Evo2_7B", "NT_2.5B_MS"]}
+_STAR_MAIN = ["GPN-MSA", "CADD", "Evo2_40B", "NT_2.5B_MS"]  # in every GPN-Star panel
+_SEQ2FUN = ["Enformer", "Borzoi", "AlphaGenome"]
+_PROMOTER_MODELS = ["GPN-Promoter", "SpeciesLM_Metazoa"]  # GPN-Star 2h
 BENCHMARKS = {
     "clinvar_vs_common": {
         "panel": "GPN-MSA 2c",
@@ -74,6 +86,16 @@ BENCHMARKS = {
         "label": pl.col("label"),
         "test_scores": True,
         "bootstrap": True,
+        "main_figure": [
+            "GPN-MSA",
+            "CADD",
+            "ESM-1b",
+            "phyloP-100v",
+            "phyloP-241m",
+            "phastCons-100v",
+            "NT",
+            "HyenaDNA",
+        ],
     },
     "clinvar_vs_benign": {
         "panel": "GPN-MSA 2d, GPN-Star 2a",
@@ -83,6 +105,9 @@ BENCHMARKS = {
         "label": pl.col("label") == "Pathogenic",
         "keep": pl.col("consequence").str.contains("missense_variant"),
         "bootstrap": True,
+        "orient": {"AlphaMissense": "pos", "GPN-Star-V100_AF_adjusted": "pos"},
+        "main_figure": _STAR_MAIN
+        + ["GPN-Star-V100", "PhyloP-V100", "PhastCons-P43", "PhastCons-V100", "ESM-1b"],
     },
     "cosmic": {
         "panel": "GPN-MSA 2e, GPN-Star 2b",
@@ -92,6 +117,20 @@ BENCHMARKS = {
         "label": pl.col("label"),
         "test_scores": True,
         "bootstrap": True,
+        # GPN-MSA 2e (test.parquet columns) and GPN-Star 2b; PhyloP-V100 is the same
+        # score as phyloP-100v
+        "main_figure": [
+            "GPN-MSA",
+            "CADD",
+            "ESM-1b",
+            "phyloP-100v",
+            "phyloP-241m",
+            "phastCons-100v",
+            "Evo2_40B",
+            "NT_2.5B_MS",
+            "GPN-Star-V100",
+            "PhastCons-P43",
+        ],
     },
     "ukb_finemapped_coding": {
         "panel": "GPN-Star 2c",
@@ -100,6 +139,9 @@ BENCHMARKS = {
         "metrics": ["AUPRC"],
         "label": pl.col("label"),
         "bootstrap": True,
+        "orient": {**_UKB_ABS, "AlphaMissense": "pos"},
+        "main_figure": _STAR_MAIN
+        + ["GPN-Star-M447", "PhyloP-M447", "PhastCons-M470", "ESM-1b", "AlphaMissense"],
     },
     "omim": {
         "panel": "GPN-MSA 2f",
@@ -111,6 +153,13 @@ BENCHMARKS = {
         "subsets": ["Promoter", "Enhancer", "5' UTR", "3' UTR", "ncRNA"],
         "test_scores": True,
         "bootstrap": False,
+        "main_figure": [
+            "GPN-MSA",
+            "CADD",
+            "phyloP-100v",
+            "phyloP-241m",
+            "phastCons-100v",
+        ],
     },
     "omim_traitgym": {
         "panel": "GPN-Star 2e, 2h",
@@ -121,6 +170,10 @@ BENCHMARKS = {
         "group": PROMOTER,
         "subsets": [f"promoter (TSS +/- {PROMOTER_TSS_DIST} bp)"],
         "bootstrap": True,
+        "main_figure": _STAR_MAIN
+        + ["GPN-Star-M447", "PhyloP-M447", "PhastCons-V100"]
+        + _SEQ2FUN
+        + _PROMOTER_MODELS,
     },
     "ukb_finemapped_nc": {
         "panel": "GPN-Star 2g, 2h",
@@ -131,6 +184,11 @@ BENCHMARKS = {
         "group": PROMOTER,
         "subsets": [f"promoter (TSS +/- {PROMOTER_TSS_DIST} bp)"],
         "bootstrap": True,
+        "orient": _UKB_ABS,
+        "main_figure": _STAR_MAIN
+        + ["GPN-Star-M447", "PhyloP-M447", "PhastCons-P43"]
+        + _SEQ2FUN
+        + _PROMOTER_MODELS,
     },
     "gnomad": {
         "panel": "GPN-MSA 2g, GPN-Star 4b,c",
@@ -156,9 +214,33 @@ BENCHMARKS = {
             "start_or_stop",
         ],
         # these predictions are already higher = more deleterious (GPN-MSA is minus
-        # the LLR of the other sets, CADD is raw); checked against Ext. Data Table 1
-        "sign": 1,
+        # the LLR of the other sets, CADD is raw), except GPN-Star's
+        "default_orient": "pos",
+        "orient": {
+            m: "neg" for m in ["GPN-Star-V100", "GPN-Star-M447", "GPN-Star-P243"]
+        },
+        "main_figure": None,  # GPN-Star 4b shows all of them
     },
+}
+
+ORIENT = {
+    "neg": lambda e: -e,  # lower = more deleterious in the file
+    "pos": lambda e: e,  # higher = more deleterious in the file
+    "abs": lambda e: e.abs(),  # either tail
+}
+
+# Precomputed score -> the same method in our annotation (configs/benchmarks.yaml
+# names). Mammalian / primate phyloP are left out: their alignments differ (447 vs.
+# 241 mammals, 243 vs. 30 primates).
+ANNOTATION_EQUIVALENTS = {
+    "GPN-MSA": "gpn_score",
+    "CADD": "cadd_raw",
+    "GPN-Star-V100": "gpn-star-hg38-v100-200m",
+    "GPN-Star-M447": "gpn-star-hg38-m447-200m",
+    "GPN-Star-P243": "gpn-star-hg38-p243-200m",
+    "AlphaMissense": "am_pathogenicity",
+    "phyloP-100v": "verphylop",
+    "PhyloP-V100": "verphylop",
 }
 
 # Fig. 2 values, for checking the pipeline on the songlab baseline scores. Panel g is
@@ -230,7 +312,7 @@ def load_benchmark(data_dir, name, chrom_prefix="chr"):
     """One benchmark variant set as downloaded from Hugging Face (`download.py`):
     COORDS, `id`, boolean `label`, `consequence` if there is one, `group` if the
     benchmark has breakdowns, and every songlab baseline score, oriented with the
-    benchmark's `sign` (higher = more deleterious).
+    benchmark's `orient` / `default_orient` (higher = more deleterious).
 
     Baselines are the float columns of `test.parquet` (only with `test_scores`,
     GPN-MSA-era sets) and the row-aligned `predictions/<model>.parquet` files
@@ -263,9 +345,9 @@ def load_benchmark(data_dir, name, chrom_prefix="chr"):
         df.with_columns(
             spec["label"].alias("label"),
             *[
-                (
-                    spec.get("sign", -1) * pl.col(s).cast(pl.Float64).fill_nan(None)
-                ).alias(s)
+                ORIENT[
+                    spec.get("orient", {}).get(s, spec.get("default_orient", "neg"))
+                ](pl.col(s).cast(pl.Float64).fill_nan(None)).alias(s)
                 for s in scores
             ],
         )
@@ -294,7 +376,7 @@ def collapse_regions(df, scores, directions=None, key="id"):
     )
 
 
-def score_matrix(df, scores, mode, min_coverage=0.5, required=()):
+def score_matrix(df, scores, mode, min_coverage=0.5, required=(), verbose=False):
     """Handle variants a score has no value for; returns ``(df, scores kept)``.
 
     * ``restricted`` (the paper's `drop_nulls`): only variants every `required` score
@@ -492,6 +574,52 @@ def evaluate(
         "mode": pl.String,
     }
     return pl.DataFrame(rows, schema=schema)
+
+
+def compare_equivalents(df, pairs, metric, label="label", **metric_kwargs):
+    """Precomputed vs. our score of the same method: on the variants both rate, their
+    Spearman correlation and `metric` of each. `pairs`: (precomputed, ours) columns.
+    -> precomputed, ours, n, n_pos, spearman, value_precomputed, value_ours, delta
+    (ours - precomputed)."""
+    rows = []
+    for pre, ours in pairs:
+        d = df.drop_nulls([pre, ours])
+        y = d[label].cast(pl.Boolean).to_numpy()
+        if d.is_empty() or y.all() or not y.any():
+            continue
+        vals = {}
+        for s in (pre, ours):
+            try:
+                vals[s] = float(
+                    METRICS[metric](y, d[s].to_numpy(), **metric_kwargs)["value"]
+                )
+            except ValueError as e:
+                logger.warning("%s: %s, skipped", s, e)
+                vals[s] = None
+        rho = d.select(pl.corr(pre, ours, method="spearman")).item()
+        rows.append(
+            {
+                "precomputed": pre,
+                "ours": ours,
+                "n": d.height,
+                "n_pos": int(y.sum()),
+                "spearman": rho,
+                "value_precomputed": vals[pre],
+                "value_ours": vals[ours],
+            }
+        )
+    schema = {
+        "precomputed": pl.String,
+        "ours": pl.String,
+        "n": pl.Int64,
+        "n_pos": pl.Int64,
+        "spearman": pl.Float64,
+        "value_precomputed": pl.Float64,
+        "value_ours": pl.Float64,
+    }
+    return pl.DataFrame(rows, schema=schema).with_columns(
+        delta=pl.col("value_ours") - pl.col("value_precomputed")
+    )
 
 
 def mean_maf_by_quantile(score, maf, quantiles=None, seed=42):
