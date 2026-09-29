@@ -103,12 +103,23 @@ rare_variant_annotations:
   - consequence_stop_retained_variant
   - consequence_synonymous_variant
   # avi and cadd
-  - alphagenome_avi
-  - alphagenome_avi_is_na
-  - cadd_raw
-  - cadd_raw_is_na
-  - alphagenome_splicing
-  - alphagenome_splicing_is_na
+  # - alphagenome_avi
+  # - alphagenome_avi_is_na
+  # - cadd_raw
+  # - cadd_raw_is_na
+  # - alphagenome_splicing
+  # - alphagenome_splicing_is_na
+  # nmd
+  - nmdetective_ai
+  - nmdetective_ai_is_na
+  - nmdetective_bplus
+  - nmdetective_bplus_is_na
+  # - shet_post_mean
+  # - shet_post_lower_95
+  # - shet_post_upper_95
+  # - shet_log10_post_mean
+  # - shet_log10_post_lower_95
+  # - shet_log10_post_upper_95
 
 model:
   config:
@@ -148,7 +159,7 @@ training:
     check_val_every_n_epoch: 1
     log_every_n_steps: 1
     # Production budget, not the shortened sweep one: a final model is trained long.
-    max_epochs: 2000
+    max_epochs: 3000
     min_epochs: 1000
     # max_epochs: 30
     # min_epochs: 10

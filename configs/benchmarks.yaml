@@ -11,10 +11,15 @@ variant_scores:
     deeprvat:
       color: "#713E72"
       label: "DeepRVAT2"
-
     deeprvat_non_comm:
       color: "#713E72"
       label: "DeepRVAT2 (non-comm.)"
+    cadd_elastic_net:
+      color: "#E69F00"
+      label: "Elastic net (CADD features)"
+    deeprvat_elastic_net:
+      color: "#56B4E9"
+      label: "Elastic net (DeepRVAT features)"
 
   plof:
     loftee_hc:

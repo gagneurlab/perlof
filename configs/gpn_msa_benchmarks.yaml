@@ -12,10 +12,17 @@ chrom_prefix: chr
 # (benchmarks/gpn_msa/prepare_variants.py writes variant_metadata.parquet and the run config)
 annotation_dir: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/benchmark_vars_gpn_star
 
-# DeepRVAT versions: score column (as in configs/benchmarks.yaml) -> crossfit experiment
+# # DeepRVAT versions: score column (as in configs/benchmarks.yaml) -> crossfit experiment
+# deeprvat_models:
+#   deeprvat: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/hyperopted_all_annos_sig_genes_cv
+#   deeprvat_non_comm: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/hyperopted_all_annos_with_avi_cadd_sig_genes_cv
+
+
 deeprvat_models:
-  deeprvat: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/hyperopted_all_annos_sig_genes_cv
-  deeprvat_non_comm: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/hyperopted_all_annos_with_avi_cadd_sig_genes_cv
+  deeprvat: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/with_nmd
+  deeprvat_non_comm: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/with_nmd_non_commercial
+  cadd_elastic_net: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/sumstats_cadd_features/linear_crossfit
+  deeprvat_elastic_net: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/sumstats_cadd_features/linear_crossfit_deeprvat_features
 
 depmap:
   # every possible SNV of the labelled DepMap genes (benchmarks/gpn_msa/depmap_variants.py)
