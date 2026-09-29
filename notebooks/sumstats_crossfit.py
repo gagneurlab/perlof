@@ -28,6 +28,8 @@ annotation list and scaling factors from its checkpoint.
     # any other annotation parquet (id, region, the raw annotation columns)
     python sumstats_crossfit.py --apply new_variants.parquet --output new_scores.parquet
 
+#python ~/deeprvat2_sumstats/notebooks/sumstats_crossfit.py --apply ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/benchmark_vars_gpn_star/vep_annotations_processed_cadd_fill_na.parquet --output gpn_star_benchmark_vars.parquet --config config.yaml --exp-dir ./
+
 Routing (`apply_models`, used by --score and --apply): a training row (id, region) is
 scored by the fold model that held out its gene; a variant id that is in the training
 data under another gene by a fold model that held out that id; everything else by the
@@ -390,6 +392,30 @@ def apply_models(config, out_dir, n_folds, annotation_file, output, df=None):
     exact, by_id = routing(df, folds)
 
     annotations = pl.scan_parquet(annotation_file)
+    # consequence one-hots absent from the file (no variant has that consequence)
+    # are all-zero; any other missing annotation is still an error in cmd_vep
+    present = set(annotations.collect_schema().names())
+    absent = [
+        c
+        for c in config["rare_variant_annotations"]
+        if c not in present and c.startswith("consequence_")
+    ]
+    if absent:
+        logger.warning("Filling absent consequence columns with 0: %s", absent)
+        annotations = annotations.with_columns(
+            pl.lit(0, dtype=pl.Float32).alias(c) for c in absent
+        )
+    # the annotation file should be NA-filled, but older files left the protein
+    # domain flags null for variants outside any gene (region = null)
+    anno_cols = config["rare_variant_annotations"]
+    schema = annotations.collect_schema()
+    n_null = annotations.select(pl.col(anno_cols).null_count()).collect().row(0, named=True)
+    n_null = {c: n for c, n in n_null.items() if n}
+    if n_null:
+        logger.warning("Filling nulls with 0 in %s (null counts: %s)", annotation_file, n_null)
+        annotations = annotations.with_columns(
+            pl.col(c).fill_null(pl.lit(0).cast(schema[c])) for c in n_null
+        )
     routed = (
         annotations.select("id", "region")
         .collect()
@@ -419,15 +445,20 @@ def apply_models(config, out_dir, n_folds, annotation_file, output, df=None):
         if keys.is_empty():
             continue
         subset = tmp_dir / f"{name}.parquet"
-        annotations.join(keys.lazy(), on=["id", "region"], how="semi").sink_parquet(
-            subset
-        )
+        # nulls_equal: variants outside any gene have region = null
+        annotations.join(
+            keys.lazy(), on=["id", "region"], how="semi", nulls_equal=True
+        ).sink_parquet(subset)
         parts.append(vep(config, subset, out_dir / name, "score"))
         subset.unlink()
     tmp_dir.rmdir()
 
     scores = routed.join(
-        pl.concat(parts), on=["id", "region"], how="left", validate="1:1"
+        pl.concat(parts),
+        on=["id", "region"],
+        how="left",
+        validate="1:1",
+        nulls_equal=True,
     ).select("id", "region", "score", "model", "is_training_row", "id_in_training_data")
     assert scores["score"].null_count() == 0
     scores.write_parquet(output)

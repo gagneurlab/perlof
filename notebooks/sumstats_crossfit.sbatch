@@ -8,9 +8,9 @@
 #
 # Can be submitted from any directory, e.g. an experiment dir holding its own config:
 #   cd my_experiment && mkdir -p slurm_logs
-#   jid=$(sbatch --parsable --array=0-5 <repo>/notebooks/sumstats_crossfit.sbatch \
+#   jid=$(sbatch --parsable --array=0-5 ~/deeprvat2_sumstats/notebooks/sumstats_crossfit.sbatch \
 #         --config config.yaml --exp-dir "$PWD")
-#   sbatch --dependency=afterok:$jid <repo>/notebooks/sumstats_crossfit.sbatch \
+#   sbatch --dependency=afterok:$jid ~/deeprvat2_sumstats/notebooks/sumstats_crossfit.sbatch \
 #         --score --config config.yaml --exp-dir "$PWD"
 # Relative paths (--config, and the file paths inside the config) resolve against
 # the submit directory.
