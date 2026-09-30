@@ -30,10 +30,11 @@ annotation list and scaling factors from its checkpoint.
 
 #python ~/deeprvat2_sumstats/notebooks/sumstats_crossfit.py --apply ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/benchmark_vars_gpn_star/vep_annotations_processed_cadd_fill_na.parquet --output gpn_star_benchmark_vars.parquet --config config.yaml --exp-dir ./
 
-Routing (`apply_models`, used by --score and --apply): a training row (id, region) is
-scored by the fold model that held out its gene; a variant id that is in the training
-data under another gene by a fold model that held out that id; everything else by the
-full model. `model` in the output says which.
+Routing (`route`, used by --score and --apply): every variant of a training gene -- a
+training row or not, e.g. one above the allele-count threshold -- is scored by the fold
+model that held out that gene; a variant of another gene whose id is in the training data
+by a fold model that held out that id; everything else by the full model. `model` in the
+output says which.
 
 Outputs in <exp-dir>/<name>/:
     gene_folds.parquet                   gene_id, phenotype, fold
@@ -46,7 +47,7 @@ Outputs in <exp-dir>/<name>/:
     per_gene_correlation.parquet         per-gene corr(beta, beta1 * score) per score
     variant_scores.parquet               every variant of annotation_file, routed as
                                          above: score, model, is_training_row,
-                                         id_in_training_data
+                                         in_training_gene, id_in_training_data
 """
 
 import argparse
@@ -376,10 +377,62 @@ def routing(df, folds):
     return rows, rows.group_by("id").agg(pl.col("fold").min().alias("id_fold"))
 
 
+def route(keys, df, folds):
+    """Which model scores each (id, region) of `keys`: one that has seen neither the gene
+    nor, where possible, the variant id.
+
+    * region is a training gene -> the fold that held out that gene, for every variant
+      of it, in the training table or not (e.g. above the allele-count threshold). That
+      fold also dropped the gene's training ids under every other gene (`drop_heldout`).
+    * region is not a training gene, but the id is in the training table under some
+      gene -> `id_fold` (see `routing`).
+    * everything else -> the full model, which has seen neither.
+
+    The one case no model covers: a variant of training gene A that is not a training
+    row of A, but is one of another gene B in a different fold. A's fold still wins
+    (never seen the gene), but it has trained on the id through B; these rows are
+    counted in the log.
+    """
+    exact, by_id = routing(df, folds)
+    gene_fold = folds.select(
+        pl.col("gene_id").alias("region"), pl.col("fold").alias("gene_fold")
+    )
+    routed = (
+        keys.join(exact, on=["id", "region"], how="left", validate="1:1")
+        .join(gene_fold, on="region", how="left", validate="m:1")
+        .join(by_id, on="id", how="left", validate="m:1")
+        .with_columns(
+            is_training_row=pl.col("fold").is_not_null(),
+            in_training_gene=pl.col("gene_fold").is_not_null(),
+            id_in_training_data=pl.col("id_fold").is_not_null(),
+            model=pl.when(pl.col("gene_fold").is_not_null() | pl.col("id_fold").is_not_null())
+            .then(pl.lit("fold") + pl.coalesce("gene_fold", "id_fold").cast(pl.String))
+            .otherwise(pl.lit(FULL)),
+        )
+    )
+    # fold k trained on an id unless one of the id's training genes is in fold k
+    id_seen = (
+        routed.filter(pl.col("in_training_gene") & ~pl.col("is_training_row"))
+        .select("id", "region", "gene_fold")
+        .join(exact.select("id", "fold"), on="id")
+        .group_by("id", "region")
+        .agg((pl.col("fold") != pl.col("gene_fold")).all().alias("id_seen"))
+        .filter("id_seen")
+    )
+    if id_seen.height:
+        logger.warning(
+            "%d rows of a training gene are training rows of another gene in a "
+            "different fold: their gene's fold model has trained on the variant id",
+            id_seen.height,
+        )
+    return routed.drop("fold", "gene_fold", "id_fold")
+
+
 def apply_models(config, out_dir, n_folds, annotation_file, output, df=None):
     """Score every (id, region) of `annotation_file` with a model that has never seen
-    the variant: its held-out fold model if it is in the training data, else the full
-    model. `annotation_file` needs `id`, `region` and the raw (unscaled) annotation
+    its gene (see `route`): the fold model that held out the gene if it is a training
+    gene, else a fold model that held out the id if that is in the training data, else
+    the full model. `annotation_file` needs `id`, `region` and the raw (unscaled) annotation
     columns the models were trained on, as `annotation_file` in the config has."""
     names = model_names(n_folds)
     missing = [n for n in names if not (out_dir / n / "best_model.ckpt").exists()]
@@ -389,7 +442,6 @@ def apply_models(config, out_dir, n_folds, annotation_file, output, df=None):
         df, _ = load_table(config)
     folds = assign_gene_folds(df, n_folds)
     check_folds(folds, out_dir)  # the table is the one the models were trained on
-    exact, by_id = routing(df, folds)
 
     annotations = pl.scan_parquet(annotation_file)
     # consequence one-hots absent from the file (no variant has that consequence)
@@ -416,20 +468,7 @@ def apply_models(config, out_dir, n_folds, annotation_file, output, df=None):
         annotations = annotations.with_columns(
             pl.col(c).fill_null(pl.lit(0).cast(schema[c])) for c in n_null
         )
-    routed = (
-        annotations.select("id", "region")
-        .collect()
-        .join(exact, on=["id", "region"], how="left", validate="1:1")
-        .join(by_id, on="id", how="left", validate="m:1")
-        .with_columns(
-            is_training_row=pl.col("fold").is_not_null(),
-            id_in_training_data=pl.col("id_fold").is_not_null(),
-            model=pl.when(pl.col("id_fold").is_not_null())
-            .then(pl.lit("fold") + pl.coalesce("fold", "id_fold").cast(pl.String))
-            .otherwise(pl.lit(FULL)),
-        )
-        .drop("fold", "id_fold")
-    )
+    routed = route(annotations.select("id", "region").collect(), df, folds)
     logger.info(
         "Routing %s: %s",
         annotation_file,
@@ -459,7 +498,10 @@ def apply_models(config, out_dir, n_folds, annotation_file, output, df=None):
         how="left",
         validate="1:1",
         nulls_equal=True,
-    ).select("id", "region", "score", "model", "is_training_row", "id_in_training_data")
+    ).select(
+        "id", "region", "score", "model",
+        "is_training_row", "in_training_gene", "id_in_training_data",
+    )
     assert scores["score"].null_count() == 0
     scores.write_parquet(output)
     logger.info(
