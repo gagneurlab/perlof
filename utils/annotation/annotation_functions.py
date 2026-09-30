@@ -1399,9 +1399,12 @@ def merge_abexp(vep_processed_path, abexp_dir, output_path):
         "alt",
         "region",
     }
-    logger.info(f"Computing AbExp abs-max across {len(abexp_columns)} tissue columns")
+    logger.info(
+        f"Computing AbExp min and abs-max across {len(abexp_columns)} tissue columns"
+    )
     all_scores = all_scores.with_columns(
-        abexp_abs_max=pl.max_horizontal([pl.col(c).abs() for c in abexp_columns])
+        abexp_min=pl.min_horizontal([pl.col(c) for c in abexp_columns]),
+        abexp_abs_max=pl.max_horizontal([pl.col(c).abs() for c in abexp_columns]),
     )
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
     all_scores.write_parquet(output_path)

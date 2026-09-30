@@ -151,6 +151,8 @@ annotation_specs:
     - 0
   abexp_abs_max:
     - 0
+  abexp_min:
+    - 0
   gene_length: #remove genes with no length from annotation data frame
     - 0
   dist_to_tss:

@@ -28,6 +28,7 @@ tools:
   - gpn_star
   - alphagenome_avi
   - alphagenome_splicing
+  - abexp
   - protein_domains
   - encode
   - cpt1
@@ -80,6 +81,8 @@ annotation_columns:
   - delta_score
   - absplice_dna_max
   - absplice2_max
+  - abexp_abs_max
+  - abexp_min
   - five_prime_utr_variant_consequence_uaug_gained
   - five_prime_utr_variant_consequence_uaug_lost
   - five_prime_utr_variant_consequence_uframeshift
