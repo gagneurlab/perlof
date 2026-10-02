@@ -1,0 +1,101 @@
+# DeepRVAT benchmark suite: benchmarks/deeprvat_benchmarks.py and deeprvat_benchmarks.ipynb.
+# Labels, colors and directions of all scores: configs/benchmarks.yaml (scores_config).
+
+scores_config: configs/benchmarks.yaml
+
+# DeepRVAT versions to benchmark: score name (labels/colors from scores_config, if listed
+# there) -> crossfit experiment. Each is scored on every benchmark variant set with
+# `sumstats_crossfit.py --apply` (benchmarks/deeprvat_scoring.py), into
+# <exp_dir>/benchmark_scores/<variant set>.parquet.
+deeprvat_models:
+  # deeprvat: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/with_nmd
+  # deeprvat_non_comm: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/with_nmd_non_commercial
+  # the original gated_mono_v2_cv run (AC <= 10), scores only (its checkpoints are lost);
+  # this was "gated_mono_ac1", i.e. the copies in gated_mono_v2/v3/v4_cv, not those models
+  # gated_mono_ref_orig: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/gated_mono_ref_orig
+  # the same model trained on AC <= 1 (the perlof data)
+  # perlof_v5_nopolyphen_cv: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_v5_nopolyphen_cv
+  # gated_mono_ref_ac1: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/gated_mono_ref_ac1_cv
+  # perlof search (notebooks/perlof_search): range-scaled scores + skip + gated_mono's
+  # regularization, missing scores masked, esmc / plddt NA flags, no BLOSUM62; seed repeats rep0-2
+  # rsgmnb: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_r0
+  rsgmnb: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_ckema_r0
+  # rsgmnb_rep1: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_r1
+  # rsgmnb_rep2: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_r2
+  # perlof_v1 with one change each: the score transformation (perlof_v1: zscore + asinh)
+  # perlof_v3_learnt: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_v3_learnt_cv
+  # perlof_v3_iqr: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_v3_iqr_cv
+  # perlof_v3_zscore: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_v3_zscore_cv
+  # gated_mono: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_v1_cv
+  # gated_mono_v2: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_v2_cv
+  # gated_mono: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/gated_mono_cv
+  # deeprvat_mono_tower: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/mono_tower_cv
+  # deeprvat_ensemble: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/mono_tower_ens_cv
+
+paths:
+  # ukbbgym master table (Genebass carrier mean phenotypes) with the DeepRVAT2 Genebass annotation
+  # (utils/benchmarks.ipynb, UKBBGym; ukbbgym's own: ${PERLOF_DATA}/project/ukbbgym/data/genebass_annotated.parquet)
+  genebass_master: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/ukbbgym_genebass_annotated.parquet
+  # the imputed annotation DeepRVAT is trained on; only the master table's (id, region) are scored
+  genebass_anno: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/genebass/vep_annotations_processed_cadd_fill_na.parquet
+  proteingym: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/proteingym_snv_annotated.parquet
+  clinvar: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/clinvar_annotated.parquet
+  # songlab Hugging Face sets (benchmarks/gpn_msa/download.py); OMIM = songlab/omim
+  gpn_msa_data_dir: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/gpn_msa
+  # annotation of the union of the songlab sets (benchmarks/gpn_msa/prepare_variants.py)
+  gpn_star_anno: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/benchmark_vars_gpn_star/vep_annotations_processed_cadd_fill_na.parquet
+  # frequent COSMIC variants (positives of the COSMIC benchmarks); gnomAD common = the MAF > 5%
+  # variants of songlab/gnomad_balanced (in gpn_msa_data_dir), annotated in gpn_star_anno
+  cosmic_anno: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/cosmic/vep_annotations_processed_cadd_fill_na.parquet
+
+# Scores to compare (categories of configs/benchmarks.yaml): only those every benchmark
+# variant set has (SCORE_FILES in deeprvat_benchmarks.py), so all benchmarks compare the same
+# scores. A section's own selected_categories narrows this for that benchmark.
+selected_categories: [deeprvat, plof, missense, genetic_diversity, conservation, splicing]
+
+ci_width: 1.96      # CIs: mean over units +- ci_width x s.e.m.
+min_units: 5        # a (benchmark, stratum) with fewer units (genes, gene-trait pairs, assays) is skipped
+
+ukbbgym:
+  # the shared scores without the pLoF ones (LOFTEE): binary pLoF flags rank variant classes,
+  # not variants within a class; also used by ukbbgym_plddt
+  selected_categories: [deeprvat, missense, genetic_diversity, conservation, splicing]
+  mac: 20
+  only_snps: true
+  min_variants: 100   # gene-trait pairs need more variants than this
+  alpha: 0.05         # significance level of the pairwise heatmap
+
+proteingym:
+  # narrows the shared scores to those that rate missense variants (ProteinGym is missense only)
+  selected_categories: [deeprvat, missense, genetic_diversity, conservation]
+  min_variants: 100   # (gene, assay) units need more variants than this
+  # a score constant within a unit counts as rho = 0 (penalized) instead of dropping the unit
+  constant_score_as_zero: true
+
+clinvar:
+  only_snps: true
+  patho_labels: [Pathogenic, Likely_pathogenic]
+  benign_labels: [Benign, Likely_benign]
+  min_pos: 5
+  min_neg: 5
+
+omim:
+  min_pos: 5
+  min_neg: 5
+
+cosmic:
+  only_snps: true     # the negatives (ClinVar B/LB, gnomAD common) are SNVs only
+  min_pos: 5
+  min_neg: 5
+
+# UKBBGym correlations inside vs. outside structured protein regions (missense only; as
+# ukbbgym genebass/analysis/protein_domains_correlations.ipynb with DOMAIN_TYPE plddt_structured).
+# Uses ukbbgym's mac and only_snps, and the shared scores.
+ukbbgym_plddt:
+  plddt_threshold: 70  # structured: AlphaFold pLDDT >= this (the master table's `plddt`)
+  min_variants: 50     # (gene, trait, score) need more variants than this on each side
+
+# TraitGym (songlab/omim_traitgym, songlab/ukb_finemapped_nc_traitgym in gpn_msa_data_dir):
+# AUPRC over all variants per score, as in GPN-Star Fig. 2e, 2g
+traitgym:
+  n_boot: 1000   # class-stratified bootstrap resamples for the 95% CI

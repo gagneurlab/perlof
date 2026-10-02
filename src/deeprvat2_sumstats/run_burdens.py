@@ -149,7 +149,7 @@ def cmd_vep(args):
         with open(config_file, "rb") as fh:
             model_config = yaml.safe_load(fh)
         anno_cols = list(model_config["rare_variant_annotations"])
-        model_type = model_config["model"]["type"]
+        model_type = model_config["model"].get("type", args.model_type)
         init_config = model_config["model"]["config"]
     else:
         # Training runs (hpopt_1_5/train.sbatch) write only best_model.ckpt into
@@ -212,16 +212,11 @@ def cmd_vep(args):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     logger.info(f"Using {device}")
 
-    model_class = getattr(deeprvat_models, model_type)
-    model = model_class.load_from_checkpoint(
-        checkpoint,
-        config=init_config,
-        phi_only=True,
-    )
-
-    model.hparams.agg_only = True
+    # a SumStatModelBase stores its class in the checkpoint
+    model_type = ckpt_hparams.get("model_class", model_type)
+    logger.info(f"Model type {model_type}")
+    model = deeprvat_models.load_model(model_type, checkpoint, config=init_config)
     model = model.eval().to(device)
-    agg_model = model.agg_model
 
     # ── Score variants ─────────────────────────────────────────────────────────
     logger.info(f"Scoring variants from {args.annotation_file}")
@@ -250,10 +245,9 @@ def cmd_vep(args):
             if standardize_dict is not None:
                 annos_np, _ = smart_standardize(annos_np, anno_cols, standardize_dict)
             scores = (
-                agg_model.score_variants(
-                    torch.tensor(annos_np, dtype=torch.float32, device=device)
+                deeprvat_models.score_variants(
+                    model, torch.tensor(annos_np, dtype=torch.float32, device=device)
                 )
-                .squeeze(-1)
                 .cpu()
                 .numpy()
             )
@@ -811,8 +805,9 @@ def build_parser():
     p.add_argument(
         "--model-type",
         default="DeepSet",
-        help="Model class in deeprvat2_sumstats.model. Only used "
-        "when there is no model_config.yaml to read `model.type` from "
+        help="Model name in deeprvat2_sumstats.models' MODEL_REGISTRY. Only "
+        "used when neither the checkpoint "
+        "(`model_class`) nor a model_config.yaml (`model.type`) names it "
         "(default: DeepSet)",
     )
     p.add_argument(

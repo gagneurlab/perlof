@@ -321,6 +321,12 @@ def flatten_dict(nested, prefix="", sep="."):
     return flat
 
 
+def model_type_of(config) -> str:
+    """The model a config trains: `model.type` (a name in `deeprvat2_sumstats.models`'
+    `MODEL_REGISTRY`), else `model.config.model_class`."""
+    return config["model"].get("type") or config["model"]["config"]["model_class"]
+
+
 def arch_run_label(config, overrides):
     """Label describing the architecture a trial actually trains.
 
@@ -332,7 +338,12 @@ def arch_run_label(config, overrides):
     model_cfg = config["model"]["config"]
     preset = config.get("arch_preset")
     overridden = flatten_dict(overrides.get("model", {}))
-    label = preset or f"dim{model_cfg['phi_hidden_dim']}_l{model_cfg['phi_layers']}"
+    if preset:
+        label = preset
+    elif "phi_hidden_dim" in model_cfg:
+        label = f"dim{model_cfg['phi_hidden_dim']}_l{model_cfg['phi_layers']}"
+    else:  # not a DeepSet
+        label = model_type_of(config)
 
     tokens = []
     for key in sorted(overridden):
@@ -423,8 +434,9 @@ def train_once(
     }
 
     model_cfg = this_config["model"]["config"]
-    phi_dim = model_cfg["phi_hidden_dim"]
-    phi_layers = model_cfg["phi_layers"]
+    # DeepSet's; None for the other models
+    phi_dim = model_cfg.get("phi_hidden_dim")
+    phi_layers = model_cfg.get("phi_layers")
     # Naming: an explicit `run_name` always wins. Otherwise a single training run is
     # named after its model directory -- configs get copied from one model dir to the
     # next, and a name baked into the config would then mislabel every copy. Sweep
@@ -448,18 +460,18 @@ def train_once(
     mode = model_cfg["metrics"].get("objective_mode", "min")
 
     # --- model (cell 48) ---
-    model_class = getattr(deeprvat_models, this_config["model"]["type"])
     model_kwargs = copy.deepcopy(this_config["model"].get("kwargs", {}))
     model_kwargs.setdefault("phi_only", True)
-    model_kwargs["annotations"] = selected_annos
-    trial_standardize_dict = subset_standardize_dict(standardize_dict, selected_annos)
-    if trial_standardize_dict is not None:
-        model_kwargs["annotation_standardize_dict"] = trial_standardize_dict
-    model = model_class(
-        config=model_cfg,
-        n_annotations=len(selected_annos),
+    model = deeprvat_models.build_model(
+        model_type_of(this_config),
+        model_cfg,
+        annotations=selected_annos,
         n_genes=len(batch_dict["train"]["genes"]),
         betas=betas,
+        train_batch=batch_dict["train"],
+        annotation_standardize_dict=subset_standardize_dict(
+            standardize_dict, selected_annos
+        ),
         **model_kwargs,
     )
     if this_config.get("compile_model", False):
@@ -560,7 +572,8 @@ def train_once(
         this_run.summary["n_annotations"] = len(selected_annos)
         this_run.summary["phi_hidden_dim"] = phi_dim
         this_run.summary["phi_layers"] = phi_layers
-        this_run.summary["lr"] = model_cfg["optimizer"]["config"]["lr"]
+        optimizer_cfg = model_cfg.get("optimizer") or {}
+        this_run.summary["lr"] = optimizer_cfg.get("config", optimizer_cfg).get("lr")
         this_run.summary["dropout"] = model_cfg.get("dropout")
         this_run.summary["arch_label"] = arch_run_label(this_config, overrides)
         this_run.summary["checkpoint_dir"] = str(checkpoint_dir)

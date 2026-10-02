@@ -20,6 +20,9 @@ variant_scores:
     deeprvat_elastic_net:
       color: "#56B4E9"
       label: "Elastic net (DeepRVAT features)"
+    rsgmnb:
+      color: "#713E72"
+      label: "PERLoF"
 
   plof:
     loftee_hc:
