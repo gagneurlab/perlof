@@ -112,6 +112,7 @@ TITLES = {
     "omim_vs_gnomad": "OMIM vs. gnomAD common",
     "cosmic_vs_clinvar_benign": "COSMIC vs. ClinVar B/LB",
     "cosmic_vs_gnomad": "COSMIC vs. gnomAD common",
+    "ukbbgym_variance": "UKBBGym: detectable and captured variance",
     "traitgym_omim": "TraitGym: OMIM pathogenic vs. matched gnomAD common (non-coding)",
     "traitgym_gwas": "TraitGym: UKB GWAS fine-mapped vs. matched non-causal (non-coding)",
 }
@@ -205,12 +206,21 @@ def _reruns(models, rerun):
     return set(rerun)
 
 
+def _model_dirs(exp_dir):
+    """The experiment dirs whose checkpoints score for `exp_dir`: itself, or its members
+    if it is an ensemble experiment (a config.yaml with `ensemble_of`, see
+    sumstats_crossfit.py's `apply_ensemble`)."""
+    config = Path(exp_dir) / "config.yaml"
+    members = yaml.safe_load(open(config)).get("ensemble_of") if config.exists() else None
+    return members or [exp_dir]
+
+
 def _check_cache(models, rerun, sets):
     """Refuses cached scores older than the model's checkpoints (a crossfit retrained, or
     an experiment dir copied with its benchmark_scores, since it was scored), and re-scoring
     a scores-only experiment (no crossfit/ checkpoints to score with)."""
     for name, exp_dir in models.items():
-        ckpts = list(Path(exp_dir).glob("crossfit/*/best_model.ckpt"))
+        ckpts = [c for d in _model_dirs(exp_dir) for c in Path(d).glob("crossfit/*/best_model.ckpt")]
         if name in rerun:
             assert ckpts, f"{name}: {exp_dir} has no crossfit checkpoints to re-score with; drop it from RERUN"
             continue
@@ -663,6 +673,122 @@ def plddt_summary(per_unit, ci_width=1.96):
     )
 
 
+# Variance explained: ukbbgym genebass/analysis/noise_ceiling/noise_ceiling_one_region.ipynb
+# (benchmarks/ukbbgym_variance_explained.ipynb), with the noise estimated per trait.
+
+
+def trait_noise(cfg):
+    """Per trait, the sampling noise of a singleton's carrier mean phenotype: its variance
+    (`sigma2`) over the AC = 1 synonymous variants of the unassociated panel (Genebass
+    associations of traits unrelated to the gene, so they carry no signal). AC and the
+    consequence come from the master table by `id`."""
+    p = cfg["paths"]
+    annot = (
+        pl.scan_parquet(p["genebass_master"])
+        .select("id", "AC", "consequence_synonymous_variant")
+        .unique(subset=["id"], keep="first", maintain_order=True)
+    )
+    return (
+        pl.scan_parquet(p["genebass_unassociated"])
+        .select("id", "phenotype", pl.col("mean_pheno_value").alias("beta"))
+        .filter(pl.col("beta").is_not_null(), pl.col("beta").is_finite())
+        .join(annot, on="id", how="inner")
+        .filter(pl.col("AC") == 1, pl.col("consequence_synonymous_variant") == 1)
+        .group_by("phenotype")
+        .agg(sigma2=pl.col("beta").var(ddof=1), n=pl.len())
+        .collect()
+    )
+
+
+def _variance_components(df, tools):
+    """Per gene-trait unit of `df` (region, phenotype, beta, sigma2, tools): w = n - 1,
+    the detectable sum of squares SS_total - SS_noise (SS_noise = (1 - 1/n) sum sigma2),
+    and per tool the captured one: the regression sum of squares of beta on the score
+    (fitted within the unit) minus the noise that fit captures by chance (sum h_v sigma2_v
+    with the leverages h_v). Returns (w [units], SS_detect [units], SS_captured [units x
+    tools])."""
+    w, detect, captured = [], [], []
+    for d in df.partition_by(["region", "phenotype"], maintain_order=True):
+        y = d["beta"].to_numpy().astype(float)
+        sigma2 = d["sigma2"].to_numpy().astype(float)
+        x = d.select(tools).to_numpy().astype(float)
+        n = len(y)
+        yc, xc = y - y.mean(), x - x.mean(axis=0)
+        sum_x2 = (xc**2).sum(axis=0)
+        ok = sum_x2 > 0  # a score constant within the unit captures nothing
+        safe = np.where(ok, sum_x2, 1.0)
+        ss_reg = np.where(ok, (xc.T @ yc) ** 2 / safe, 0.0)
+        ss_cap_noise = np.where(ok, (xc**2 * sigma2[:, None]).sum(axis=0) / safe, 0.0)
+        w.append(n - 1.0)
+        detect.append(yc @ yc - (1.0 - 1.0 / n) * sigma2.sum())
+        captured.append(ss_reg - ss_cap_noise)
+    return np.array(w), np.array(detect), np.array(captured)
+
+
+def _unit_bootstrap(w, ss, n_boot, seed):
+    """Pooled variance sum(ss) / sum(w) and its 95% CI over `n_boot` resamples of the
+    gene-trait units: (point, low, high)."""
+    idx = np.random.default_rng(seed).integers(0, len(w), size=(n_boot, len(w)))
+    boot = ss[idx].sum(axis=1) / w[idx].sum(axis=1)
+    return ss.sum() / w.sum(), *np.quantile(boot, [0.025, 0.975])
+
+
+def ukbbgym_variance_benchmark(cfg, models, genebass_scores, strata=("coding",)):
+    """{stratum: per score the variance of the singleton (AC = 1) carrier mean phenotypes it
+    captures within gene-trait units, pooled over units (`V_captured`, with a 95% CI from a
+    bootstrap over units), next to the detectable variance `V_detect` (total minus sampling
+    noise, the ceiling for any score; same for every score) and `F_captured` = V_captured /
+    V_detect}. All scores are fitted on the same variants (those every score rates), in the
+    units with at least min_n_pair of them. `strata`: STRATA names or {name: filter}."""
+    s = cfg["ukbbgym_variance"]
+    anno_cfg = benchmark_anno_config(cfg, models, "ukbbgym_variance")
+    lf = (
+        pl.scan_parquet(cfg["paths"]["genebass_master"])
+        .join(genebass_scores.lazy(), on=["id", "region"], how="left")
+        .filter(SNP if s["only_snps"] else pl.lit(True))
+    )
+    names = lf.collect_schema().names()
+    tools = sorted(a for a in anno_cfg["annotation"] if a in names)
+    noise = trait_noise(cfg).select("phenotype", "sigma2")
+    info = anno_cfg.select("annotation", "label", "color")
+    strata, out = _strata(strata), {}
+    for st in strata:
+        df = (
+            lf.filter(
+                strata[st], pl.col("AC") == 1,
+                pl.col("mean_pheno_value").is_not_null(), pl.col("mean_pheno_value").is_finite(),
+                *[pl.col(a).is_not_null() & pl.col(a).cast(pl.Float64).is_finite() for a in tools],
+            )
+            .select("region", "phenotype", pl.col("mean_pheno_value").cast(pl.Float64).alias("beta"),
+                    *[pl.col(a).cast(pl.Float64) for a in tools])
+            .collect()
+            .join(noise, on="phenotype", how="inner")
+            .filter(pl.len().over("region", "phenotype") >= s["min_n_pair"])
+            .sort("region", "phenotype")
+        )
+        n_units = df.select("region", "phenotype").n_unique()
+        if n_units < cfg["min_units"]:
+            print(f"ukbbgym_variance / {st}: {n_units} units, skipped")
+            out[st] = None
+            continue
+        w, detect, captured = _variance_components(df, tools)
+        v_detect, detect_low, detect_high = _unit_bootstrap(w, detect, s["n_boot"], s["seed"])
+        rows = []
+        for i, a in enumerate(tools):
+            v, low, high = _unit_bootstrap(w, captured[:, i], s["n_boot"], s["seed"] + 1 + i)
+            rows.append({"annotation": a, "V_captured": v, "ci_low": low, "ci_high": high, "F_captured": v / v_detect})
+        out[st] = (
+            pl.DataFrame(rows)
+            .join(info, on="annotation", how="left")
+            .with_columns(V_detect=pl.lit(v_detect), V_detect_low=pl.lit(detect_low), V_detect_high=pl.lit(detect_high),
+                          n_units=pl.lit(n_units), n_variants=pl.lit(df.height))
+            .sort("V_captured", descending=True)
+        )
+        print(f"ukbbgym_variance / {st}: {n_units} gene-trait pairs, {df.height} singletons, {len(tools)} scores; "
+              f"detectable variance {v_detect:.4f} [{detect_low:.4f}, {detect_high:.4f}]")
+    return out
+
+
 def proteingym_benchmark(cfg, models, proteingym_scores, strata=tuple(STRATA)):
     """{stratum: per (gene, assay, score) Spearman rho with the DMS score (`value`)}, on the
     (gene, assay) units with more than min_variants variants that every score rates
@@ -1070,6 +1196,61 @@ def grid_figure(cfg, results, stratum="coding", kind="barplot", grid=GRID, figur
         rows.append(Beside(panels + [plot_spacer()] * (ncol - len(panels))))
     # a composition takes its size from its last plot
     return Stack(rows) + theme(figure_size=figure_size)
+
+
+DETECTABLE_COLOR = "#4D4D4D"
+
+
+def variance_explained_plot(res, title="", show_detectable=True):
+    """Pooled variance per score of `ukbbgym_variance_benchmark` (one stratum): each
+    score's captured variance with its bootstrap CI, after a first bar for the detectable
+    variance (the ceiling; not with `show_detectable=False`); the right axis gives them as
+    % of the detectable variance. Returns a matplotlib figure (plotnine has no secondary
+    axis)."""
+    v_detect = res["V_detect"][0]
+    detectable = pd.DataFrame([{"label": "Detectable", "V": v_detect, "low": res["V_detect_low"][0],
+                                "high": res["V_detect_high"][0], "color": DETECTABLE_COLOR}])
+    df = pd.concat([
+        *([detectable] if show_detectable else []),
+        res.select("label", pl.col("V_captured").alias("V"), pl.col("ci_low").alias("low"),
+                   pl.col("ci_high").alias("high"), "color").to_pandas(),
+    ])
+    df["label"] = pd.Categorical(df["label"], categories=df["label"].tolist(), ordered=True)
+    p = (
+        ggplot(df, aes(x="label", y="V", fill="color"))
+        + geom_col()
+        + geom_errorbar(aes(ymin="low", ymax="high"), width=0.3)
+        + geom_hline(yintercept=0, linetype="dotted")
+        + scale_fill_identity()
+        + labs(x="", y=f"Variance of singleton effects ({res['n_units'][0]} gene-trait pairs)", title=title)
+        + THEME
+        + theme(figure_size=(0.32 * len(df) + 1.5, 6), axis_text_x=element_text(rotation=45, ha="right"))
+    )
+    fig = p.draw()
+    sec = fig.axes[0].secondary_yaxis(
+        "right", color="gray", functions=(lambda v: v / v_detect * 100, lambda pct: pct / 100 * v_detect)
+    )
+    sec.set_ylabel("% of detectable variance")
+    return fig
+
+
+def variance_explained_pointplot(res, title="", show_detectable=False):
+    """The captured variance per score of `ukbbgym_variance_benchmark` (one stratum) with
+    its bootstrap CI as points, best on top (as the UKBBGym correlation point plot). The
+    detectable variance (the ceiling) is given in the axis label; `show_detectable` also
+    draws it as the top row (it is several times larger than what any score captures, so
+    the scores then sit close together)."""
+    summary = res.select("annotation", "label", "color", pl.col("V_captured").alias("mean"), "ci_low", "ci_high")
+    if show_detectable:
+        detectable = pl.DataFrame({
+            "annotation": ["detectable"], "label": ["Detectable"], "color": [DETECTABLE_COLOR],
+            "mean": [res["V_detect"][0]], "ci_low": [res["V_detect_low"][0]], "ci_high": [res["V_detect_high"][0]],
+        })
+        summary = pl.concat([detectable, summary])
+    xlab = (f"Captured variance of singleton effects (95% bootstrap CI)\n"
+            f"detectable: {res['V_detect'][0]:.3f} [{res['V_detect_low'][0]:.3f}, {res['V_detect_high'][0]:.3f}], "
+            f"{res['n_units'][0]} gene-trait pairs")
+    return point_ci_plot(summary, xlab, title, ref=0)
 
 
 def traitgym_plot(summary, name, kind="barplot"):

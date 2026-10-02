@@ -9,10 +9,10 @@ scores_config: configs/benchmarks.yaml
 # <exp_dir>/benchmark_scores/<variant set>.parquet.
 deeprvat_models:
   rsgmnb_ckema_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_ckema_ens8
-  rsgmnb_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_ens8
-  rsgm_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgm_ens8
-  ckema_anc_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/ckema_anc_ens8
-  ckema_mse_anc_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/ckema_mse_anc_ens8
+  # rsgmnb_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_ens8
+  # rsgm_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgm_ens8
+  # ckema_anc_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/ckema_anc_ens8
+  # ckema_mse_anc_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/ckema_mse_anc_ens8
   # deeprvat: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/with_nmd
   # deeprvat_non_comm: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/with_nmd_non_commercial
   # the original gated_mono_v2_cv run (AC <= 10), scores only (its checkpoints are lost);
@@ -24,7 +24,7 @@ deeprvat_models:
   # perlof search (notebooks/perlof_search): range-scaled scores + skip + gated_mono's
   # regularization, missing scores masked, esmc / plddt NA flags, no BLOSUM62; seed repeats rep0-2
   # rsgmnb: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_r0
-  rsgmnb: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_ckema_r0
+  # rsgmnb: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_ckema_r0
   # rsgmnb_rep1: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_r1
   # rsgmnb_rep2: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_r2
   # perlof_v1 with one change each: the score transformation (perlof_v1: zscore + asinh)

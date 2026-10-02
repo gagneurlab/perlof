@@ -23,6 +23,9 @@ variant_scores:
     rsgmnb:
       color: "#713E72"
       label: "PERLoF"
+    rsgmnb_ckema_ens8:
+      color: "#713E72"
+      label: "PERLoF"
 
   plof:
     loftee_hc:
@@ -73,6 +76,11 @@ variant_scores:
     cpt1_llr:
       color: "#E5A82D"
       label: "CPT-1"
+
+    esmc_llr:
+      color: "#E5A82D"
+      label: "ESM-C"
+      direction: -1  # log-likelihood ratio alt vs. ref: lower = more deleterious
 
     revel_score:
       color: "#E5A82D"
