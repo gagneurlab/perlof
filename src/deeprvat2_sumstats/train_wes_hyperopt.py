@@ -35,6 +35,7 @@ from pytorch_lightning.loggers import WandbLogger
 import wandb
 
 import deeprvat2_sumstats.model as deeprvat_models
+from deeprvat2_sumstats.sumstats_data import make_gene_batch_dataloader
 from deeprvat2_sumstats.wes_data_loader import (
     available_annotation_columns,
     make_single_batch_dataloaders,
@@ -127,6 +128,85 @@ class DelayedEarlyStopping(EarlyStopping):
         if trainer.current_epoch == self.start_epoch:
             self.wait_count = 0
         super()._run_early_stopping_check(trainer)
+
+
+class DelayedModelCheckpoint(ModelCheckpoint):
+    """ModelCheckpoint that saves nothing before ``start_epoch``: the best checkpoint is
+    the best epoch from ``start_epoch`` on (an early peak of a nearly flat objective, when
+    most of the model is still in flux, cannot win)."""
+
+    def __init__(self, start_epoch=0, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.start_epoch = start_epoch
+
+    # Lightning saves in one of the two hooks (on_train_epoch_end when validation runs
+    # every epoch), so both are delayed
+    def on_validation_end(self, trainer, pl_module):
+        if trainer.current_epoch < self.start_epoch:
+            return
+        super().on_validation_end(trainer, pl_module)
+
+    def on_train_epoch_end(self, trainer, pl_module):
+        if trainer.current_epoch < self.start_epoch:
+            return
+        super().on_train_epoch_end(trainer, pl_module)
+
+
+class WeightEMA(Callback):
+    """Exponential moving average of the trainable parameters, updated after every
+    training step: ema = decay · ema + (1 − decay) · θ. Validation, early stopping and the
+    checkpoint use the averaged weights (swapped in at validation start); the raw weights
+    come back when training resumes (not at validation end: Lightning runs the
+    checkpoint callback after every other callback's `on_validation_end`). The model is
+    left with the averaged weights when the fit ends."""
+
+    def __init__(self, decay: float):
+        super().__init__()
+        if not 0.0 < decay < 1.0:
+            raise ValueError(f"ema_decay must be in (0, 1), not {decay!r}")
+        self.decay = decay
+        self.ema = None
+        self._raw = None
+
+    def _params(self, pl_module):
+        return [p for p in pl_module.parameters() if p.requires_grad]
+
+    def on_train_batch_end(self, trainer, pl_module, outputs, batch, batch_idx):
+        params = self._params(pl_module)
+        if self.ema is None:
+            self.ema = [p.detach().clone() for p in params]
+            return
+        with torch.no_grad():
+            for e, p in zip(self.ema, params):
+                e.lerp_(p.detach(), 1.0 - self.decay)
+
+    def _swap_in(self, pl_module):
+        if self.ema is None or self._raw is not None:
+            return
+        params = self._params(pl_module)
+        self._raw = [p.detach().clone() for p in params]
+        with torch.no_grad():
+            for p, e in zip(params, self.ema):
+                p.copy_(e)
+
+    def _restore(self, pl_module):
+        if self._raw is None:
+            return
+        with torch.no_grad():
+            for p, r in zip(self._params(pl_module), self._raw):
+                p.copy_(r)
+        self._raw = None
+
+    def on_validation_start(self, trainer, pl_module):
+        if not trainer.sanity_checking:
+            self._swap_in(pl_module)
+
+    def on_train_batch_start(self, trainer, pl_module, batch, batch_idx):
+        self._restore(pl_module)
+
+    def on_train_end(self, trainer, pl_module):
+        self._swap_in(pl_module)
+        self._raw = None
 
 
 def is_cuda_oom(err: BaseException) -> bool:
@@ -462,6 +542,7 @@ def train_once(
     # --- model (cell 48) ---
     model_kwargs = copy.deepcopy(this_config["model"].get("kwargs", {}))
     model_kwargs.setdefault("phi_only", True)
+    trial_standardize_dict = subset_standardize_dict(standardize_dict, selected_annos)
     model = deeprvat_models.build_model(
         model_type_of(this_config),
         model_cfg,
@@ -469,11 +550,18 @@ def train_once(
         n_genes=len(batch_dict["train"]["genes"]),
         betas=betas,
         train_batch=batch_dict["train"],
-        annotation_standardize_dict=subset_standardize_dict(
-            standardize_dict, selected_annos
-        ),
+        annotation_standardize_dict=trial_standardize_dict,
         **model_kwargs,
     )
+    # the calibration metrics (val_calib_crit, val_calib_ece_<group>), if the batches
+    # come with a "calib" one (`make_calibration_batch`)
+    if "calib" in batch_dict:
+        model.calib_batch = batch_dict["calib"]
+    elif model_cfg["metrics"]["objective"].startswith("calib_"):
+        raise ValueError(
+            f"objective {model_cfg['metrics']['objective']!r} needs a calibration batch "
+            "(training.calibration_file)"
+        )
     if this_config.get("compile_model", False):
         model = torch.compile(model)
 
@@ -488,7 +576,18 @@ def train_once(
         checkpoint_dir = Path.cwd()
     os.makedirs(checkpoint_dir, exist_ok=True)
     logger.info("Checkpointing to %s/best_model.ckpt", checkpoint_dir)
-    checkpoint_callback = ModelCheckpoint(
+    # training.checkpoint.start_epoch: no checkpoint before that epoch (default 0: any epoch)
+    ckpt_cfg = this_config["training"].get("checkpoint") or {}
+    ckpt_start = ckpt_cfg.get("start_epoch", 0)
+    min_epochs = this_config["training"].get("pl_trainer", {}).get("min_epochs") or 0
+    if ckpt_start > min_epochs:
+        raise ValueError(
+            f"training.checkpoint.start_epoch ({ckpt_start}) must be <= pl_trainer.min_epochs "
+            f"({min_epochs}): a run stopped before it would have no checkpoint"
+        )
+    checkpoint_class = ModelCheckpoint if ckpt_start == 0 else DelayedModelCheckpoint
+    checkpoint_callback = checkpoint_class(
+        **({} if ckpt_start == 0 else {"start_epoch": ckpt_start}),
         monitor=objective_key,
         dirpath=str(checkpoint_dir),
         filename="best_model",
@@ -497,6 +596,27 @@ def train_once(
         enable_version_counter=False,
     )
     callbacks = [checkpoint_callback]
+    # training.checkpoint.snapshot_every: also keep the weights of every n-th epoch from
+    # snapshot_start (default: start_epoch) on, in snapshots/epoch<NNNN>.ckpt, for
+    # checkpoint selection after training (default: none)
+    snapshot_every = ckpt_cfg.get("snapshot_every") or 0
+    if snapshot_every > 0:
+        callbacks.append(
+            DelayedModelCheckpoint(
+                start_epoch=ckpt_cfg.get("snapshot_start", ckpt_start),
+                dirpath=str(checkpoint_dir / "snapshots"),
+                filename="epoch{epoch:04d}",
+                auto_insert_metric_name=False,
+                every_n_epochs=snapshot_every,
+                save_top_k=-1,
+                save_weights_only=True,
+                enable_version_counter=False,
+            )
+        )
+    # training.ema_decay: validate and checkpoint an EMA of the weights (default: off)
+    ema_decay = this_config["training"].get("ema_decay")
+    if ema_decay is not None:
+        callbacks.append(WeightEMA(float(ema_decay)))
     if this_run is not None:
         callbacks.append(
             BestScoreToSummary(checkpoint_callback, objective_key, this_run)
@@ -531,7 +651,9 @@ def train_once(
             allow_val_change=True,
         )
         logger_obj = WandbLogger()
-        logger_obj.watch(model)
+        # training.wandb_watch: false logs the scalars only (no gradient histograms)
+        if this_config["training"].get("wandb_watch", True):
+            logger_obj.watch(model)
     else:
         logger_obj = False
 
@@ -542,6 +664,17 @@ def train_once(
     trainer = lt.Trainer(callbacks=callbacks, logger=logger_obj, **trainer_kwargs)
 
     train_dl, val_dl = make_single_batch_dataloaders(batch_dict)
+    genes_per_batch = this_config["training"].get("gene_batch_size") or 0
+    if genes_per_batch > 0:
+        # mini-batches of genes; validation stays one full batch
+        # on the GPU the training batch is moved there once and sliced in place
+        on_gpu = torch.cuda.is_available() and trainer_kwargs.get("accelerator") != "cpu"
+        train_dl = make_gene_batch_dataloader(
+            batch_dict["train"], genes_per_batch, "cuda" if on_gpu else None
+        )
+        logger.info(
+            "Gene batches of %d: %d steps per epoch", genes_per_batch, len(train_dl)
+        )
     try:
         trainer.fit(model, train_dataloaders=train_dl, val_dataloaders=val_dl)
     except Exception as exc:

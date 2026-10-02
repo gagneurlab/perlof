@@ -36,9 +36,35 @@ where the method fixes $\beta_{0,j} = 0$. Within-gene correlation is intercept-i
 so model selection is unaffected, but a learned offset does absorb part of the gene's
 mean effect.
 
-## Running a training
+## Training the PerLoF model
 
-The config is `configs/genebass_sumstats.yaml`: the model / trainer settings plus the
+`configs/genebass_sumstats.yaml` is the PerLoF model: a `GatedMonoModel` trained on the AC 1
+variants, with weight EMA and no checkpoint before epoch 200. The released score is an
+ensemble, the mean of 8 cross-fitted runs of this config that differ only in their seed:
+
+```bash
+notebooks/sumstats_ensemble.sh /path/to/experiments/perlof 8
+```
+
+This writes `seed0/ .. seed7/` (the config with `repeat: rep0 .. rep7`), submits one GPU job
+per seed (`sumstats_crossfit_packed.sbatch`: the 5 fold models and the full model in parallel,
+then the held-out scores) and writes the ensemble's `config.yaml`, which lists the seed dirs
+under `ensemble_of`. `DRY_RUN=1` prints the `sbatch` calls instead of submitting. Once the jobs
+are done the experiment dir scores variants like any crossfit experiment, each variant with
+the models that have not seen its gene:
+
+```bash
+python notebooks/sumstats_crossfit.py --apply VARIANTS.parquet --exp-dir /path/to/experiments/perlof \
+    --config /path/to/experiments/perlof/config.yaml --output OUT.parquet
+```
+
+A single run (one seed) is `sumstats_crossfit.sbatch`, or `sumstats_crossfit_packed.sbatch`
+from a dir holding its `config.yaml`. Single runs differ between seeds on non-coding variants;
+ensembles of 4 or more do not (`notebooks/perlof_search/ROUND9.md`).
+
+## Running a DeepSet training
+
+The config is `configs/genebass_sumstats_deepset.yaml`: the model / trainer settings plus the
 `sumstats` block that drives the data preparation.
 
 ```python
@@ -52,7 +78,7 @@ from deeprvat2_sumstats.train_wes_hyperopt import (
     save_standardize_dict,
 )
 
-with open("configs/genebass_sumstats.yaml") as f:
+with open("configs/genebass_sumstats_deepset.yaml") as f:
     config = yaml.safe_load(f)
 
 exp_dir = Path("/path/to/experiments/sumstats_run_1")

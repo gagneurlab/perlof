@@ -184,11 +184,29 @@ def smart_standardize(annos_np, anno_cols, standardize_dict=None):
     return annos_standardized, standardize_dict
 
 
-def standardize_batches(batch_dict, anno_cols):
-    """Fit smart_standardize on the train batch, apply it to train and val."""
-    train_annos, standardize_dict = smart_standardize(
-        batch_dict["train"]["annotations"].numpy(), anno_cols
-    )
+def _nan_where_flagged(annos_np, anno_cols, na_suffix):
+    """Copy of the annotations with every value whose `<column>_is_na` flag is set
+    replaced by NaN, so that the fill values do not enter the fitted factors."""
+    out = annos_np.astype(np.float64, copy=True)
+    index = {a: i for i, a in enumerate(anno_cols)}
+    for name, i in index.items():
+        base = name[: -len(na_suffix)]
+        if name.endswith(na_suffix) and base in index:
+            out[annos_np[:, i] == 1, index[base]] = np.nan
+    return out
+
+
+def standardize_batches(batch_dict, anno_cols, na_suffix=None):
+    """Fit smart_standardize on the train batch, apply it to train and val.
+
+    With `na_suffix` (e.g. "_is_na"), a value whose flag `<column><na_suffix>` is set
+    is a fill value, not a measurement, and is left out of the fit (it is still
+    transformed, the model masks it).
+    """
+    train_np = batch_dict["train"]["annotations"].numpy()
+    fit_np = train_np if na_suffix is None else _nan_where_flagged(train_np, anno_cols, na_suffix)
+    _, standardize_dict = smart_standardize(fit_np, anno_cols)
+    train_annos, _ = smart_standardize(train_np, anno_cols, standardize_dict=standardize_dict)
     batch_dict["train"]["annotations"] = torch.tensor(
         train_annos, dtype=torch.float32
     )

@@ -8,6 +8,11 @@ scores_config: configs/benchmarks.yaml
 # `sumstats_crossfit.py --apply` (benchmarks/deeprvat_scoring.py), into
 # <exp_dir>/benchmark_scores/<variant set>.parquet.
 deeprvat_models:
+  rsgmnb_ckema_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_ckema_ens8
+  rsgmnb_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_ens8
+  rsgm_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgm_ens8
+  ckema_anc_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/ckema_anc_ens8
+  ckema_mse_anc_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/ckema_mse_anc_ens8
   # deeprvat: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/with_nmd
   # deeprvat_non_comm: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/with_nmd_non_commercial
   # the original gated_mono_v2_cv run (AC <= 10), scores only (its checkpoints are lost);
@@ -39,6 +44,9 @@ paths:
   # the imputed annotation DeepRVAT is trained on; only the master table's (id, region) are scored
   genebass_anno: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/genebass/vep_annotations_processed_cadd_fill_na.parquet
   proteingym: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/proteingym_snv_annotated.parquet
+  # Genebass associations of traits unrelated to the gene (ukbbgym): only for the per-trait
+  # noise of the variance-explained benchmark
+  genebass_unassociated: ${PERLOF_DATA}/project/ukbbgym/data/genebass_unassociated.parquet
   clinvar: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/clinvar_annotated.parquet
   # songlab Hugging Face sets (benchmarks/gpn_msa/download.py); OMIM = songlab/omim
   gpn_msa_data_dir: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/gpn_msa
@@ -99,3 +107,13 @@ ukbbgym_plddt:
 # AUPRC over all variants per score, as in GPN-Star Fig. 2e, 2g
 traitgym:
   n_boot: 1000   # class-stratified bootstrap resamples for the 95% CI
+
+# UKBBGym variance explained (ukbbgym noise_ceiling_one_region.ipynb): detectable variance of
+# the singleton (AC = 1) carrier mean phenotypes and the part each score captures
+ukbbgym_variance:
+  # as ukbbgym: without the pLoF flags
+  selected_categories: [deeprvat, missense, genetic_diversity, conservation, splicing]
+  only_snps: false
+  min_n_pair: 10   # gene-trait pairs need at least this many singletons
+  n_boot: 2000     # resamples of the gene-trait pairs for the 95% CIs
+  seed: 1

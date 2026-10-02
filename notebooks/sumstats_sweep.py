@@ -134,13 +134,13 @@ FEATURE_GROUP_SETS["swap_hc_for_loftee2_both"] = ["core", "loftee2_relaxed", "lo
 FEATURE_GROUP_SETS["all"] = [g for g in FEATURE_GROUPS if g not in HELPER_GROUPS]
 
 # `all` minus AlphaGenome (avi and splicing) and CADD: the list in
-# configs/genebass_sumstats.yaml
+# configs/genebass_sumstats_deepset.yaml
 FEATURE_GROUP_SETS["all_minimal"] = [
     g
     for g in FEATURE_GROUP_SETS["all"]
     if g not in ("alphagenome", "alphagenome_splicing", "cadd_raw")
 ]
-# what configs/genebass_sumstats.yaml trains on now; the architecture sweep's set
+# what configs/genebass_sumstats_deepset.yaml trains on now; the architecture sweep's set
 FEATURE_GROUP_SETS["production"] = FEATURE_GROUP_SETS["all_minimal"] + ["shet"]
 
 # --- architecture -----------------------------------------------------------
@@ -325,7 +325,7 @@ def prepare(config, sweep_dir):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--config", default=REPO_DIR / "configs" / "genebass_sumstats.yaml")
+    parser.add_argument("--config", default=REPO_DIR / "configs" / "genebass_sumstats_deepset.yaml")
     parser.add_argument("--exp-dir", type=Path, default=EXP_DIR)
     parser.add_argument("--create-sweep", action="store_true")
     parser.add_argument("--sweep-id", default=None, help="entity/project/sweep_id")

@@ -67,10 +67,15 @@ def _sumstats_table(n_genes=24, n_traits=3, variants_per_gene=30, seed=0):
 @pytest.fixture
 def sumstats_config(tmp_path):
     """Config in the shape ``implement_sumstat_training.ipynb`` builds (CONFIG)."""
-    _sumstats_table().write_parquet(tmp_path / "sumstats.parquet")
+    table = _sumstats_table()
+    # the loader joins the effects with the annotations on (id, region)
+    table.drop(ANNOTATIONS).write_parquet(tmp_path / "sumstats.parquet")
+    table.select("id", "region", *ANNOTATIONS).unique().write_parquet(
+        tmp_path / "annotations.parquet"
+    )
     return {
-        "anngeno_file": str(tmp_path),
-        "annotation_file": "sumstats.parquet",
+        "sumstats_file": str(tmp_path / "sumstats.parquet"),
+        "annotation_file": str(tmp_path / "annotations.parquet"),
         "standardize_annotations": True,
         "rare_variant_annotations_all": list(ANNOTATIONS),
         "rare_variant_annotations": list(ANNOTATIONS),
@@ -80,6 +85,9 @@ def sumstats_config(tmp_path):
             "plof_col": "loftee_hc",
             "variant_threshold_col": "AC_proxy",
             "variant_threshold": 2,
+            "pheno_col": "phenotype",
+            "gene_pval_col": "pval_fdr",
+            "gene_pval_threshold": 0.05,
             "standardize_targets_per_trait": True,
             "min_plof_variants": 3,
             "min_abs_beta1": 0.02,

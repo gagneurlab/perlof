@@ -66,6 +66,7 @@ from deeprvat2_sumstats.sumstats_data import (
     drop_heldout,
     load_sumstats_table,
     make_batches_sumstats,
+    make_calibration_batch,
     split_train_val_genes,
 )
 from deeprvat2_sumstats.train_wes_hyperopt import (
@@ -146,6 +147,18 @@ def train(config, out_dir, name, n_folds):
     folds = assign_gene_folds(df, n_folds)
     check_folds(folds, out_dir)
     train_df, gene_dict = gene_split(df, folds, config, name)
+    if config["sumstats"].get("train_variant_threshold") is not None:
+        # sumstats.train_variant_threshold: the train genes also get their rows up to that
+        # allele count; the val genes, the anchors and the folds stay those of
+        # variant_threshold. Rows sharing a variant id with a held-out gene are dropped
+        # at every allele count.
+        extended, _ = load_sumstats_table(config, anno_cols, extended=True)
+        extended = drop_heldout(extended, gene_dict["test"])
+        train_df = extended.filter(
+            pl.col("is_reference") | pl.col("gene_id").is_in(gene_dict["train"])
+        ).drop("is_reference")
+        logger.info("%s: %d rows with the train genes' variants up to AC %s",
+                    name, train_df.height, config["sumstats"]["train_variant_threshold"])
 
     model_dir = out_dir / name
     model_dir.mkdir(parents=True, exist_ok=True)
@@ -176,6 +189,14 @@ def train(config, out_dir, name, n_folds):
         anno_cols,
     )
     save_standardize_dict(standardize_dict, model_dir)
+    # training.calibration_file: the unseen variants (above the training allele count)
+    # of this model's train and val genes, for the val_calib_* metrics; never its
+    # held-out genes
+    calibration_file = config["training"].get("calibration_file")
+    if calibration_file:
+        batch_dict["calib"] = make_calibration_batch(
+            calibration_file, [*gene_dict["train"], *gene_dict["val"]], anno_cols, standardize_dict
+        )
 
     # same call as the notebook's train cell
     cfg = copy.deepcopy(config)
@@ -512,6 +533,48 @@ def apply_models(config, out_dir, n_folds, annotation_file, output, df=None):
     )
     return scores
 
+def apply_ensemble(config, name, n_folds, annotation_file, output):
+    """`apply_models` for an ensemble experiment (a config with `ensemble_of`, a list of
+    crossfit experiment dirs trained on the same data with different seeds): every
+    (id, region) gets the mean score of the members, each member scoring it with its own
+    model that has not seen the gene. The folds are the data's, so every member routes a
+    variant to the same model. A member's score of the same variant set is reused if it
+    is cached next to the member as the output is next to the ensemble
+    (<member>/<output's parent dir>/<output's name>, e.g. benchmark_scores/clinvar.parquet)
+    and is newer than the member's checkpoints."""
+    members = [Path(m) for m in config["ensemble_of"]]
+    df, _ = load_table(config)
+    total = None
+    for member in members:
+        member_cfg = load_config(member / "config.yaml")
+        for key in ("sumstats", "sumstats_file", "annotation_file", "rare_variant_annotations"):
+            if member_cfg[key] != config[key]:
+                raise ValueError(f"{member}: `{key}` differs from the ensemble's config")
+        ckpts = list((member / name).glob("*/best_model.ckpt"))
+        cached = member / output.parent.name / output.name
+        if cached.exists() and ckpts and cached.stat().st_mtime > max(c.stat().st_mtime for c in ckpts):
+            logger.info("%s: cached %s", member.name, cached)
+            scores = pl.read_parquet(cached)
+        else:
+            part = output.with_name(f".{output.stem}_{member.name}.parquet")
+            scores = apply_models(member_cfg, member / name, n_folds, annotation_file, part, df=df)
+            part.unlink()
+        if total is None:
+            total = scores
+            continue
+        total = total.join(
+            scores.select("id", "region", "score", "model"), on=["id", "region"], how="inner",
+            validate="1:1", nulls_equal=True, suffix="_member",
+        )
+        assert total.height == scores.height and (total["model"] == total["model_member"]).all(), (
+            f"{member}: scores other variants, or routes them to other models"
+        )
+        total = total.with_columns(score=pl.col("score") + pl.col("score_member")).drop("score_member", "model_member")
+    total = total.with_columns(score=(pl.col("score") / len(members)).cast(pl.Float32))
+    total.write_parquet(output)
+    logger.info("Wrote %s: %d variants, mean of %d members", output, total.height, len(members))
+    return total
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -549,6 +612,8 @@ def main():
         parser.error("--apply and --output go together")
 
     config = load_config(args.config, args.max_epochs, args.min_epochs)
+    if config.get("ensemble_of") and args.apply is None:
+        parser.error("an ensemble experiment (ensemble_of) has no models of its own: only --apply")
     out_dir = args.exp_dir / args.name
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -557,7 +622,10 @@ def main():
         return
     if args.apply is not None:
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        apply_models(config, out_dir, args.n_folds, args.apply, args.output)
+        if config.get("ensemble_of"):
+            apply_ensemble(config, args.name, args.n_folds, args.apply, args.output)
+        else:
+            apply_models(config, out_dir, args.n_folds, args.apply, args.output)
         return
     names = model_names(args.n_folds)
     name = names[int(args.train)] if args.train.isdigit() else args.train

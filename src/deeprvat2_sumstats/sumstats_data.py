@@ -4,7 +4,11 @@ from pathlib import Path
 import polars as pl
 import torch
 
-from deeprvat2_sumstats.wes_data_loader import _split_seed_genes, standardize_batches
+from deeprvat2_sumstats.wes_data_loader import (
+    _split_seed_genes,
+    smart_standardize,
+    standardize_batches,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +56,9 @@ def train_mask(weight, gene_idx, n_genes, normalize_per_gene=True):
     return mask
 
 
-def make_batch_sumstats(df, genes, anno_cols, weighted_mask, normalize_per_gene=True):
+def make_batch_sumstats(
+    df, genes, anno_cols, weighted_mask, normalize_per_gene=True, anchor_variance=False
+):
     """One full batch in the layout the stock `DeepSet` expects: one pseudo-sample per
     variant.
 
@@ -68,12 +74,16 @@ def make_batch_sumstats(df, genes, anno_cols, weighted_mask, normalize_per_gene=
       `masked.sum() / mask.sum()` into exactly the tex objective; `w_k` alone with
       `normalize_per_gene=False` (see `train_mask`).
     * False (val): boolean mask, because `on_validation_epoch_end` indexes with it.
+
+    `anchor_variance` adds `beta1_var` [G], the sampling variance of each gene's anchor,
+    and `anchor_row` [V], whether the variant is one of the anchor's own: with them
+    `SumStatModelBase.training_step` corrects the loss for the noise in beta1.
     """
     sub = df.filter(pl.col("gene_id").is_in(genes)).sort("gene_id", "id")
     genes = sub.get_column("gene_id").unique(maintain_order=True).to_list()
     gene_to_idx = {g: i for i, g in enumerate(genes)}
 
-    gene_tbl = sub.select("gene_id", "phenotype", "beta1", "n_plof").unique(
+    gene_tbl = sub.select("gene_id", "phenotype", "beta1", "beta1_var", "n_plof").unique(
         subset=["gene_id"], keep="first", maintain_order=True
     )
     assert gene_tbl["gene_id"].to_list() == genes
@@ -123,8 +133,128 @@ def make_batch_sumstats(df, genes, anno_cols, weighted_mask, normalize_per_gene=
         "weight": weight,
         "beta1": torch.tensor(gene_tbl["beta1"].to_numpy(), dtype=torch.float32),
     }
+    if anchor_variance:
+        batch["beta1_var"] = torch.tensor(gene_tbl["beta1_var"].to_numpy(), dtype=torch.float32)
+        batch["anchor_row"] = torch.tensor(sub["anchor_row"].to_numpy(), dtype=torch.bool)
     return batch
 
+
+
+# the per-variant entries of a batch (one row per variant); the rest are per gene or
+# per batch
+PER_VARIANT_KEYS = (
+    "annotations",
+    "variant_gene_idx",
+    "phenotypes",
+    "phenotype_mask",
+    "target",
+    "weight",
+    "gene_features",
+    "anchor_row",
+)
+
+
+class GeneBatches(torch.utils.data.IterableDataset):
+    """Mini-batches of genes from a full batch of `make_batch_sumstats`: each epoch the
+    genes are shuffled (with torch's global RNG, so seeded runs repeat) and dealt into
+    batches of `genes_per_batch`, each holding all variants of its genes.
+
+    A mini-batch has the full batch's layout: the gene axis of `phenotypes` /
+    `phenotype_mask`, `beta1` and `genes` stay whole, only the rows are subset. The
+    train mask holds w_k / W_j, so the training loss of a mini-batch is the mean of
+    its genes' IVW terms, an unbiased estimate of the full-batch loss.
+
+    With `device`, the batch is moved there once and the mini-batches are cut from it
+    on the device, instead of on the CPU and copied every step.
+    """
+
+    def __init__(self, batch: dict, genes_per_batch: int, device=None):
+        if device is not None:
+            batch = {
+                k: v.to(device) if torch.is_tensor(v) else v for k, v in batch.items()
+            }
+        self.batch = batch
+        self.genes_per_batch = genes_per_batch
+        gene_idx = batch["variant_gene_idx"].long()
+        self.order = torch.argsort(gene_idx, stable=True)
+        counts = torch.bincount(gene_idx, minlength=batch["n_genes"]).cpu()
+        self.starts = (torch.cumsum(counts, 0) - counts).tolist()
+        self.counts = counts.tolist()
+
+    def __len__(self):
+        return -(-self.batch["n_genes"] // self.genes_per_batch)
+
+    def rows(self, genes: torch.Tensor) -> torch.Tensor:
+        return torch.cat(
+            [self.order[self.starts[g] : self.starts[g] + self.counts[g]] for g in genes.tolist()]
+        )
+
+    def subset(self, rows: torch.Tensor) -> dict:
+        sub = dict(self.batch)
+        for key in PER_VARIANT_KEYS:
+            if key in sub:
+                sub[key] = self.batch[key][rows]
+        n = len(rows)
+        sub.update(
+            variant_sample_idx=torch.arange(n, device=rows.device), n_samples=n, n_variants=n
+        )
+        return sub
+
+    def __iter__(self):
+        perm = torch.randperm(self.batch["n_genes"])
+        for genes in perm.split(self.genes_per_batch):
+            yield self.subset(self.rows(genes))
+
+
+def make_gene_batch_dataloader(batch: dict, genes_per_batch: int, device=None):
+    return torch.utils.data.DataLoader(
+        GeneBatches(batch, genes_per_batch, device), batch_size=None
+    )
+
+
+CALIB_GROUPS = {
+    "all": pl.lit(True),
+    "hc": pl.col("cls") == "LOFTEE HC",
+    "mis": pl.col("cls") == "missense / inframe",
+    "syn": pl.col("cls") == "synonymous",
+}
+
+
+def make_calibration_batch(calibration_file, genes, anno_cols, standardize_dict=None):
+    """The batch of `SumStatModelBase`'s calibration metrics (`calibration_criterion`):
+    the rows of `calibration_file` in `genes` that are not anchors and have an allele
+    count above the training range.
+
+    `calibration_file` holds one row per variant with `region` (the gene id), `cls`,
+    `ac_bin`, `is_anchor`, `beta`, `beta1`, `v1`, `weight_beta` (plof_eval's evaluation
+    table) and the raw annotations `anno_cols`, which are scaled here with the model's
+    `standardize_dict`. With training on AC 1, these are unseen variants of `genes`.
+    """
+    df = (
+        pl.scan_parquet(calibration_file)
+        .filter(
+            pl.col("region").is_in(list(genes))
+            & ~pl.col("is_anchor")
+            & ~pl.col("ac_bin").str.starts_with("1 ")
+        )
+        .collect()
+        .drop_nulls(["beta", "beta1", "weight_beta"])
+    )
+    annos = df.select(anno_cols).to_numpy()
+    if standardize_dict is not None:
+        annos, _ = smart_standardize(annos, anno_cols, standardize_dict)
+    ww = df["weight_beta"] * df["beta1"] ** 2
+    f32 = lambda s: torch.tensor(s.to_numpy(), dtype=torch.float32)  # noqa: E731
+    logger.info("Calibration batch: %d variants of %d genes", df.height, df["region"].n_unique())
+    return {
+        "annotations": torch.tensor(annos, dtype=torch.float32),
+        "y": f32(df["beta"] / df["beta1"]),
+        "ww": f32(ww),
+        "wc": f32(df["weight_beta"] * (df["beta1"] ** 2 - df["v1"])),
+        "gene_idx": torch.tensor(df["region"].rank("dense").to_numpy() - 1, dtype=torch.long),
+        "groups": torch.tensor(df.select(**CALIB_GROUPS).to_numpy(), dtype=torch.bool),
+        "group_names": list(CALIB_GROUPS),
+    }
 
 
 def _fixed_val_split(df, val_genes_file):
@@ -165,14 +295,24 @@ def prepare_data_sumstats(config, anno_cols, seed_gene_val_frac=0.3, sanity_chec
     return batch_dict, betas, standardize_dict, df, scales
 
 
-def load_sumstats_table(config, anno_cols, sanity_check=False):
+def load_sumstats_table(config, anno_cols, sanity_check=False, extended=False):
     """The filtered per-variant training table, one trait per gene, with targets,
     weights and the calibration anchor. Returns ``(df, scales)``.
 
     This is everything `prepare_data_sumstats` does before the train/val split, so a
     different split (e.g. the cross-fitting folds) sees exactly the same variants.
+
+    `extended` (with `sumstats.train_variant_threshold` > `variant_threshold`): the same
+    genes, traits, target scale and anchors, plus their rows up to that allele count and
+    a column `is_reference` (the row is within `variant_threshold`). The cross-fitting
+    trains the train genes on all of them; folds, val rows, anchors and scoring keep the
+    table without them.
     """
     kw = config["sumstats"]
+    train_threshold = kw.get("train_variant_threshold")
+    if train_threshold is not None and kw.get("train_variant_range") is not None:
+        raise ValueError("train_variant_threshold cannot be combined with train_variant_range")
+    extended = extended and train_threshold is not None
     sumstat_parquet = Path(config["sumstats_file"])
     annotation_parquet = Path(config["annotation_file"])
 
@@ -209,6 +349,8 @@ def load_sumstats_table(config, anno_cols, sanity_check=False):
             )
         lo, hi = train_range
         max_ac = max(max_ac, hi)
+    if extended:
+        max_ac = max(max_ac, train_threshold)
 
     pval = pl.col(kw["gene_pval_col"])
     gene_filter = pval <= kw["gene_pval_threshold"]
@@ -258,10 +400,12 @@ def load_sumstats_table(config, anno_cols, sanity_check=False):
     # `phenotype` breaks ties in pval_fdr: without it the trait picked for a gene with
     # two equally significant associations depends on polars' row order, and the whole
     # train/val split moves between runs.
-    scales = _trait_scale(df, kw["standardize_targets_per_trait"])
+    # (extended: scale and pairs from the reference rows, as without the extra rows)
+    ref_rows = df.filter(pl.col("is_reference")) if extended else df
+    scales = _trait_scale(ref_rows, kw["standardize_targets_per_trait"])
 
     pairs = (
-        df.select("gene_id", "phenotype", "Pvalue")
+        ref_rows.select("gene_id", "phenotype", "Pvalue")
         .unique(maintain_order=True)
         .filter(~pl.col("gene_id").is_in(list(excluded)) if excluded else pl.lit(True))
         .sort("Pvalue", "phenotype")
@@ -288,6 +432,8 @@ def load_sumstats_table(config, anno_cols, sanity_check=False):
         .group_by("gene_id")
         .agg(
             ((pl.col("w") * pl.col("beta")).sum() / pl.col("w").sum()).alias("beta1"),
+            # the sampling variance of beta1, an inverse-variance weighted mean
+            (1.0 / pl.col("w").sum()).alias("beta1_var"),
             pl.len().alias("n_plof"),
         )
     )
@@ -318,11 +464,14 @@ def load_sumstats_table(config, anno_cols, sanity_check=False):
             kw["variant_threshold_col"], lo, hi,
             kw["variant_threshold_col"], kw["variant_threshold"],
         )
-    df = df.drop("is_reference")
+    # the anchor rows: the variants beta1 is the mean of
+    df = df.with_columns(anchor_row=(pl.col(kw["plof_col"]) == 1) & pl.col("is_reference"))
+    if not extended:
+        df = df.drop("is_reference")
 
     # --- genes with too few variants carry no within-gene signal ---------------
     big_enough = (
-        df.group_by("gene_id")
+        (df.filter(pl.col("is_reference")) if extended else df).group_by("gene_id")
         .agg(pl.len().alias("n"))
         .filter(pl.col("n") >= kw["min_variants_per_gene"])
         .select("gene_id")
@@ -370,13 +519,22 @@ def make_batches_sumstats(df, gene_dict, config, anno_cols):
             # then W_j = n_variants for that gene.
             df, genes, anno_cols, weighted_mask= (split == "train"),
             normalize_per_gene=config["sumstats"].get("normalize_per_gene", True),
+            # sumstats.anchor_variance_correction: the train loss is corrected for the
+            # sampling variance of beta1 (off by default)
+            anchor_variance=(split == "train")
+            and config["sumstats"].get("anchor_variance_correction", False),
         )
         for split, genes in gene_dict.items()
     }
 
     standardize_dict = None
     if config.get("standardize_annotations", False):
-        batch_dict, standardize_dict = standardize_batches(batch_dict, anno_cols)
+        # standardize_ignore_na_fill: the fill values of missing annotations are left out
+        # of the fit (a model that masks them, e.g. gated_mono's mask_missing_scores)
+        batch_dict, standardize_dict = standardize_batches(
+            batch_dict, anno_cols,
+            na_suffix="_is_na" if config.get("standardize_ignore_na_fill", False) else None,
+        )
 
     betas = batch_dict["train"]["beta1"].clone()
     return batch_dict, betas, standardize_dict

@@ -89,7 +89,7 @@ from sumstats_crossfit import routing  # noqa: E402
 REPO_DIR = Path(__file__).resolve().parents[2]
 PROJECT = Path("${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats")
 DEFAULTS = {
-    "config": REPO_DIR / "configs" / "genebass_sumstats.yaml",
+    "config": REPO_DIR / "configs" / "genebass_sumstats_deepset.yaml",
     "cadd_feature_file": PROJECT / "annotation/genebass/"
     "cadd_v1.7_model_features_interactions_caddscaled.parquet",
     # default: experiments/sumstats_cadd_features/linear_crossfit[_deeprvat_features][_all_variants]

@@ -21,7 +21,9 @@ Penalties (off by default): head_out_l2 · ‖w‖² on H's output weights and s
 on the skip's, added to the loss on top of the optimizer's weight decay; anchor_l2 ·
 mean_j (φ̄_j^anchor − 1)², where φ̄_j^anchor is gene j's weighted mean φ over its anchor
 variants (`anchor_column`, the pLoF flag β1_j is the weighted mean effect of): by the
-definition of β1_j their mean score is 1.
+definition of β1_j their mean score is 1. gate_l1 · the mean gate over the observed
+(variant, score) pairs of `gate_l1_classes` × `gate_l1_scores`: a score acts within a
+consequence class only where that lowers the loss by more than the penalty.
 
 Every score enters raw: standardised, with the fill value the data prep imputed where
 it is missing (asinh first with `score_asinh`). With "iqr" and "zscore" the model never
@@ -365,6 +367,9 @@ class GatedMonoModel(SumStatModelBase):
         offset_columns: Sequence[str] = (),
         anchor_l2: float = 0.0,
         anchor_column: str = "loftee_hc",
+        gate_l1: float = 0.0,
+        gate_l1_classes: Sequence[str] = (),
+        gate_l1_scores: Sequence[str] = (),
         score_hidden: Sequence[int] = (32,),
         score_activation: Union[str, Sequence[str]] = "tanh",
         score_dim: int = 4,
@@ -408,6 +413,9 @@ class GatedMonoModel(SumStatModelBase):
         offset_columns: name prefixes of consequence flags c_o (a subset of c) that add a learned, unconstrained uᵀ c_o to φ (u = 0 at init): a direct per-flag shift, 0 for a variant with none of them set. Empty: none.
         anchor_l2: weight of the anchor-consistency penalty, the mean over the batch's genes of (φ̄_j − 1)², φ̄_j the gene's loss-weighted mean φ over its `anchor_column` variants; 0: none.
         anchor_column: the annotation column flagging the anchor variants (the config's sumstats.plof_col); only read with anchor_l2 > 0.
+        gate_l1: weight of the gate penalty, the mean gate over the (variant, monotone score) pairs where the score is observed, of the variants in `gate_l1_classes` and the scores in `gate_l1_scores`: a score keeps its influence in a class only where it lowers the loss by more than the penalty. 0: none. Needs score_gate.
+        gate_l1_classes: the consequence classes (`CONSEQUENCE_CLASSES`, "other") whose variants the gate penalty covers; empty: every variant.
+        gate_l1_scores: name prefixes of the monotone scores the gate penalty covers; empty: every monotone score.
         score_hidden: widths of T_s's hidden layers.
         score_activation: their activation, "tanh" or "mono_gelu": one for every layer, or a list with one per layer.
         score_dim: width of X_s, T_s's output.
@@ -524,6 +532,19 @@ class GatedMonoModel(SumStatModelBase):
         if anchor_l2 > 0 and anchor_column not in annotations:
             raise ValueError(f"anchor_l2 needs the anchor_column {anchor_column!r} among the annotations")
         self._anchor_idx = annotations.index(anchor_column) if anchor_column in annotations else None
+        # the gate penalty's classes (indices in class_names) and scores (a 0/1 mask)
+        unknown = [c for c in gate_l1_classes if c not in self.class_names]
+        if unknown:
+            raise ValueError(f"gate_l1_classes {unknown} unknown; one of {self.class_names}")
+        penalized = [not gate_l1_scores or n.startswith(tuple(gate_l1_scores)) for n in self.monotone_names]
+        if not any(penalized):
+            raise ValueError(f"gate_l1_scores {list(gate_l1_scores)} select no monotone score")
+        self.register_buffer(
+            "gate_l1_class_idx",
+            torch.tensor([self.class_names.index(c) for c in gate_l1_classes], dtype=torch.long),
+            persistent=False,
+        )
+        self.register_buffer("gate_l1_score_mask", torch.tensor(penalized), persistent=False)
         d_c, d_m = len(part["consequence"]), len(part["na"])
         d_mono, d_free = len(self.monotone_names), len(self.free_names)
         d_g = ctx_hidden[-1]
@@ -595,12 +616,14 @@ class GatedMonoModel(SumStatModelBase):
             raise ValueError("missing_value only applies to score_transformation 'learnt'")
         if args["mask_missing_scores"] is True and args["score_transformation"] == "learnt":
             raise ValueError("mask_missing_scores applies to 'iqr' / 'zscore' / 'range'; with 'learnt' use missing_value: zero")
-        for name in ("head_out_l2", "skip_l2", "anchor_l2"):
+        for name in ("head_out_l2", "skip_l2", "anchor_l2", "gate_l1"):
             v = args[name]
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not v >= 0:
                 raise ValueError(f"{name} must be a number >= 0, not {v!r}")
         if args["skip_l2"] > 0 and args["score_skip"] is not True:
             raise ValueError("skip_l2 needs score_skip: true")
+        if args["gate_l1"] > 0 and args["score_gate"] is not True:
+            raise ValueError("gate_l1 needs score_gate: true")
         for name in ("score_gate", "score_asinh", "score_skip", "mask_missing_scores", "na_in_context", "na_in_gate"):
             if not isinstance(args[name], bool):
                 raise ValueError(f"{name} must be true or false, not {args[name]!r}")
@@ -827,7 +850,7 @@ class GatedMonoModel(SumStatModelBase):
 
     # --- SumStatModelBase ------------------------------------------------------
     def _score(self, annotations: torch.Tensor, q: Optional[torch.Tensor] = None):
-        """φ [V]; the penalties head_out_l2 / skip_l2 where > 0; as validation extras the gate, where each monotone
+        """φ [V]; the penalties head_out_l2 / skip_l2 / gate_l1 where > 0; as validation extras the gate, where each monotone
         score is observed, the consequence class, and per variant the fraction of
         tanh units of T_s and of H with |pre-activation| > 3 and, per mono_gelu layer
         k of T_s / H, the fraction of its units beyond that (`lin_score_<k>`,
@@ -853,7 +876,20 @@ class GatedMonoModel(SumStatModelBase):
             penalties["head_out_l2"] = (self.hparams.head_out_l2, self.head.out.weight.pow(2).sum())
         if self.hparams.get("skip_l2", 0.0) > 0:
             penalties["skip_l2"] = (self.hparams.skip_l2, self.skip.weight.pow(2).sum())
+        if self.hparams.get("gate_l1", 0.0) > 0:
+            penalties["gate_l1"] = (self.hparams.gate_l1, self._gate_penalty(t["gate"], extras))
         return t["phi"], penalties, extras
+
+    def _gate_penalty(self, gate: torch.Tensor, extras: dict) -> torch.Tensor:
+        """The mean gate over the penalized (variant, score) pairs (see `gate_l1`); 0
+        if the batch has none."""
+        covered = extras["observed"] & self.gate_l1_score_mask
+        if self.gate_l1_class_idx.numel():
+            covered = covered & torch.isin(extras["cons_class"], self.gate_l1_class_idx)[:, None]
+        n = covered.sum()
+        if n == 0:
+            return gate.new_zeros(())
+        return (gate.float() * covered).sum() / n
 
     def _batch_penalties(self, phi: torch.Tensor, batch: dict) -> dict:
         """anchor_l2 > 0: the mean over the batch's genes with anchor variants of
