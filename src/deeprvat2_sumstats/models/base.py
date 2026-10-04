@@ -116,6 +116,8 @@ class SumStatModelBase(_GeneMetricsMixin, lt.LightningModule):
         else:
             self.b_j = nn.Parameter(torch.randn(n_genes) * 0.01)
         self.validation_step_outputs = []
+        # set by `train_once` from the batch dict's "calib" entry, if any
+        self.calib_batch = None
         # the train batches of the current epoch (one with full-batch training, one
         # per gene batch otherwise), scored in eval mode for the train_* metrics
         self._train_batches = []
@@ -168,6 +170,20 @@ class SumStatModelBase(_GeneMetricsMixin, lt.LightningModule):
         squared_error = (batch["phenotypes"] - y_hat) ** 2
         mse = (squared_error * mask).sum() / mask.sum().clamp(min=1)
         loss = mse
+        if "beta1_var" in batch:
+            # Errors in variables: with beta1 = b1 + e, Var(e) = v1, the expected squared
+            # error is that of the true anchor plus v1·φ². Taking it off makes the loss
+            # unbiased for the true anchor's, with the minimiser Σ w β̂ β1 / Σ w (β1² − v1)
+            # (the pooled ratio of the calibration metrics) instead of the attenuated
+            # Σ w β̂ β1 / Σ w β1². Not on the anchor's own variants: β1 is their mean, so
+            # their uncorrected minimiser is already 1. v1 is capped at ANCHOR_VAR_CAP·β1²,
+            # which keeps the loss bounded below for a gene whose anchor is mostly noise.
+            v1 = torch.minimum(batch["beta1_var"], ANCHOR_VAR_CAP * self.beta1**2)
+            off_anchor = (~batch["anchor_row"]).to(mask.dtype)[:, None]
+            scores = self._scatter_to_genes(phi, batch)
+            correction = (v1 * scores**2 * mask * off_anchor).sum() / mask.sum().clamp(min=1)
+            loss = loss - correction
+            self.log("train_anchor_var_correction", correction, on_step=True, on_epoch=True, batch_size=batch["n_samples"])
         for weight, value in penalties.values():
             loss = loss + weight * value
         n = batch["n_samples"]
@@ -266,6 +282,9 @@ class SumStatModelBase(_GeneMetricsMixin, lt.LightningModule):
             )
         outputs.clear()
 
+        if self.calib_batch is not None:
+            metrics.update(self._calibration_metrics())
+
         for name, value in metrics.items():
             self.log(f"val_{name}", value)
 
@@ -283,6 +302,61 @@ class SumStatModelBase(_GeneMetricsMixin, lt.LightningModule):
             )
             for name, value in train_metrics.items():
                 self.log(f"train_{name}", value)
+
+
+    def _calibration_metrics(self) -> dict:
+        """calib_crit and calib_ece_<group> of the calibration batch (see
+        `calibration_criterion`), scored in eval mode with the weights being validated."""
+        batch = {
+            k: v.to(self.device) if torch.is_tensor(v) else v for k, v in self.calib_batch.items()
+        }
+        self.calib_batch = batch  # moved once
+        with torch.no_grad():
+            phi, _, _ = self._score(batch["annotations"])
+        crit, ece = calibration_criterion(
+            phi, batch["y"], batch["ww"], batch["wc"], batch["gene_idx"], batch["groups"]
+        )
+        metrics = {"calib_crit": crit}
+        for name, value in zip(batch["group_names"], ece):
+            metrics[f"calib_ece_{name}"] = value
+        return metrics
+
+
+# cap of the anchor's sampling variance in the corrected loss, as a share of beta1²
+ANCHOR_VAR_CAP = 0.5
+
+# score bins of the calibration criterion: < 0, ten of width 0.1, >= 1
+CALIB_EDGES = tuple(round(0.1 * i, 1) for i in range(11))
+CALIB_MIN_GENES = 20
+
+
+def calibration_criterion(phi, y, ww, wc, gene_idx, groups):
+    """(crit, ece [n_groups]): calibration of φ against y = β̂/β1 over equal-width score
+    bins, every bin counted equally.
+
+    Per group (a column of `groups` [V, n_groups], bool) and score bin: predicted =
+    Σ ww φ / Σ ww, observed = Σ ww y / Σ wc (ww = w β1², wc = w (β1² − v1), the pooled
+    ratio with its correction for the sampling variance of β1); ece = the mean
+    |observed − predicted| over the bins with at least CALIB_MIN_GENES genes (NaN for a
+    group with none); crit = the mean ece of the groups that have one.
+    """
+    phi, y, ww, wc = phi.double(), y.double(), ww.double(), wc.double()
+    edges = torch.tensor(CALIB_EDGES, dtype=phi.dtype, device=phi.device)
+    n_bins = edges.numel() + 1
+    bins = torch.bucketize(phi, edges, right=True)
+    n_genes = int(gene_idx.max()) + 1 if gene_idx.numel() else 0
+    ece = []
+    for k in range(groups.shape[1]):
+        m = groups[:, k]
+        b = bins[m]
+        seg = lambda v: phi.new_zeros(n_bins).index_add_(0, b, v[m])  # noqa: E731
+        present = torch.zeros(n_genes, n_bins, dtype=torch.bool, device=phi.device)
+        present[gene_idx[m], b] = True
+        valid = present.sum(0) >= CALIB_MIN_GENES
+        err = (seg(ww * y) / seg(wc) - seg(ww * phi) / seg(ww)).abs()
+        ece.append(err[valid].mean() if valid.any() else phi.new_tensor(float("nan")))
+    ece = torch.stack(ece).float()
+    return ece.nanmean(), ece
 
 
 def _ivw_mse_free_bias(phi, target, weight, gene_idx, beta1) -> torch.Tensor:

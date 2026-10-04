@@ -5,6 +5,7 @@ from deeprvat2_sumstats.models import (  # noqa: F401
     MODEL_REGISTRY,
     DeepSet,
     GatedMonoModel,
+    PerLoFModel,
     SumStatModelBase,
     build_model,
     get_model_class,

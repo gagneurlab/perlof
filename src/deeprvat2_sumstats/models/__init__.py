@@ -14,12 +14,14 @@ import torch
 from deeprvat2_sumstats.models.base import SumStatModelBase
 from deeprvat2_sumstats.models.deepset import DeepSet
 from deeprvat2_sumstats.models.gated_mono import GatedMonoModel
+from deeprvat2_sumstats.models.perlof import PerLoFModel
 
 logger = logging.getLogger(__name__)
 
 MODEL_REGISTRY = {
     "DeepSet": DeepSet,
     "gated_mono": GatedMonoModel,
+    "perlof": PerLoFModel,
 }
 
 

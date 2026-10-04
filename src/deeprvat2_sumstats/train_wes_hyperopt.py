@@ -20,6 +20,8 @@ Typical use::
 import argparse
 import copy
 import gc
+import hashlib
+import json
 import logging
 import os
 import pickle
@@ -116,17 +118,22 @@ class BestScoreToSummary(Callback):
 
 
 class DelayedEarlyStopping(EarlyStopping):
-    """EarlyStopping that only starts counting after ``start_epoch``."""
+    """EarlyStopping that only looks at the epochs from ``start_epoch`` on: the patience
+    counts from there, and against the best value since then (an earlier peak is
+    forgotten, as `DelayedModelCheckpoint` never saved it)."""
 
     def __init__(self, start_epoch=0, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.start_epoch = start_epoch
+        self._started = False
 
     def _run_early_stopping_check(self, trainer):
         if trainer.current_epoch < self.start_epoch:
             return
-        if trainer.current_epoch == self.start_epoch:
+        if not self._started:  # not `== start_epoch`: validation may skip that epoch
+            self._started = True
             self.wait_count = 0
+            self.best_score = torch.tensor(torch.inf if self.monitor_op == torch.lt else -torch.inf)
         super()._run_early_stopping_check(trainer)
 
 
@@ -158,7 +165,11 @@ class WeightEMA(Callback):
     checkpoint use the averaged weights (swapped in at validation start); the raw weights
     come back when training resumes (not at validation end: Lightning runs the
     checkpoint callback after every other callback's `on_validation_end`). The model is
-    left with the averaged weights when the fit ends."""
+    left with the averaged weights when the fit ends.
+
+    For a model with `positive_parameters()` (raw weights it uses as |W|), those are
+    averaged as |W|: the average of the weights the model computes with. The average of
+    the raw W would shrink towards 0 where a raw weight changes sign."""
 
     def __init__(self, decay: float):
         super().__init__()
@@ -171,14 +182,19 @@ class WeightEMA(Callback):
     def _params(self, pl_module):
         return [p for p in pl_module.parameters() if p.requires_grad]
 
+    def _values(self, pl_module):
+        """The parameters as averaged: |W| for the model's `positive_parameters`."""
+        positive = {id(p) for p in getattr(pl_module, "positive_parameters", list)()}
+        return [p.detach().abs() if id(p) in positive else p.detach() for p in self._params(pl_module)]
+
     def on_train_batch_end(self, trainer, pl_module, outputs, batch, batch_idx):
-        params = self._params(pl_module)
+        values = self._values(pl_module)
         if self.ema is None:
-            self.ema = [p.detach().clone() for p in params]
+            self.ema = [v.clone() for v in values]
             return
         with torch.no_grad():
-            for e, p in zip(self.ema, params):
-                e.lerp_(p.detach(), 1.0 - self.decay)
+            for e, v in zip(self.ema, values):
+                e.lerp_(v, 1.0 - self.decay)
 
     def _swap_in(self, pl_module):
         if self.ema is None or self._raw is not None:
@@ -723,8 +739,21 @@ def run_trainer_sweep_local(config, log_dir, **kwargs):
 
 
 # --------------------------------------------------------------------------
+# config keys that do not change the prepared batches
+NOT_DATA_KEYS = ("model", "training", "compile_model", "repeat", "base_seed", "data_cache_file", "run_name")
+
+
+def data_fingerprint(config, seed_gene_val_frac) -> str:
+    """Hash of everything in the config that the prepared batches depend on (the data
+    files, the filters, the annotations, the scaling) and of the validation fraction."""
+    data = {k: v for k, v in config.items() if k not in NOT_DATA_KEYS}
+    text = json.dumps({"config": data, "seed_gene_val_frac": seed_gene_val_frac}, sort_keys=True, default=str)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 def load_or_prepare_data(config, anno_cols_all, seed_gene_val_frac, cache_file):
     standardize = config.get("standardize_annotations", False)
+    fingerprint = data_fingerprint(config, seed_gene_val_frac)
 
     if cache_file is not None and Path(cache_file).exists():
         logger.info("Loading prepared batches from %s", cache_file)
@@ -740,6 +769,16 @@ def load_or_prepare_data(config, anno_cols_all, seed_gene_val_frac, cache_file):
                 f"Cache at {cache_file} was built with standardize_annotations="
                 f"{cached.get('standardized', False)}, config says {standardize}; "
                 "delete it and re-run the preparation step"
+            )
+        if "fingerprint" not in cached:
+            logger.warning(
+                "Cache at %s was written without a fingerprint: it can not be checked against "
+                "the config's data settings and --seed-gene-val-frac", cache_file,
+            )
+        elif cached["fingerprint"] != fingerprint:
+            raise ValueError(
+                f"Cache at {cache_file} was built with other data settings (the config outside "
+                f"{list(NOT_DATA_KEYS)}, or --seed-gene-val-frac); delete it and re-run the preparation step"
             )
         return cached["batch_dict"], cached["betas"], cached.get("standardize_dict")
 
@@ -757,6 +796,7 @@ def load_or_prepare_data(config, anno_cols_all, seed_gene_val_frac, cache_file):
                 "anno_cols": anno_cols_all,
                 "standardized": standardize,
                 "standardize_dict": standardize_dict,
+                "fingerprint": fingerprint,
             },
             tmp_file,
         )

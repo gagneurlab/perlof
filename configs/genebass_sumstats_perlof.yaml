@@ -1,0 +1,186 @@
+# PerLoFModel on the Genebass summary statistics of AC 1 variants: the released model
+# (configs/genebass_sumstats.yaml, GatedMonoModel) in its own class, with three fixes:
+#   * a missing score is the lowest value a score can take (score_clamp from 0, not -0.5);
+#   * early stopping ignores the epochs before the checkpoint window (early_stopping.start_epoch);
+#   * the weight EMA averages the positive weights as |W|.
+# Not the released model: train and evaluate it before it replaces configs/genebass_sumstats.yaml.
+#   notebooks/sumstats_ensemble.sh EXP_DIR 8 configs/genebass_sumstats_perlof.yaml
+
+sumstats:
+  target_col: mean_pheno_value
+  se_col: SE
+  plof_col: loftee_hc
+  variant_threshold_col: AC_proxy
+  variant_threshold: 1
+  gene_pval_col: Pvalue_Burden
+  gene_pval_threshold: 6.7e-07
+  pheno_col: phenocode
+  standardize_targets_per_trait: true
+  min_plof_variants: 3
+  min_abs_beta1: 0.02
+  min_variants_per_gene: 10
+  genes_to_exclude: []
+
+# Seed of the run: base_seed + N for `repeat: repN`. sumstats_ensemble.sh writes one config per
+# seed (rep0, rep1, ...) from this file.
+repeat: rep0
+base_seed: 1000
+sumstats_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/genebass/genebass_variant_effects_genebass_pairs_processed.parquet
+annotation_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/genebass/vep_annotations_processed_cadd_fill_na.parquet
+standardize_annotations: true
+rare_variant_annotations:
+- am_pathogenicity
+- am_pathogenicity_is_na
+- consequence_frameshift_variant
+- consequence_inframe_deletion
+- consequence_inframe_insertion
+- consequence_missense_variant
+- consequence_protein_altering_variant
+- consequence_splice_acceptor_variant
+- consequence_splice_donor_variant
+- consequence_splice_region_variant
+- consequence_start_lost
+- consequence_stop_gained
+- consequence_stop_lost
+- pangolin_score
+- pangolin_score_is_na
+- relative_cds_position
+- relative_cds_position_is_na
+- variant_length
+- variant_length_is_na
+- loftee_hc
+- loftee_lc
+- loftee2_relaxed
+- loftee2_strict
+- loftee2_is_na
+- next_in_frame_relative
+- next_in_frame_relative_is_na
+- nmdetective_ai
+- nmdetective_ai_is_na
+- nmdetective_bplus
+- nmdetective_bplus_is_na
+- gpn_score
+- gpn_score_is_na
+- gpn-star-hg38-v100-200m
+- gpn-star-hg38-v100-200m_is_na
+- gpn-star-hg38-p243-200m
+- gpn-star-hg38-p243-200m_is_na
+- gpn-star-hg38-m447-200m
+- gpn-star-hg38-m447-200m_is_na
+- is_insertion
+- is_deletion
+- ted_domain
+- low_complexity_domain
+- absplice2_max
+- absplice2_max_is_na
+- cpt1_llr
+- cpt1_llr_is_na
+- consequence_coding_sequence_variant
+- consequence_intron_variant
+- consequence_splice_donor_region_variant
+- consequence_start_retained_variant
+- consequence_stop_retained_variant
+- consequence_synonymous_variant
+- plddt_ordered
+- esmc_llr
+- esmc_llr_is_na
+- plddt_ordered_is_na
+
+# PerLoFModel (deeprvat2_sumstats.models.perlof): the scores enter monotonically, range-scaled
+# onto [0, 1] and clamped to score_clamp, a missing score at 0 (the benign end); each is scaled by
+# a context gate. na_in_gate / score_tower / score_skip / ctx_hidden are the ablations.
+model:
+  config:
+    model_class: perlof
+    consequence_columns:
+    - consequence_
+    - loftee_
+    - loftee2_
+    - is_insertion
+    - is_deletion
+    - ted_domain
+    - low_complexity_domain
+    - plddt_ordered
+    context_columns:
+    - relative_cds_position
+    - variant_length
+    - nmdetective_ai
+    - nmdetective_bplus
+    - next_in_frame_relative
+    score_columns:
+    - am_pathogenicity
+    - cpt1_llr
+    - esmc_llr
+    - pangolin_score
+    - absplice2_max
+    - gpn_score
+    - gpn-star-hg38-v100-200m
+    - gpn-star-hg38-p243-200m
+    - gpn-star-hg38-m447-200m
+    exclude_columns: []
+    na_suffix: _is_na
+    score_signs: null
+    score_clamp:
+    - 0.0
+    - 1.5
+    na_in_gate: true
+    score_tower: true
+    score_activation: tanh
+    score_hidden:
+    - 32
+    score_dim: 4
+    score_skip: true
+    ctx_hidden:
+    - 8
+    - 8
+    - 8
+    - 8
+    ctx_dropout: 0.2
+    ctx_activation: gelu
+    head_hidden:
+    - 32
+    - 32
+    head_activation:
+    - tanh
+    - mono_gelu
+    mono_dropout: 0.2
+    optimizer:
+      lr: 0.001
+      weight_decay: 0.01
+      lr_decay: 1.0
+      lr_decay_every: 1000
+    metrics:
+      objective: avg_correlation
+      objective_mode: max
+  type: perlof
+
+# Training: batches of gene_batch_size genes; the checkpoint is the best validation correlation
+# from epoch checkpoint.start_epoch on, of an exponential moving average of the weights (ema_decay).
+# Early stopping counts from the same epoch (early_stopping.start_epoch), against the best since.
+training:
+  early_stopping:
+    start_epoch: 200
+    min_delta: 1.0e-07
+    mode: max
+    patience: 50
+    verbose: true
+  pl_trainer:
+    accelerator: auto
+    devices: 1
+    check_val_every_n_epoch: 1
+    log_every_n_steps: 50
+    enable_progress_bar: false
+    max_epochs: 2000
+    min_epochs: 500
+    gradient_clip_val: 0.5
+    precision: bf16-mixed
+  config:
+    wandb_project: deeprvat_sumstats
+    wandb_entity: deeprvat2
+  gene_batch_size: 16
+  checkpoint:
+    start_epoch: 200
+  ema_decay: 0.995
+  wandb_watch: false
+compile_model: false
+standardize_ignore_na_fill: true
