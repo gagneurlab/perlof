@@ -167,12 +167,15 @@ class WeightEMA(Callback):
     checkpoint callback after every other callback's `on_validation_end`). The model is
     left with the averaged weights when the fit ends.
 
-    For a model with `positive_parameters()` (raw weights it uses as |W|), those are
-    averaged as |W|: the average of the weights the model computes with. The average of
-    the raw W would shrink towards 0 where a raw weight changes sign."""
+    The average is over the raw parameters. For a weight a model uses as |W| this is not
+    the average of the weights it computed with: a raw weight that keeps changing sign
+    averages towards 0, a mild shrinkage (it calibrated better at AC > 1 than the
+    alternative, perlof_search round 16). `abs_positive` (`training.ema_abs_positive`)
+    averages |W| instead for the model's `positive_parameters()`."""
 
-    def __init__(self, decay: float):
+    def __init__(self, decay: float, abs_positive: bool = False):
         super().__init__()
+        self.abs_positive = abs_positive
         if not 0.0 < decay < 1.0:
             raise ValueError(f"ema_decay must be in (0, 1), not {decay!r}")
         self.decay = decay
@@ -184,7 +187,7 @@ class WeightEMA(Callback):
 
     def _values(self, pl_module):
         """The parameters as averaged: |W| for the model's `positive_parameters`."""
-        positive = {id(p) for p in getattr(pl_module, "positive_parameters", list)()}
+        positive = {id(p) for p in getattr(pl_module, "positive_parameters", list)()} if self.abs_positive else set()
         return [p.detach().abs() if id(p) in positive else p.detach() for p in self._params(pl_module)]
 
     def on_train_batch_end(self, trainer, pl_module, outputs, batch, batch_idx):
@@ -632,7 +635,7 @@ def train_once(
     # training.ema_decay: validate and checkpoint an EMA of the weights (default: off)
     ema_decay = this_config["training"].get("ema_decay")
     if ema_decay is not None:
-        callbacks.append(WeightEMA(float(ema_decay)))
+        callbacks.append(WeightEMA(float(ema_decay), this_config["training"].get("ema_abs_positive", False)))
     if this_run is not None:
         callbacks.append(
             BestScoreToSummary(checkpoint_callback, objective_key, this_run)

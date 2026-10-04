@@ -1,12 +1,12 @@
-# The PerLoF model (`rsgmnb_ckema` of notebooks/perlof_search): GatedMonoModel trained on Genebass
-# summary statistics of AC 1 variants. This is the default config of notebooks/sumstats_crossfit.py.
+# The PerLoF model: PerLoFModel (deeprvat2_sumstats.models.perlof) trained on the Genebass summary
+# statistics of AC 1 variants. This is the default config of notebooks/sumstats_crossfit.py and
+# notebooks/sumstats_ensemble.sh (`p16_rawema` of notebooks/perlof_search).
 #
-# The released score is an ensemble: the mean of 8 cross-fitted runs of this config that differ
-# only in their seed (notebooks/sumstats_ensemble.sh; see docs/training.md).
-# The earlier DeepSet config is configs/genebass_sumstats_deepset.yaml.
+# The score is an ensemble: the mean of 8 cross-fitted runs of this config that differ only in
+# their seed (notebooks/sumstats_ensemble.sh; see docs/training.md).
+# Its predecessor, GatedMonoModel with a clamp of the scores from -0.5 (`rsgmnb_ckema`), is
+# configs/genebass_sumstats_gated_mono.yaml; the DeepSet config configs/genebass_sumstats_deepset.yaml.
 
-# Data preparation: Genebass variant effects of AC 1 variants (AC_proxy <= 1) in the genes with
-# a significant burden test; beta_1 of a gene is the weighted mean effect of its LOFTEE HC variants.
 sumstats:
   target_col: mean_pheno_value
   se_col: SE
@@ -28,12 +28,7 @@ repeat: rep0
 base_seed: 1000
 sumstats_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/genebass/genebass_variant_effects_genebass_pairs_processed.parquet
 annotation_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/genebass/vep_annotations_processed_cadd_fill_na.parquet
-
-# Scaling of the annotations (scores go through model.config.score_transformation instead);
-# with standardize_ignore_na_fill (below) the fill values of missing annotations are left out of it.
 standardize_annotations: true
-
-# The model's inputs, in this order. <score>_is_na flags a missing score.
 rare_variant_annotations:
 - am_pathogenicity
 - am_pathogenicity_is_na
@@ -92,12 +87,12 @@ rare_variant_annotations:
 - esmc_llr_is_na
 - plddt_ordered_is_na
 
-# GatedMonoModel (deeprvat2_sumstats.models.gated_mono): scores enter monotonically (range-scaled,
-# linear skip), gated by a context tower over the consequence and context columns; missing scores
-# are masked to the benign end (mask_missing_scores).
+# PerLoFModel (deeprvat2_sumstats.models.perlof): the scores enter monotonically, range-scaled
+# onto [0, 1] and clamped to score_clamp, a missing score at 0 (the benign end); each is scaled by
+# a context gate. na_in_gate / score_tower / score_skip / ctx_hidden are the ablations.
 model:
   config:
-    model_class: gated_mono
+    model_class: perlof
     consequence_columns:
     - consequence_
     - loftee_
@@ -125,10 +120,12 @@ model:
     - gpn-star-hg38-m447-200m
     exclude_columns: []
     na_suffix: _is_na
-    score_transformation: range
-    score_asinh: false
     score_signs: null
-    score_gate: true
+    score_clamp:
+    - 0.0
+    - 1.5
+    na_in_gate: true
+    score_tower: true
     score_activation: tanh
     score_hidden:
     - 32
@@ -148,7 +145,6 @@ model:
     - tanh
     - mono_gelu
     mono_dropout: 0.2
-    gene_bias: zero
     optimizer:
       lr: 0.001
       weight_decay: 0.01
@@ -157,13 +153,15 @@ model:
     metrics:
       objective: avg_correlation
       objective_mode: max
-    mask_missing_scores: true
-  type: gated_mono
+  type: perlof
 
 # Training: batches of gene_batch_size genes; the checkpoint is the best validation correlation
-# from epoch checkpoint.start_epoch on, of an exponential moving average of the weights (ema_decay).
+# from epoch checkpoint.start_epoch on, of an exponential moving average of the raw weights
+# (ema_decay; ema_abs_positive: true would average the positive weights as |W|).
+# Early stopping counts from the same epoch (early_stopping.start_epoch), against the best since.
 training:
   early_stopping:
+    start_epoch: 200
     min_delta: 1.0e-07
     mode: max
     patience: 50

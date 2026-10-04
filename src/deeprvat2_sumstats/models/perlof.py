@@ -41,9 +41,11 @@ training variants where score i is observed (`_score_signs`), unless `score_sign
 fixes it. The signs and lo / hi are stored in the hparams, so a checkpoint needs no
 data.
 
-With weight EMA (`training.ema_decay`) the average is taken over |W| for the
-`positive_parameters`, the weights the model computes with, not over the raw W (whose
-average shrinks towards 0 when a raw weight changes sign).
+The weight EMA (`training.ema_decay`) averages the raw W, also of the
+`positive_parameters`: a raw weight that keeps changing sign averages towards 0, which
+shrinks the noisiest positive weights. `training.ema_abs_positive` averages |W|, the
+weights the model computes with, instead; that gave scores about 4% more spread out and
+lower calibration slopes at AC > 1 (perlof_search round 16).
 """
 
 import logging
@@ -395,7 +397,10 @@ class PerLoFModel(SumStatModelBase):
     def from_gated_mono(cls, model) -> "PerLoFModel":
         """The `PerLoFModel` with the φ of `model`, a `GatedMonoModel` of the released
         configuration (range-scaled, masked scores with the gate, no per-gene bias, no
-        offsets): the same weights, with `GatedMonoModel`'s clamp of the scores."""
+        offsets): the same weights, with `GatedMonoModel`'s clamp of the scores
+        (`GATED_MONO_CLAMP`). Under that clamp an observed score below its lo_i has z < 0,
+        so it does count as more benign than a missing one: the property of the default
+        `score_clamp` does not hold for a converted model."""
         h = model.hparams
         required = {
             "score_transformation": "range", "mask_missing_scores": True, "score_gate": True,

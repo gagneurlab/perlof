@@ -38,8 +38,10 @@ mean effect.
 
 ## Training the PerLoF model
 
-`configs/genebass_sumstats.yaml` is the PerLoF model: a `GatedMonoModel` trained on the AC 1
-variants, with weight EMA and no checkpoint before epoch 200. The released score is an
+`configs/genebass_sumstats.yaml` is the PerLoF model: a `PerLoFModel`
+(`deeprvat2_sumstats.models.perlof`) trained on the AC 1 variants, with weight EMA and no
+checkpoint before epoch 200. Its predecessor, `GatedMonoModel`, is
+`configs/genebass_sumstats_gated_mono.yaml`. The score is an
 ensemble, the mean of 8 cross-fitted runs of this config that differ only in their seed:
 
 ```bash
