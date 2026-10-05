@@ -20,6 +20,8 @@ tools:
   - protein_domains
   - encode
   - cpt1
+  - esmc
+  - plddt
   - promoter_ai
   - pai3
   - loftee2
@@ -79,6 +81,14 @@ input_files:
   # CPT-1 annotation files
   cpt1_dir: ${PERLOF_DATA}/project/ukbbgym/annotation_files/cpt1_song
   uniprot_map_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/uniprot_df.csv
+  # ESM-C LLRs per (canonical transcript, position, alt aa), built by
+  # utils/esmc/precompute_esmc_scores.py + prepare_esmc_scores.py
+  esmc_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/esmc/esmc_600m_canonical.parquet
+  # AlphaFold human proteome v6 (https://ftp.ebi.ac.uk/pub/databases/alphafold/latest/)
+  # and the per-residue pLDDT table extracted from it by extract_alphafold_plddt
+  # (if alphafold_plddt_file is unset, it is built from the tar into tmp/)
+  alphafold_tar: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/alphafold/UP000005640_9606_HUMAN_v6.tar
+  alphafold_plddt_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/alphafold/alphafold_v6_plddt_residues.parquet
   # ENCODE cCRE BED file – cCRE types in the BlockCount column (e.g. PLS, pELS, dELS, CA, ...)
   encode_bed_file: ${PERLOF_DATA}/project/benchmark-lm/data/ENCFF420VPZ.bed
   blosum62_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/blosum62.sij
@@ -248,6 +258,10 @@ annotation_specs:
   verphylop:
     - 0.129 #median across cadd precomputed, missing for almost no variant
   cpt1_llr:
+    - 0
+  esmc_llr: # log-likelihood ratio, 0 = neutral (like cpt1_llr)
+    - 0
+  plddt_ordered: # AlphaFold pLDDT > 70; 0 without a protein position / model
     - 0
   # NMDetective: -log2(mutant / wild-type allele expression), rescaled so that
   # -0.5 = complete NMD escape and +0.5 = full NMD (paper, not strictly bounded:

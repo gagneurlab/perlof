@@ -19,6 +19,7 @@ DAG overview:
            ▼                   ▼                    ▼
   step1a_alphamissense step2_gpn_msa        step2_protein_domains
   step2_absplice2      step2_gpn_star       step2_encode  step2_cpt1
+                                            step2_esmc    step2_plddt
                        step2_alphagenome_avi
                        step2_alphagenome_splicing
                        step2_nmdetective
@@ -63,8 +64,8 @@ VEP_CFG        = config.get("vep", {})
 ALL_TOOLS = [
     "alphamissense", "absplice2", "gpn_msa", "gpn_star", "alphagenome_avi",
     "alphagenome_splicing", "abexp",
-    "protein_domains", "encode", "cpt1", "promoter_ai", "pai3", "loftee2",
-    "nmdetective", "genebayes_shet", "cadd",
+    "protein_domains", "encode", "cpt1", "esmc", "plddt", "promoter_ai", "pai3",
+    "loftee2", "nmdetective", "genebayes_shet", "cadd",
 ]
 _enabled_tools = config.get("tools")
 if not isinstance(_enabled_tools, list):
@@ -91,6 +92,8 @@ PRE_CADD_SOURCES = {
     "abexp":           ("abexp_path",           f"{TMP_DIR}/abexp_all_dataset_vars.parquet"),
     "protein_domains": ("protein_domains_path", f"{TMP_DIR}/protein_domain_annotations.parquet"),
     "cpt1":            ("cpt1_path",            f"{TMP_DIR}/cpt1_scores.parquet"),
+    "esmc":            ("esmc_path",            f"{TMP_DIR}/esmc_scores.parquet"),
+    "plddt":           ("plddt_path",           f"{TMP_DIR}/plddt_scores.parquet"),
     "encode":          ("encode_path",          f"{TMP_DIR}/encode_annotations.parquet"),
     "nmdetective":     ("nmdetective_path",     f"{TMP_DIR}/nmdetective_scores.parquet"),
     # reference files consumed directly (no pre-processing rule)
@@ -554,6 +557,73 @@ rule step2_cpt1:
             uniprot_map_file   = input.uniprot_map,
             ginfo_file         = input.ginfo,
             output_path        = output[0],
+        )
+
+
+# ── Step 2l: ESM-C ───────────────────────────────────────────────────────
+# Per-substitution ESM-C LLRs of the canonical transcripts, precomputed by
+# utils/esmc/precompute_esmc_scores.py + prepare_esmc_scores.py.
+
+rule step2_esmc:
+    input:
+        vep  = f"{TMP_DIR}/vep_processed.parquet",
+        esmc = IN.get("esmc_file", ""),
+    output:
+        f"{TMP_DIR}/esmc_scores.parquet"
+    threads: 8
+    resources:
+        mem_mb = lambda wildcards, attempt: 64_000 * (attempt + 1)
+    run:
+        from annotation_functions import prepare_esmc
+        prepare_esmc(
+            vep_processed_path = input.vep,
+            esmc_file          = input.esmc,
+            output_path        = output[0],
+        )
+
+
+# ── Step 2m: AlphaFold pLDDT ─────────────────────────────────────────────
+# Per-residue pLDDT is extracted once from the AlphaFold human-proteome tar
+# (input_files.alphafold_plddt_file if set, else built into TMP_DIR from
+# input_files.alphafold_tar), then looked up at each variant's protein position
+# and thresholded into plddt_ordered (pLDDT > 70).
+
+ALPHAFOLD_PLDDT = IN.get("alphafold_plddt_file") or f"{TMP_DIR}/alphafold_plddt_residues.parquet"
+
+if not IN.get("alphafold_plddt_file"):
+
+    rule extract_alphafold_plddt:
+        input:
+            tar = IN.get("alphafold_tar", ""),
+        output:
+            ALPHAFOLD_PLDDT
+        resources:
+            mem_mb = 32_000,
+        run:
+            from annotation_functions import extract_alphafold_plddt
+            extract_alphafold_plddt(
+                alphafold_tar = input.tar,
+                output_path   = output[0],
+            )
+
+
+rule step2_plddt:
+    input:
+        vep    = f"{TMP_DIR}/vep_processed.parquet",
+        plddt  = ALPHAFOLD_PLDDT,
+        idmap  = UNIPROT_IDMAP,
+    output:
+        f"{TMP_DIR}/plddt_scores.parquet"
+    threads: 8
+    resources:
+        mem_mb = lambda wildcards, attempt: 64_000 * (attempt + 1)
+    run:
+        from annotation_functions import prepare_plddt
+        prepare_plddt(
+            vep_processed_path  = input.vep,
+            plddt_residues_path = input.plddt,
+            idmap_path          = input.idmap,
+            output_path         = output[0],
         )
 
 

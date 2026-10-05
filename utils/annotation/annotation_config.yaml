@@ -32,6 +32,8 @@ tools:
   - protein_domains
   - encode
   - cpt1
+  - esmc
+  - plddt
   # - promoter_ai
   # - pai3
   - loftee2
@@ -110,6 +112,8 @@ annotation_columns:
   - ted_domain
   - low_complexity_domain
   - cpt1_llr
+  - esmc_llr
+  - plddt_ordered
   - encode_pls
   - encode_pels
   - encode_dels

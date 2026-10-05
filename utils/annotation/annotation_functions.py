@@ -13,8 +13,12 @@ Pipeline steps implemented here:
   merge_abexp           – AbExp v1.1 tissue score join + pivot + abs-max
   prepare_protein_domains – MobiDB disorder / TED / low-complexity domain ranges
   merge_cpt1            – CPT-1 (per-protein CSV files) score join
+  prepare_esmc          – ESM-C LLR lookup (per transcript + substitution)
+  extract_alphafold_plddt – per-residue pLDDT from the AlphaFold human-proteome tar
+  prepare_plddt         – AlphaFold pLDDT + plddt_ordered (pLDDT > 70) lookup
   merge_all_pre_cadd    – join AbSplice2 / GPN-MSA / AbExp / PromoterAI /
-                          PrimateAI3D / protein domains / CPT-1 / ENCODE
+                          PrimateAI3D / protein domains / CPT-1 / ESM-C /
+                          pLDDT / ENCODE
   merge_cadd            – CADD score join + final float32 cast + write
   fill_nulls            – fill missing values, add _is_na indicators, select final columns
 """
@@ -1755,6 +1759,203 @@ def merge_cpt1(vep_processed_path, cpt1_dir, uniprot_map_file, ginfo_file, outpu
     logger.info(f"CPT-1 scores written to {output_path}")
 
 
+# ── Step 2l: ESM-C ─────────────────────────────────────────────────────────
+# Precomputed per (transcript, protein position, alt aa) by
+# utils/esmc/precompute_esmc_scores.py + prepare_esmc_scores.py, for GENCODE
+# v40 canonical transcripts. Joined on the transcript VEP picked for the gene
+# (`feature`), the protein position and both residues: a gene-level join would
+# also hit variants on a different picked isoform, whose numbering does not
+# line up.
+
+
+def prepare_esmc(vep_processed_path, esmc_file, output_path):
+    """ESM-C 600M wild-type-marginal LLR, log p(alt) - log p(ref) (lower = worse),
+    for the dataset's missense SNVs.
+
+    Writes (id, gene, esmc_llr) for the (id, gene) pairs with a score;
+    merge_all_pre_cadd left-joins it on (id, gene).
+    """
+    score_col = "esmc_llr"
+    missense = (
+        pl.scan_parquet(vep_processed_path)
+        .select("id", "gene", "feature", "protein_position", "amino_acids")
+        # single-residue substitutions only ("R/W"); indels, stop gained
+        # ("Q/*") and frameshifts ("Q/X") have no per-substitution score
+        .filter(
+            pl.col("amino_acids").str.contains(r"^[A-Z]/[A-Z]$")
+            & ~pl.col("amino_acids").str.ends_with("/X")
+        )
+        .with_columns(
+            enst_id=pl.col("feature").str.split(".").list.first(),
+            # "123/456" (VEP --total_length) -> 123
+            protein_position=pl.col("protein_position")
+            .str.split("/").list.first()
+            .cast(pl.Int32, strict=False),
+            ref_aa=pl.col("amino_acids").str.slice(0, 1),
+            alt_aa=pl.col("amino_acids").str.slice(2, 1),
+        )
+        .drop_nulls("protein_position")
+    )
+    scores = pl.scan_parquet(esmc_file).select(
+        "enst_id", "protein_position", "ref_aa", "alt_aa", score_col
+    )
+    out = (
+        missense.join(
+            scores, on=["enst_id", "protein_position", "ref_aa", "alt_aa"], how="inner"
+        )
+        .select("id", "gene", score_col)
+        .unique(["id", "gene"])
+        .collect()
+    )
+    n_missense = missense.select(pl.len()).collect().item()
+    logger.info(
+        f"{score_col}: scores for {out.height:,} of {n_missense:,} "
+        f"(variant, gene) missense rows"
+    )
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    out.write_parquet(output_path)
+    logger.info(f"{score_col} written to {output_path}")
+
+
+# ── Step 2m: AlphaFold pLDDT ───────────────────────────────────────────────
+# Adapted from ukbbgym utils/annotations/add_more_annotations.py (step3a_plddt),
+# split into a dataset-independent extraction (once per AlphaFold release) and
+# a per-dataset lookup. Two changes: proteins longer than 2,700 aa come as
+# overlapping fragments (F1, F2, ...) whose residue numbers restart at 1, so
+# they are shifted back to full-length numbering; and a residue is only
+# assigned to a variant if its amino acid matches VEP's reference residue,
+# which drops positions of a UniProt isoform numbered differently from the
+# transcript VEP picked.
+
+AF_FRAGMENT_STEP = 200  # residue offset between consecutive AlphaFold fragments
+PLDDT_ORDERED_THRESHOLD = 70
+
+_AA3_TO_AA1 = {
+    "ALA": "A", "ARG": "R", "ASN": "N", "ASP": "D", "CYS": "C", "GLN": "Q",
+    "GLU": "E", "GLY": "G", "HIS": "H", "ILE": "I", "LEU": "L", "LYS": "K",
+    "MET": "M", "PHE": "F", "PRO": "P", "SER": "S", "THR": "T", "TRP": "W",
+    "TYR": "Y", "VAL": "V", "SEC": "U",
+}
+
+
+def extract_alphafold_plddt(alphafold_tar, output_path):
+    """Per-residue pLDDT of all models in the AlphaFold human-proteome tar.
+
+    Writes (uniprot_id, residue_number, aa, plddt), residue_number in
+    full-length UniProt numbering. Residues covered by several fragments get
+    their mean pLDDT.
+    """
+    import gzip
+    import tarfile
+
+    logger.info(f"Extracting AlphaFold pLDDT from {alphafold_tar}")
+    uids, residues, aas, plddts = [], [], [], []
+    with tarfile.open(alphafold_tar, "r") as tf:
+        for member in tqdm(tf, mininterval=30):
+            name = member.name  # AF-<uniprot>-F<n>-model_v6.pdb.gz
+            if not (member.isfile() and name.startswith("AF-") and name.endswith(".pdb.gz")):
+                continue
+            _, uid, fragment, _ = name.split("-", 3)
+            offset = (int(fragment[1:]) - 1) * AF_FRAGMENT_STEP
+            content = gzip.decompress(tf.extractfile(member).read()).decode("ascii", "ignore")
+            for line in content.splitlines():
+                if line.startswith("DBREF"):
+                    # "DBREF  XXXX A    1  1400  UNP    A2VEC9   SSPO_HUMAN   201   1600":
+                    # model residues 1-1400 are UniProt residues 201-1600
+                    fields = line.split()
+                    offset = int(fields[-2]) - int(fields[3])
+                elif line.startswith("ATOM") and line[12:16].strip() == "CA":
+                    uids.append(uid)
+                    residues.append(int(line[22:26]) + offset)
+                    aas.append(_AA3_TO_AA1.get(line[17:20], "X"))
+                    plddts.append(float(line[60:66]))
+
+    plddt = (
+        pl.DataFrame(
+            {"uniprot_id": uids, "residue_number": residues, "aa": aas, "plddt": plddts},
+            schema={"uniprot_id": pl.Utf8, "residue_number": pl.Int32,
+                    "aa": pl.Utf8, "plddt": pl.Float32},
+        )
+        .group_by("uniprot_id", "residue_number", "aa")
+        .agg(pl.col("plddt").mean())
+        .sort("uniprot_id", "residue_number")
+    )
+    n_conflict = plddt.select(
+        pl.struct("uniprot_id", "residue_number").is_duplicated().sum()
+    ).item()
+    if n_conflict:
+        logger.warning(f"{n_conflict} residues with conflicting amino acids across fragments")
+    logger.info(
+        f"pLDDT for {plddt['uniprot_id'].n_unique():,} proteins, "
+        f"{plddt.height:,} residues"
+    )
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    plddt.write_parquet(output_path)
+
+
+def prepare_plddt(vep_processed_path, plddt_residues_path, idmap_path, output_path):
+    """AlphaFold pLDDT at the variant's protein position, plus
+    plddt_ordered = pLDDT > 70 (structured / ordered region).
+
+    UniProt accessions are mapped to Ensembl genes via the idmapping file
+    ("Ensembl" entries). Joined on (gene, protein position), keeping a residue
+    only if its amino acid equals VEP's reference residue (first residue of
+    `amino_acids`; not checked for insertions, whose reference is "-"). If
+    several accessions of a gene match, their pLDDT is averaged.
+
+    Covers every variant with a protein position (missense, synonymous, stop
+    gained, inframe indels, frameshifts). Writes (id, gene, plddt,
+    plddt_ordered) for the (id, gene) pairs with a pLDDT.
+    """
+    logger.info("Step 2m: Preparing AlphaFold pLDDT")
+    uniprot_to_ensg = (
+        pl.read_csv(
+            idmap_path, separator="\t", has_header=False,
+            new_columns=["uniprot_id", "id_type", "value"],
+            schema_overrides={"uniprot_id": pl.Utf8, "id_type": pl.Utf8, "value": pl.Utf8},
+        )
+        .filter(pl.col("id_type") == "Ensembl")
+        .select("uniprot_id", gene=pl.col("value").str.split(".").list.first())
+        .unique()
+    )
+    residues = pl.scan_parquet(plddt_residues_path).join(
+        uniprot_to_ensg.lazy(), on="uniprot_id"
+    )
+
+    coding = (
+        pl.scan_parquet(vep_processed_path)
+        .select("id", "gene", "protein_position", "amino_acids")
+        .with_columns(
+            # "123/456" or "123-125/456" (VEP --total_length) -> 123
+            residue_number=pl.col("protein_position")
+            .str.extract(r"^(\d+)", 1)
+            .cast(pl.Int32),
+            ref_aa=pl.col("amino_acids").str.slice(0, 1),
+        )
+        .drop_nulls("residue_number")
+        .unique(["id", "gene"])
+    )
+    out = (
+        coding.join(residues, on=["gene", "residue_number"], how="inner")
+        .filter((pl.col("aa") == pl.col("ref_aa")) | (pl.col("ref_aa") == "-"))
+        .group_by("id", "gene")
+        .agg(pl.col("plddt").mean())
+        .with_columns(
+            plddt_ordered=(pl.col("plddt") > PLDDT_ORDERED_THRESHOLD).cast(pl.Int8)
+        )
+        .collect()
+    )
+    n_coding = coding.select(pl.len()).collect().item()
+    logger.info(
+        f"pLDDT for {out.height:,} of {n_coding:,} (variant, gene) rows with a "
+        f"protein position; {out['plddt_ordered'].mean():.1%} ordered (pLDDT > "
+        f"{PLDDT_ORDERED_THRESHOLD})"
+    )
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    out.write_parquet(output_path)
+    logger.info(f"pLDDT written to {output_path}")
+
+
 # ── Step 3: Merge all pre-CADD ─────────────────────────────────────────────
 
 
@@ -1774,14 +1975,16 @@ def merge_all_pre_cadd(
     alphagenome_avi_path=None,
     gpn_star_path=None,
     alphagenome_splicing_path=None,
+    esmc_path=None,
+    plddt_path=None,
     nmdetective_path=None,
     genebayes_shet_file=None,
 ):
     """
     Merge external scores (except CADD) into the main annotation table:
       AlphaMissense, AbSplice2, GPN-MSA, AbExp, PromoterAI, PrimateAI3D,
-      protein domains (MobiDB/TED/LC), CPT-1, ENCODE, LOFTEE-2, NMDetective,
-      GeneBayes s_het.
+      protein domains (MobiDB/TED/LC), CPT-1, ESM-C, AlphaFold pLDDT, ENCODE,
+      LOFTEE-2, NMDetective, GeneBayes s_het.
     Every score is optional: a source whose path is None is skipped, and its
     columns are then absent from the output (fill_nulls warns and drops them).
     Writes to output_path (the pre-CADD intermediate).
@@ -2005,6 +2208,22 @@ def merge_all_pre_cadd(
             .join(cpt1_scores, on=["region", "amino_acids", "prot_pos"], how="left")
             .drop("prot_pos")
         )
+
+    # ── ESM-C (step 2l) ───────────────────────────────────────────────────
+    if esmc_path is not None:
+        logger.info("Merging ESM-C scores")
+        esmc = pl.scan_parquet(esmc_path)
+        annos = annos.join(esmc, on=["id", "gene"], how="left", validate="m:1")
+    else:
+        logger.info("Skipping ESM-C (disabled)")
+
+    # ── AlphaFold pLDDT (step 2m) ─────────────────────────────────────────
+    if plddt_path is not None:
+        logger.info("Merging AlphaFold pLDDT")
+        plddt = pl.scan_parquet(plddt_path)
+        annos = annos.join(plddt, on=["id", "gene"], how="left", validate="m:1")
+    else:
+        logger.info("Skipping AlphaFold pLDDT (disabled)")
 
     # ── ENCODE ────────────────────────────────────────────────────────────
     # ENCODE is position-based (not gene-specific) → join on id only.
