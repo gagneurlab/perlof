@@ -17,8 +17,8 @@ Benchmarks (per unit, then mean +- `ci_width` s.e.m. over units):
 8. ``cosmic_vs_gnomad``: auROC of frequent COSMIC variants vs. the gnomAD common (MAF > 5%)
    variants of songlab/gnomad_balanced, per gene. Box and bar plot.
 
-Each is computed for the variant strata in `STRATA`: coding (pLoF, missense, synonymous)
-and non-coding. A stratum with fewer than `min_units` units is skipped
+Each benchmark takes its own list of variant strata (names of `STRATA`): coding (pLoF,
+missense, synonymous), non_coding, missense. A stratum with fewer than `min_units` units is skipped
 (e.g. OMIM is regulatory only, ProteinGym missense only).
 
 Scores are oriented so that higher = more deleterious (`direction` in
@@ -104,6 +104,8 @@ NEEDS = {
 }
 TITLES = {
     "ukbbgym_plddt": "UKBBGym: inside vs. outside structured regions (missense)",
+    "proteingym_plddt": "ProteinGym: inside vs. outside structured regions (missense)",
+    "clinvar_plddt": "ClinVar P/LP vs. B/LB: inside vs. outside structured regions (missense)",
     "ukbbgym": "UKBBGym",
     "proteingym": "ProteinGym",
     "clinvar": "ClinVar P/LP vs. B/LB",
@@ -121,21 +123,32 @@ UNITS = {
     "ukbbgym": ["region", "phenotype"],
     "ukbbgym_plddt": ["region", "phenotype"],
     "proteingym": ["region", "file_name"],
+    "proteingym_plddt": ["region", "file_name"],
+    "clinvar_plddt": ["region"],
     "clinvar": ["region"],
     "omim_vs_clinvar_benign": ["region"],
     "omim_vs_gnomad": ["region"],
     "cosmic_vs_clinvar_benign": ["region"],
     "cosmic_vs_gnomad": ["region"],
 }
-UNIT_NAMES = {"ukbbgym": "gene-trait pairs", "ukbbgym_plddt": "gene-trait pairs", "proteingym": "assays"}
+UNIT_NAMES = {"ukbbgym": "gene-trait pairs", "ukbbgym_plddt": "gene-trait pairs", "proteingym": "assays",
+              "proteingym_plddt": "assays"}
 
 # pLoF (LOFTEE high confidence), missense or synonymous in the (id, region) row
 STRATUM_COLS = ["consequence_missense_variant", "consequence_synonymous_variant", "loftee_hc"]
 CODING = pl.any_horizontal(pl.col(c).fill_null(0) == 1 for c in STRATUM_COLS)
-STRATA = {"coding": CODING, "non_coding": ~CODING}
-STRATUM_LABELS = {"coding": "Coding (pLoF, missense, synonymous)", "non_coding": "Non-coding"}
+MISSENSE = pl.col("consequence_missense_variant").fill_null(0) == 1
+# the strata a benchmark can be computed on, by name; each benchmark call takes its own list
+STRATA = {"coding": CODING, "non_coding": ~CODING, "missense": MISSENSE}
+STRATUM_LABELS = {"coding": "Coding (pLoF, missense, synonymous)", "non_coding": "Non-coding", "missense": "Missense"}
+DEFAULT_STRATA = ("coding", "non_coding")  # coding and non_coding partition the variants; missense is part of coding
 
 SNP = (pl.col("ref").str.len_chars() == 1) & (pl.col("alt").str.len_chars() == 1)
+# structured protein regions in the benchmark annotation: plddt_ordered = AlphaFold pLDDT > 70,
+# and 0 with plddt_ordered_is_na = 1 where the variant has no protein position / model
+PLDDT_COLS = ["plddt_ordered", "plddt_ordered_is_na"]
+HAS_PLDDT = pl.col("plddt_ordered_is_na") == 0
+STRUCTURED = pl.col("plddt_ordered") == 1
 FALLBACK_COLOR = "#9E9E9E"
 
 
@@ -175,17 +188,21 @@ SCORE_FILES = ("genebass_anno", "proteingym", "clinvar", "gpn_star_anno", "cosmi
 
 
 def shared_scores(cfg):
-    """The configs/benchmarks.yaml scores of cfg["selected_categories"] that every file of
-    SCORE_FILES has, so every benchmark compares the same scores."""
-    listed = anno_config(cfg["scores_config"], cfg["selected_categories"], [])["annotation"].to_list()
+    """The configs/benchmarks.yaml scores (of any category a benchmark or stratum may
+    select) that every file of SCORE_FILES has, so every benchmark compares the same scores."""
+    categories = set(yaml.safe_load(open(cfg["scores_config"]))["variant_scores"])
+    listed = anno_config(cfg["scores_config"], categories, [])["annotation"].to_list()
     names = [set(pl.scan_parquet(cfg["paths"][k]).collect_schema().names()) for k in SCORE_FILES]
     return [a for a in listed if all(a in n for n in names)]
 
 
-def benchmark_anno_config(cfg, models, section=None):
+def benchmark_anno_config(cfg, models, section=None, stratum=None):
     """anno_config of the shared scores (`shared_scores`) and the DeepRVAT versions
-    `models`; a section's own `selected_categories` (e.g. proteingym) narrows it further."""
+    `models`, of the categories of the stratum (cfg["stratum_categories"], e.g. non_coding:
+    no missense scores), else of the section (its `selected_categories`, e.g. proteingym),
+    else cfg["selected_categories"]."""
     categories = (cfg.get(section) or {}).get("selected_categories", cfg["selected_categories"])
+    categories = (cfg.get("stratum_categories") or {}).get(stratum, categories)
     keep = set(shared_scores(cfg)) | set(models)
     return anno_config(cfg["scores_config"], categories, models).filter(pl.col("annotation").is_in(list(keep)))
 
@@ -425,12 +442,13 @@ def _auroc_by_stratum(df, tools, dirs, strata, min_pos, min_neg):
     return out
 
 
-def proteingym_unit_correlations(long, dirs, constant_as_zero=True):
+def proteingym_unit_correlations(long, dirs, constant_as_zero=True, extra_group_cols=()):
     """Spearman rho between `annotation_score` and `dms_score` per (region, file_name,
     exp_readout, annotation), as `value`, oriented so that higher = better (the DMS score
     is fitness, so higher = less damaging). With `constant_as_zero`, a score constant
-    within a unit gets rho = 0 instead of dropping the unit."""
-    unit = ["region", "file_name", "exp_readout", "annotation"]
+    within a unit gets rho = 0 instead of dropping the unit. `extra_group_cols` (columns
+    of `long`) split each unit further."""
+    unit = ["region", "file_name", "exp_readout", "annotation", *extra_group_cols]
     return (
         long
         .with_columns(pl.col(c).rank("average").over(unit).alias(f"{c}_rank") for c in ["annotation_score", "dms_score"])
@@ -607,23 +625,23 @@ def _finish(per_unit, anno_cfg, name, stratum, min_units):
     return per_unit
 
 
-def ukbbgym_benchmark(cfg, models, genebass_scores, strata=tuple(STRATA), anno_cfg=None, master=None):
+def ukbbgym_benchmark(cfg, models, genebass_scores, strata=DEFAULT_STRATA, anno_cfg=None, master=None):
     """{stratum: per (gene, trait, score) direction-corrected Spearman rho (`value`)}
     (`gene_trait_correlations`: MAC <= mac, gene-trait pairs with more than min_variants
     variants that every score rates). `strata`: STRATA names or {name: filter}. `anno_cfg`
-    (default: the shared scores, `benchmark_anno_config`) and `master` (default:
+    (default: the shared scores of each stratum, `benchmark_anno_config`) and `master` (default:
     paths.genebass_master) override the scores compared and the table they come from."""
-    s = cfg["ukbbgym"]
-    anno_cfg = benchmark_anno_config(cfg, models, "ukbbgym") if anno_cfg is None else anno_cfg
+    s, given = cfg["ukbbgym"], anno_cfg
     lf = (
         pl.scan_parquet(master or cfg["paths"]["genebass_master"])
         .join(genebass_scores.lazy(), on=["id", "region"], how="left")
         .filter(SNP if s["only_snps"] else pl.lit(True))
     )
     names = lf.collect_schema().names()
-    annos = sorted(a for a in anno_cfg["annotation"] if a in names)
     strata, out = _strata(strata), {}
     for st in strata:
+        anno_cfg = benchmark_anno_config(cfg, models, "ukbbgym", st) if given is None else given
+        annos = sorted(a for a in anno_cfg["annotation"] if a in names)
         corr = gene_trait_correlations(lf.filter(strata[st]), s["mac"], annos, anno_cfg, s["min_variants"])
         corr = corr.drop_nans().drop_nulls(subset=["value"]).select("region", "phenotype", "annotation", "value")
         out[st] = _finish(corr, anno_cfg, "ukbbgym", st, cfg["min_units"])
@@ -634,8 +652,8 @@ def ukbbgym_plddt_benchmark(cfg, models, genebass_scores):
     """Per (gene, trait, score) direction-corrected Spearman rho over the missense variants
     in structured regions (`inside`, AlphaFold pLDDT >= plddt_threshold) and over those
     outside (`outside`), as in ukbbgym's genebass/analysis/protein_domains_correlations.ipynb
-    (DOMAIN_TYPE plddt_structured). Variants without a pLDDT are left out; only (gene,
-    trait, score) with more than min_variants variants on both sides are kept."""
+    (DOMAIN_TYPE plddt_structured). Variants without a pLDDT are left out; only gene-trait
+    pairs with more than min_variants variants on both sides, for every score, are kept."""
     s, p = cfg["ukbbgym"], cfg["ukbbgym_plddt"]
     anno_cfg = benchmark_anno_config(cfg, models, "ukbbgym")
     lf = (
@@ -648,13 +666,12 @@ def ukbbgym_plddt_benchmark(cfg, models, genebass_scores):
     names = lf.collect_schema().names()
     annos = sorted(a for a in anno_cfg["annotation"] if a in names)
     corr = gene_trait_correlations(lf, s["mac"], annos, anno_cfg, p["min_variants"], extra_group_cols=["inside"])
-    per_unit = (
-        corr.drop_nans().drop_nulls(subset=["value"])
-        .with_columns(side=pl.when("inside").then(pl.lit("inside")).otherwise(pl.lit("outside")))
-        .pivot(on="side", index=["region", "phenotype", "annotation"], values="value")
-        .drop_nulls(["inside", "outside"])  # rated on both sides
-        .with_columns(value=pl.col("inside") - pl.col("outside"))
+    per_unit = _inside_vs_outside(
+        corr.drop_nans().drop_nulls(subset=["value"]).select("region", "phenotype", "annotation", "inside", "value"),
+        ["region", "phenotype"],
     )
+    # the same gene-trait pairs for every score: those all scores rate on both sides
+    per_unit = filter_covered(per_unit, ["region", "phenotype"])
     return _finish(per_unit, anno_cfg, "ukbbgym_plddt", "missense", cfg["min_units"])
 
 
@@ -741,18 +758,18 @@ def ukbbgym_variance_benchmark(cfg, models, genebass_scores, strata=("coding",))
     V_detect}. All scores are fitted on the same variants (those every score rates), in the
     units with at least min_n_pair of them. `strata`: STRATA names or {name: filter}."""
     s = cfg["ukbbgym_variance"]
-    anno_cfg = benchmark_anno_config(cfg, models, "ukbbgym_variance")
     lf = (
         pl.scan_parquet(cfg["paths"]["genebass_master"])
         .join(genebass_scores.lazy(), on=["id", "region"], how="left")
         .filter(SNP if s["only_snps"] else pl.lit(True))
     )
     names = lf.collect_schema().names()
-    tools = sorted(a for a in anno_cfg["annotation"] if a in names)
     noise = trait_noise(cfg).select("phenotype", "sigma2")
-    info = anno_cfg.select("annotation", "label", "color")
     strata, out = _strata(strata), {}
     for st in strata:
+        anno_cfg = benchmark_anno_config(cfg, models, "ukbbgym_variance", st)
+        tools = sorted(a for a in anno_cfg["annotation"] if a in names)
+        info = anno_cfg.select("annotation", "label", "color")
         df = (
             lf.filter(
                 strata[st], pl.col("AC") == 1,
@@ -789,22 +806,22 @@ def ukbbgym_variance_benchmark(cfg, models, genebass_scores, strata=("coding",))
     return out
 
 
-def proteingym_benchmark(cfg, models, proteingym_scores, strata=tuple(STRATA)):
+def proteingym_benchmark(cfg, models, proteingym_scores, strata=DEFAULT_STRATA):
     """{stratum: per (gene, assay, score) Spearman rho with the DMS score (`value`)}, on the
     (gene, assay) units with more than min_variants variants that every score rates
     (`filter_covered`)."""
     s = cfg["proteingym"]
-    anno_cfg = benchmark_anno_config(cfg, models, "proteingym")
     # the scores were computed on `chr`-prefixed ids (see score_all)
     pg = (
         pl.read_parquet(cfg["paths"]["proteingym"])
         .with_columns(id_chr=pl.concat_str(pl.lit("chr"), pl.col("id")))
         .join(proteingym_scores.rename({"id": "id_chr"}), on=["id_chr", "region"], how="left")
     )
-    tools = [a for a in anno_cfg["annotation"] if a in pg.columns]
     index = ["file_name", "exp_readout", "id", "region", "dms_score"]
     strata, out = _strata(strata), {}
     for st in strata:
+        anno_cfg = benchmark_anno_config(cfg, models, "proteingym", st)
+        tools = [a for a in anno_cfg["annotation"] if a in pg.columns]
         long = pg.filter(strata[st]).select(*index, *tools).unpivot(
             index=index, on=tools, variable_name="annotation", value_name="annotation_score"
         )
@@ -829,7 +846,8 @@ def _stratum_cols(tools):
 
 def load_clinvar(cfg, models, clinvar_scores):
     """ClinVar SNPs (id, region) that are P/LP (label True) or B/LB (label False), with
-    STRATUM_COLS, every configs/benchmarks.yaml score in the file and the DeepRVAT scores."""
+    STRATUM_COLS, PLDDT_COLS, every configs/benchmarks.yaml score in the file and the
+    DeepRVAT scores."""
     s, path = cfg["clinvar"], cfg["paths"]["clinvar"]
     tools = _tools_in(path, cfg["scores_config"], models)
     sig = pl.col("clinical_significance").fill_null("")
@@ -838,7 +856,8 @@ def load_clinvar(cfg, models, clinvar_scores):
         .filter(SNP if s["only_snps"] else pl.lit(True))
         .with_columns(label=sig.str.contains_any(s["patho_labels"]), benign=sig.str.contains_any(s["benign_labels"]))
         .filter(pl.col("label") | pl.col("benign"))
-        .select("id", "region", "label", *_stratum_cols(tools), *[pl.col(a).cast(pl.Float64) for a in tools])
+        .select("id", "region", "label", *_stratum_cols(tools), *PLDDT_COLS,
+                *[pl.col(a).cast(pl.Float64) for a in tools])
         .join(clinvar_scores.lazy(), on=["id", "region"], how="left")
         .collect()
     )
@@ -902,40 +921,100 @@ def _pos_vs_neg(pos, neg):
     return pl.concat([pos.select(cols), neg.select(cols)], how="vertical_relaxed")
 
 
+def _inside_vs_outside(per_side, unit_cols):
+    """One row per (unit, annotation) with `value` of both sides of `per_side` (unit_cols,
+    annotation, inside [bool], value) as `inside` and `outside`, and `value` = inside -
+    outside; only those with a value on both sides."""
+    return (
+        per_side.with_columns(side=pl.when("inside").then(pl.lit("inside")).otherwise(pl.lit("outside")))
+        .pivot(on="side", index=[*unit_cols, "annotation"], values="value")
+        .drop_nulls(["inside", "outside"])
+        .with_columns(value=pl.col("inside") - pl.col("outside"))
+    )
+
+
+def proteingym_plddt_benchmark(cfg, models, proteingym_scores):
+    """Per (gene, assay, score) Spearman rho with the DMS score over the missense variants
+    in structured regions (`inside`, AlphaFold pLDDT > 70) and over those outside
+    (`outside`); `value` = inside - outside. Variants without a pLDDT are left out; only
+    (gene, assay) units with more than proteingym_plddt.min_variants variants on both sides,
+    for every score."""
+    s = cfg["proteingym"]
+    anno_cfg = benchmark_anno_config(cfg, models, "proteingym")
+    pg = (
+        pl.read_parquet(cfg["paths"]["proteingym"])
+        .filter(pl.col("consequence_missense_variant") == 1, HAS_PLDDT)
+        .with_columns(id_chr=pl.concat_str(pl.lit("chr"), pl.col("id")), inside=STRUCTURED)
+        .join(proteingym_scores.rename({"id": "id_chr"}), on=["id_chr", "region"], how="left")
+    )
+    tools = [a for a in anno_cfg["annotation"] if a in pg.columns]
+    index = ["file_name", "exp_readout", "id", "region", "dms_score", "inside"]
+    long = pg.select(*index, *tools).unpivot(index=index, on=tools, variable_name="annotation", value_name="annotation_score")
+    corr = proteingym_unit_correlations(long, directions(anno_cfg), s["constant_score_as_zero"], extra_group_cols=["inside"])
+    corr = corr.filter(pl.col("n_variants") > cfg["proteingym_plddt"]["min_variants"])
+    per_unit = filter_covered(_inside_vs_outside(corr, ["region", "file_name"]), ["region", "file_name"])
+    return _finish(per_unit, anno_cfg, "proteingym_plddt", "missense", cfg["min_units"])
+
+
+def clinvar_plddt_benchmark(cfg, models, clinvar):
+    """Per (gene, score) auROC of ClinVar P/LP vs. B/LB over the missense variants in
+    structured regions (`inside`, AlphaFold pLDDT > 70) and over those outside (`outside`);
+    `value` = inside - outside. Variants without a pLDDT are left out; only genes with at
+    least clinvar_plddt.min_pos P/LP and min_neg B/LB variants on both sides. `clinvar`:
+    `load_clinvar`."""
+    s = cfg["clinvar_plddt"]
+    anno_cfg = benchmark_anno_config(cfg, models, "clinvar_plddt")
+    tools = [a for a in anno_cfg["annotation"] if a in clinvar.columns]
+    df = clinvar.filter(pl.col("consequence_missense_variant") == 1, HAS_PLDDT)
+    sides = []
+    for inside in (True, False):
+        d = df.filter(STRUCTURED == inside)
+        kept = [a for a in tools if d[a].is_not_null().any()]
+        long = orient_and_penalize(d, kept, directions(anno_cfg)).unpivot(
+            index=["id", "region", "label"], on=kept, variable_name="annotation", value_name="score"
+        )
+        sides.append(per_gene_auroc(long, s["min_pos"], s["min_neg"]).with_columns(inside=pl.lit(inside)))
+    per_unit = _inside_vs_outside(pl.concat(sides).select("region", "annotation", "inside", "value"), ["region"])
+    return _finish(per_unit, anno_cfg, "clinvar_plddt", "missense", cfg["min_units"])
+
+
 def _auroc_benchmark(cfg, models, name, section, df, strata):
-    """{stratum: per_gene_auroc of `df`} with the categories and thresholds of cfg[section]."""
-    s = cfg[section]
-    anno_cfg = benchmark_anno_config(cfg, models, section)
-    tools = [a for a in anno_cfg["annotation"] if a in df.columns]
-    per_gene = _auroc_by_stratum(df, tools, directions(anno_cfg), strata, s["min_pos"], s["min_neg"])
-    return {st: _finish(d, anno_cfg, name, st, cfg["min_units"]) for st, d in per_gene.items()}
+    """{stratum: per_gene_auroc of `df`} with the thresholds of cfg[section] and the scores
+    of the stratum (`benchmark_anno_config`)."""
+    s, out = cfg[section], {}
+    for st, flt in _strata(strata).items():
+        anno_cfg = benchmark_anno_config(cfg, models, section, st)
+        tools = [a for a in anno_cfg["annotation"] if a in df.columns]
+        per_gene = _auroc_by_stratum(df, tools, directions(anno_cfg), {st: flt}, s["min_pos"], s["min_neg"])[st]
+        out[st] = _finish(per_gene, anno_cfg, name, st, cfg["min_units"])
+    return out
 
 
-def clinvar_benchmark(cfg, models, clinvar, strata=tuple(STRATA)):
+def clinvar_benchmark(cfg, models, clinvar, strata=DEFAULT_STRATA):
     """{stratum: per (gene, score) auROC of ClinVar P/LP vs. B/LB (`value`)}."""
     return _auroc_benchmark(cfg, models, "clinvar", "clinvar", clinvar, strata)
 
 
-def omim_vs_clinvar_benign_benchmark(cfg, models, omim, clinvar, strata=tuple(STRATA)):
+def omim_vs_clinvar_benign_benchmark(cfg, models, omim, clinvar, strata=DEFAULT_STRATA):
     """{stratum: per (gene, score) auROC of OMIM pathogenic vs. ClinVar B/LB (`value`)}, on
     the scores both tables have. ClinVar B/LB variants that are OMIM pathogenic are dropped."""
     df = _pos_vs_neg(omim.filter("label"), clinvar.filter(~pl.col("label")))
     return _auroc_benchmark(cfg, models, "omim_vs_clinvar_benign", "omim", df, strata)
 
 
-def omim_vs_gnomad_benchmark(cfg, models, omim, strata=tuple(STRATA)):
+def omim_vs_gnomad_benchmark(cfg, models, omim, strata=DEFAULT_STRATA):
     """{stratum: per (gene, score) auROC of OMIM pathogenic vs. gnomAD common (`value`)}."""
     return _auroc_benchmark(cfg, models, "omim_vs_gnomad", "omim", omim, strata)
 
 
-def cosmic_vs_clinvar_benign_benchmark(cfg, models, cosmic, clinvar, strata=tuple(STRATA)):
+def cosmic_vs_clinvar_benign_benchmark(cfg, models, cosmic, clinvar, strata=DEFAULT_STRATA):
     """{stratum: per (gene, score) auROC of frequent COSMIC variants vs. ClinVar B/LB
     (`value`)}, on the scores both tables have."""
     df = _pos_vs_neg(cosmic, clinvar.filter(~pl.col("label")))
     return _auroc_benchmark(cfg, models, "cosmic_vs_clinvar_benign", "cosmic", df, strata)
 
 
-def cosmic_vs_gnomad_benchmark(cfg, models, cosmic, gnomad_common, strata=tuple(STRATA)):
+def cosmic_vs_gnomad_benchmark(cfg, models, cosmic, gnomad_common, strata=DEFAULT_STRATA):
     """{stratum: per (gene, score) auROC of frequent COSMIC variants vs. gnomAD common
     (`value`)}, on the scores both tables have."""
     df = _pos_vs_neg(cosmic, gnomad_common)
@@ -1095,14 +1174,29 @@ def scatter_ci_plot(x_summary, y_summary, xlab, ylab, title=""):
     ).to_pandas()
     return (
         ggplot(df, aes(x="x_mean", y="y_mean"))
-        + geom_errorbar(aes(ymin="y_ci_low", ymax="y_ci_high"), width=0, color="grey")
-        + geom_errorbarh(aes(xmin="x_ci_low", xmax="x_ci_high"), height=0, color="grey")
+        + geom_errorbar(aes(ymin="y_ci_low", ymax="y_ci_high"), width=0.0001, color="grey")
+        + geom_errorbarh(aes(xmin="x_ci_low", xmax="x_ci_high"), height=0.0001, color="grey")
         + geom_point(aes(fill="color"), color="black", size=3.5, stroke=0.5)
         + geom_text(aes(label="label"), size=8, ha="left", va="bottom", nudge_x=0.004, nudge_y=0.002)
         + scale_fill_identity()
         + labs(x=xlab, y=ylab, title=title)
         + THEME
         + theme(figure_size=(7, 6))
+    )
+
+
+def proteingym_vs_clinvar_plot(cfg, proteingym, clinvar, title=""):
+    """One point per score in both benchmarks: ClinVar mean per-gene auROC (x) vs. ProteinGym
+    mean Spearman rho (y), with both CIs. `proteingym`, `clinvar`: the per-unit values of one
+    stratum each (e.g. proteingym_benchmark(...)["missense"], clinvar_benchmark(...)["coding"]);
+    None if either was skipped."""
+    if proteingym is None or clinvar is None:
+        return None
+    ci = cfg["ci_width"]
+    return scatter_ci_plot(
+        summarize(clinvar, ci), summarize(proteingym, ci),
+        f"ClinVar mean per-gene auROC (± {ci} s.e.m.)",
+        f"ProteinGym mean Spearman ρ (± {ci} s.e.m.)", title,
     )
 
 
@@ -1122,21 +1216,17 @@ def figure(cfg, results, name, stratum, kind="barplot"):
     per_unit or None}}); None if the stratum was skipped. `kind`: for UKBBGym "heatmap"
     (pairwise comparison) or "pointplot" (mean +- CI, best mean on top); for the
     other per-unit benchmarks "barplot" (mean +- CI as bars), "boxplot" (per-unit values)
-    or "pointplot" (mean +- CI as points). ProteinGym vs. ClinVar is always a scatter."""
+    or "pointplot" (mean +- CI as points). ProteinGym vs. ClinVar is always a scatter
+    (`proteingym_vs_clinvar_plot`, ClinVar of `stratum`)."""
     allowed = UKBBGYM_PLOTS if name == "ukbbgym" else PLOT_KINDS
     if name != "pg_vs_clinvar" and kind not in allowed:
         raise ValueError(f"{name}: kind must be one of {allowed}, not {kind!r}")
     ci, title = cfg["ci_width"], f"{TITLES[name]}\n{STRATUM_LABELS.get(stratum, stratum)}"
     if name == "pg_vs_clinvar":
-        # ProteinGym is missense only: its coding stratum has all its variants
-        pg, cv = results["proteingym"].get("coding"), results["clinvar"].get(stratum)
-        if pg is None or cv is None:
-            return None
-        return scatter_ci_plot(
-            summarize(pg, ci), summarize(cv, ci),
-            f"ProteinGym mean Spearman ρ (± {ci} s.e.m.)",
-            f"ClinVar mean per-gene auROC (± {ci} s.e.m.)", title,
-        )
+        # ProteinGym is missense only: its missense stratum (or coding, if that was computed)
+        pg = results["proteingym"].get("missense")
+        pg = results["proteingym"].get("coding") if pg is None else pg
+        return proteingym_vs_clinvar_plot(cfg, pg, results["clinvar"].get(stratum), title)
     per_unit = results[name].get(stratum)
     if per_unit is None:
         return None
@@ -1158,7 +1248,7 @@ def figure(cfg, results, name, stratum, kind="barplot"):
     return bar_ci_plot(summary, f"Mean {xlab} (± {ci} s.e.m.)\n({units})", title, ylim=ylim)
 
 
-def figures(cfg, results, name, strata=tuple(STRATA), kind="barplot"):
+def figures(cfg, results, name, strata=DEFAULT_STRATA, kind="barplot"):
     """{stratum: plot} of one benchmark (`figure`) for every stratum in `strata` (names)
     that has one."""
     plots = {st: figure(cfg, results, name, st, kind) for st in strata}
@@ -1266,9 +1356,9 @@ def traitgym_plot(summary, name, kind="barplot"):
     return bar_ci_plot(summary, xlab, title)
 
 
-def plddt_scatter_plot(summary, threshold=70, title=""):
-    """Per score: mean rho inside structured regions (x) vs. outside (y), with both CIs and
-    the diagonal (above it: better outside)."""
+def plddt_scatter_plot(summary, threshold=70, title="", metric="Mean Spearman ρ", inside="≥", outside="<"):
+    """Per score: mean of `metric` inside structured regions (x) vs. outside (y). `inside`
+    / `outside`: the comparison signs of the axis labels (pLDDT `inside` threshold)."""
     df = summary.to_pandas()
     return (
         ggplot(df, aes(x="inside_mean", y="outside_mean"))
@@ -1277,17 +1367,43 @@ def plddt_scatter_plot(summary, threshold=70, title=""):
         + geom_point(aes(fill="color"), color="black", size=3.5, stroke=0.5)
         + geom_text(aes(label="label"), size=8, ha="left", va="bottom", nudge_x=0.0001, nudge_y=0.0001)
         + scale_fill_identity()
-        + labs(x=f"Mean Spearman ρ, pLDDT ≥ {threshold}", y=f"Mean Spearman ρ, pLDDT < {threshold}", title=title)
+        + labs(x=f"{metric}, pLDDT {inside} {threshold}", y=f"{metric}, pLDDT {outside} {threshold}", title=title)
         + THEME
         + theme(figure_size=(7, 6))
     )
 
 
-def plddt_diff_plot(summary, ci_width=1.96, title=""):
-    """Per score: mean paired difference of rho inside - outside structured regions +- CI."""
+def plddt_diff_plot(summary, ci_width=1.96, title="", metric="Mean Spearman ρ"):
+    """Per score: mean paired difference of `metric` inside - outside structured regions +- CI."""
     s = summary.rename({"value_mean": "mean", "value_ci_low": "ci_low", "value_ci_high": "ci_high"})
-    return point_ci_plot(s, f"Mean Spearman ρ, inside − outside structured regions (± {ci_width} s.e.m.)",
+    return point_ci_plot(s, f"{metric}, inside − outside structured regions (± {ci_width} s.e.m.)",
                          title, ref=0)
+
+
+PLDDT_METRICS = {"ukbbgym_plddt": "Mean Spearman ρ with variant effect",
+                 "proteingym_plddt": "Mean Spearman ρ with DMS score", "clinvar_plddt": "Mean per-gene auROC"}
+
+
+def plddt_figure(cfg, per_unit, name, plot="scatter"):
+    """The inside vs. outside structured regions plot of `ukbbgym_plddt_benchmark`,
+    `proteingym_plddt_benchmark` or `clinvar_plddt_benchmark` (`name`: "ukbbgym_plddt" /
+    "proteingym_plddt" / "clinvar_plddt"): "scatter"
+    (mean inside vs. outside per score) or "diff" (mean paired difference +- CI). None if
+    the benchmark had too few units."""
+    if plot not in ("scatter", "diff"):
+        raise ValueError(f"plot must be 'scatter' or 'diff', not {plot!r}")
+    if per_unit is None:
+        print(f"{name}: no plot (too few units)")
+        return None
+    ci = cfg["ci_width"]
+    n = per_unit.select(UNITS[name]).n_unique()
+    title = TITLES[name].replace(": ", "\n", 1) + f" — {n} {UNIT_NAMES.get(name, 'genes')}"
+    summary = plddt_summary(per_unit, ci)
+    if plot == "diff":
+        return plddt_diff_plot(summary, ci, title, PLDDT_METRICS[name])
+    if name == "ukbbgym_plddt":  # the master table's pLDDT, structured: >= threshold
+        return plddt_scatter_plot(summary, cfg["ukbbgym_plddt"]["plddt_threshold"], title, PLDDT_METRICS[name])
+    return plddt_scatter_plot(summary, 70, title, PLDDT_METRICS[name], inside=">", outside="≤")
 
 
 PLDDT_PLOTS = ("scatter", "diff")
@@ -1328,7 +1444,7 @@ def ukbbgym_figure(cfg, ukbbgym, plddt, stratum="coding", plddt_plot="scatter", 
 # ── Run ───────────────────────────────────────────────────────────────────
 
 
-def run(cfg, models=None, rerun=True, benchmarks=BENCHMARKS, strata=tuple(STRATA), out_dir=None, kind="barplot"):
+def run(cfg, models=None, rerun=True, benchmarks=BENCHMARKS, strata=DEFAULT_STRATA, out_dir=None, kind="barplot"):
     """Score the DeepRVAT versions `models` (default: the config's) on every variant set
     `benchmarks` need, compute each benchmark for each stratum, and make the figures
     (`kind`: "boxplot" or "barplot" for the per-unit benchmarks, see `figures`).
@@ -1389,7 +1505,7 @@ def main():
     parser.add_argument("--no-rerun", action="store_true", help="reuse the DeepRVAT scores in <exp_dir>/benchmark_scores")
     parser.add_argument("--rerun", nargs="+", metavar="NAME", help="re-score only these models (the others: as --no-rerun)")
     parser.add_argument("--benchmarks", nargs="+", default=BENCHMARKS, choices=BENCHMARKS)
-    parser.add_argument("--strata", nargs="+", default=list(STRATA), choices=list(STRATA))
+    parser.add_argument("--strata", nargs="+", default=list(DEFAULT_STRATA), choices=list(STRATA))
     parser.add_argument("--kind", default="barplot", choices=PLOT_KINDS,
                         help="bar, box or point plots for ProteinGym, ClinVar, OMIM and COSMIC")
     args = parser.parse_args()

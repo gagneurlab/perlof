@@ -8,7 +8,9 @@ scores_config: configs/benchmarks.yaml
 # `sumstats_crossfit.py --apply` (benchmarks/deeprvat_scoring.py), into
 # <exp_dir>/benchmark_scores/<variant set>.parquet.
 deeprvat_models:
-  rsgmnb_ckema_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_ckema_ens8
+  p16_rawema_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p16_rawema_ens8
+  p19_feat_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p19_feat_ens8
+  # rsgmnb_ckema_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_ckema_ens8
   # rsgmnb_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_ens8
   # rsgm_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgm_ens8
   # ckema_anc_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/ckema_anc_ens8
@@ -59,7 +61,13 @@ paths:
 # Scores to compare (categories of configs/benchmarks.yaml): only those every benchmark
 # variant set has (SCORE_FILES in deeprvat_benchmarks.py), so all benchmarks compare the same
 # scores. A section's own selected_categories narrows this for that benchmark.
-selected_categories: [deeprvat, plof, missense, genetic_diversity, conservation, splicing]
+selected_categories: [deeprvat, plof, missense, genetic_diversity, conservation, splicing, expression]
+
+# Scores compared on a stratum, whatever the benchmark (replaces the benchmark's
+# selected_categories). Non-coding variants: only the splicing scores, the GPN scores, AVI,
+# CADD and AbExp; no missense and pLoF scores.
+stratum_categories:
+  non_coding: &non_coding [deeprvat, splicing, conservation, genetic_diversity, expression]
 
 ci_width: 1.96      # CIs: mean over units +- ci_width x s.e.m.
 min_units: 5        # a (benchmark, stratum) with fewer units (genes, gene-trait pairs, assays) is skipped
@@ -67,7 +75,7 @@ min_units: 5        # a (benchmark, stratum) with fewer units (genes, gene-trait
 ukbbgym:
   # the shared scores without the pLoF ones (LOFTEE): binary pLoF flags rank variant classes,
   # not variants within a class; also used by ukbbgym_plddt
-  selected_categories: [deeprvat, missense, genetic_diversity, conservation, splicing]
+  selected_categories: [deeprvat, missense, genetic_diversity, conservation, splicing, expression]
   mac: 20
   only_snps: true
   min_variants: 100   # gene-trait pairs need more variants than this
@@ -75,7 +83,7 @@ ukbbgym:
 
 proteingym:
   # narrows the shared scores to those that rate missense variants (ProteinGym is missense only)
-  selected_categories: [deeprvat, missense, genetic_diversity, conservation]
+  selected_categories: [deeprvat, missense, genetic_diversity, conservation, expression]
   min_variants: 100   # (gene, assay) units need more variants than this
   # a score constant within a unit counts as rho = 0 (penalized) instead of dropping the unit
   constant_score_as_zero: true
@@ -106,14 +114,24 @@ ukbbgym_plddt:
 # TraitGym (songlab/omim_traitgym, songlab/ukb_finemapped_nc_traitgym in gpn_msa_data_dir):
 # AUPRC over all variants per score, as in GPN-Star Fig. 2e, 2g
 traitgym:
+  selected_categories: *non_coding   # non-coding sets
   n_boot: 1000   # class-stratified bootstrap resamples for the 95% CI
 
 # UKBBGym variance explained (ukbbgym noise_ceiling_one_region.ipynb): detectable variance of
 # the singleton (AC = 1) carrier mean phenotypes and the part each score captures
 ukbbgym_variance:
   # as ukbbgym: without the pLoF flags
-  selected_categories: [deeprvat, missense, genetic_diversity, conservation, splicing]
+  selected_categories: [deeprvat, missense, genetic_diversity, conservation, splicing, expression]
   only_snps: false
   min_n_pair: 10   # gene-trait pairs need at least this many singletons
   n_boot: 2000     # resamples of the gene-trait pairs for the 95% CIs
   seed: 1
+
+# ProteinGym and ClinVar inside vs. outside structured protein regions (AlphaFold pLDDT > 70,
+# `plddt_ordered` of the annotation), missense variants only
+proteingym_plddt:
+  min_variants: 50   # (gene, assay) units need more variants than this on each side
+clinvar_plddt:
+  selected_categories: [deeprvat, missense, genetic_diversity, conservation, expression]
+  min_pos: 5         # P/LP variants per gene and side
+  min_neg: 5         # B/LB variants per gene and side
