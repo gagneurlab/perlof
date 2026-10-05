@@ -1,0 +1,24 @@
+# BRCA1 / BRCA2 breast cancer case-control evidence (Zanti et al., Nat. Commun. 2025,
+# doi:10.1038/s41467-025-59979-6): disease calibration of the PerLoF score.
+# Run order: benchmarks/zanti_brca/README.md
+
+# The paper's Supplementary Data workbook (all eight sheets); relative paths are resolved
+# against the repo
+supplement_xlsx: benchmarks/41467_2025_59979_MOESM4_ESM.xlsx
+# the sheet with every observed variant (11,207)
+supplement_sheet: Supplementary Data 4
+
+# the parsed per-variant table (benchmarks/zanti_brca/zanti_variants.py)
+data_dir: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/zanti_brca
+
+# ids are chrom:pos:ref:alt with this prefix on chrom, as the annotation pipeline writes them
+chrom_prefix: chr
+
+# Annotation pipeline run on the variants of the sheet
+# (zanti_variants.py writes variant_metadata.parquet and the run config)
+annotation_dir: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/zanti_brca
+
+# DeepRVAT versions: score name -> crossfit experiment
+deeprvat_models:
+  rsgmnb_ckema_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_ckema_ens8
+  p16_rawema_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p16_rawema_ens8
