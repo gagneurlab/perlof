@@ -1,0 +1,160 @@
+"""Style of the paper figures: the theme, the sizes, the colors and labels of the scores, and
+where the panels' tables and the figures are written. Used by paper_panels.py, by the
+"Paper panels" section of the source notebooks and by paper_figures/paper_figures.ipynb.
+
+Colors and labels of the scores are those of configs/benchmarks.yaml, unchanged.
+"""
+
+import copy
+import re
+from pathlib import Path
+
+import matplotlib as mpl
+import yaml
+from matplotlib import font_manager
+from plotnine import element_blank, element_line, element_rect, element_text, ggplot, labs, theme, theme_void
+from plotnine.composition import Compose
+
+from calibration_plots import theme_pub
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+DATA_DIR = HERE / "paper_figures" / "data"  # <panel_id>.parquet, written by the source notebooks
+OUTPUT_DIR = HERE / "paper_figures" / "output"  # <name>.{pdf,png,svg}
+
+# figure sizes in mm
+SINGLE_COLUMN_MM = 89
+ONE_AND_HALF_COLUMN_MM = 120
+DOUBLE_COLUMN_MM = 183
+MAX_HEIGHT_MM = 240
+MM_PER_INCH = 25.4
+
+# The first of these that is installed. Nimbus Sans (the Helvetica clone of Linux systems) is not
+# among them: it has no combining circumflex or subscript digits (β̂ / β₁).
+FONT_FAMILIES = ["Arial", "Helvetica", "DejaVu Sans"]
+_installed_fonts = {font.name for font in font_manager.fontManager.ttflist}
+FONT_FAMILY = next(family for family in FONT_FAMILIES if family in _installed_fonts)
+
+PERLOF = "p16_rawema_ens8"
+PERLOF_PLUS = "p19_feat_ens8"
+
+_variant_scores = yaml.safe_load((REPO / "configs" / "benchmarks.yaml").read_text())["variant_scores"]
+# score (column name) -> color / label, as in configs/benchmarks.yaml
+SCORE_COLORS = {score: settings["color"] for scores in _variant_scores.values() for score, settings in scores.items()}
+SCORE_LABELS = {score: settings["label"] for scores in _variant_scores.values() for score, settings in scores.items()}
+PERLOF_COLOR = SCORE_COLORS[PERLOF]
+
+# variant classes of the calibration panels, as in the calibration notebooks
+CLASS_COLORS = {"Missense / inframe": "#0072B2", "Synonymous": "#999999", "LOFTEE HC": "#D55E00", "All": "#000000"}
+
+
+def theme_paper(**kwargs):
+    """`theme_pub` in the paper's font and sizes: 7 pt text, 6 pt axis and legend text, an 8 pt
+    bold panel letter (`labs(tag=...)`) at the top left, white background."""
+    return theme_pub(
+        text=element_text(family=FONT_FAMILY, size=7),
+        axis_title=element_text(size=7),
+        axis_text=element_text(color="black", size=6),
+        axis_ticks=element_line(color="black", size=0.4),
+        strip_text=element_text(size=7),
+        legend_title=element_text(size=6),
+        legend_text=element_text(size=6),
+        plot_title=element_text(size=7, weight="bold", ha="left"),
+        plot_tag=element_text(size=8, weight="bold"),
+        plot_tag_location="margin",
+        plot_tag_position="topleft",
+        panel_background=element_rect(fill="white"),
+        plot_background=element_rect(fill="white", color="white"),
+        panel_border=element_rect(color="black", size=0.4),
+        panel_grid_major=element_line(color="#EBEBEB", size=0.3),
+        panel_grid_minor=element_blank(),
+    ) + theme(**kwargs)
+
+
+def mm(width_mm, height_mm):
+    """A `figure_size` (inches) from mm."""
+    return (width_mm / MM_PER_INCH, height_mm / MM_PER_INCH)
+
+
+def panel_letter(plot, letter):
+    """`plot` with its panel letter; a composed panel has it on its first plot."""
+    if isinstance(plot, Compose):
+        lettered = copy.copy(plot)
+        lettered.items = [panel_letter(plot.items[0], letter), *plot.items[1:]]
+        return lettered
+    return plot + labs(tag=letter)
+
+
+def empty_panel(letter):
+    """An empty panel that only has its letter: the place of a panel drawn elsewhere."""
+    return ggplot() + labs(tag=letter) + theme_void() + theme(
+        text=element_text(family=FONT_FAMILY),
+        plot_tag=element_text(size=8, weight="bold"),
+        plot_tag_location="margin",
+        plot_tag_position="topleft",
+        plot_background=element_rect(fill="white", color="white"),
+    )
+
+
+def save_figure(p, name, width_mm, height_mm):
+    """Writes a plot, or a figure composed of several (plotnine.composition), to
+    OUTPUT_DIR/<name>.{pdf,png,svg}; png at 300 dpi, text kept as text in pdf and svg."""
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    sized = p + theme(figure_size=mm(width_mm, height_mm))  # a composed figure takes its size from the theme
+    with mpl.rc_context({"pdf.fonttype": 42, "svg.fonttype": "none"}):
+        for ext in ["pdf", "png", "svg"]:
+            if isinstance(p, Compose):
+                sized.save(OUTPUT_DIR / f"{name}.{ext}", dpi=300)
+            else:
+                sized.save(OUTPUT_DIR / f"{name}.{ext}", dpi=300, verbose=False)
+    return p
+
+
+LETTER_OFFSET_MM = (0.5, 3.2)  # of a panel letter's baseline from the top left corner of its panel
+_SVG_ROOT = re.compile(r"<svg\b[^>]*>")
+
+
+def assemble_figure(name, placements, width_mm, height_mm):
+    """Writes OUTPUT_DIR/<name>.{svg,pdf,png}: the panels of `placements` ((panel name, x, y in mm
+    from the top left, letter or None)), each as `save_figure` wrote its svg, at its own size, with
+    its letter at the same offset from its corner in every panel.
+
+    For figures whose panels differ in size or are compositions themselves: plotnine.composition
+    (0.15) aligns the axis titles of all plots of a figure with each other, which pulls such panels
+    apart. The panels stay vector graphics; the png is rendered from the svg at 300 dpi."""
+    import cairosvg
+
+    parts = []
+    for index, (panel, x_mm, y_mm, letter) in enumerate(placements):
+        svg = (OUTPUT_DIR / f"{panel}.svg").read_text()
+        root = _SVG_ROOT.search(svg)
+        view_box = re.search(r'viewBox="([^"]*)"', root.group(0)).group(1)
+        panel_width, panel_height = (float(v) * MM_PER_INCH / 72 for v in view_box.split()[2:])  # pt -> mm
+        body = svg[root.end() : svg.rindex("</svg>")]
+        # the ids of a panel (clip paths, glyphs) are only unique within its own file
+        body = re.sub(r'id="([^"]+)"', rf'id="p{index}-\1"', body)
+        body = re.sub(r'url\(#([^)]+)\)', rf'url(#p{index}-\1)', body)
+        body = re.sub(r'href="#([^"]+)"', rf'href="#p{index}-\1"', body)
+        parts.append(
+            f'<svg x="{x_mm}mm" y="{y_mm}mm" width="{panel_width:.3f}mm" height="{panel_height:.3f}mm" viewBox="{view_box}">{body}</svg>'
+        )
+        if letter:
+            parts.append(
+                f'<text x="{x_mm + LETTER_OFFSET_MM[0]}mm" y="{y_mm + LETTER_OFFSET_MM[1]}mm" '
+                f'style="font-family: \'{FONT_FAMILY}\'; font-size: 8pt; font-weight: bold">{letter}</text>'
+            )
+    figure = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+        f'width="{width_mm}mm" height="{height_mm}mm" viewBox="0 0 {width_mm} {height_mm}">'
+        f'<rect width="100%" height="100%" fill="white"/>' + "".join(parts) + "</svg>"
+    )
+    # positions in mm are user units of the figure's viewBox
+    figure = re.sub(r'(x|y|width|height)="([0-9.]+)mm"', r'\1="\2"', figure).replace(
+        f'width="{width_mm}" height="{height_mm}" viewBox', f'width="{width_mm}mm" height="{height_mm}mm" viewBox', 1
+    )
+    figure = figure.replace("font-size: 8pt", f"font-size: {8 * MM_PER_INCH / 72:.3f}px")
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    (OUTPUT_DIR / f"{name}.svg").write_text(figure)
+    cairosvg.svg2pdf(bytestring=figure.encode(), write_to=str(OUTPUT_DIR / f"{name}.pdf"))
+    cairosvg.svg2png(bytestring=figure.encode(), write_to=str(OUTPUT_DIR / f"{name}.png"), dpi=300, background_color="white")
+    return OUTPUT_DIR / f"{name}.png"

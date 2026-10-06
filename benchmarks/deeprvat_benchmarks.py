@@ -750,13 +750,118 @@ def _unit_bootstrap(w, ss, n_boot, seed):
     return ss.sum() / w.sum(), *np.quantile(boot, [0.025, 0.975])
 
 
-def ukbbgym_variance_benchmark(cfg, models, genebass_scores, strata=("coding",)):
+def _paired_unit_bootstrap(w, detect, captured, reference, n_boot, seed):
+    """As `_unit_bootstrap`, with the same `n_boot` resamples of the gene-trait units for the
+    detectable variance and every tool (columns of `captured`). Per tool: the pooled captured
+    variance and its share of the detectable one (V_captured / V_detect, both from the same
+    resample), and the paired difference of column `reference` minus the tool, each with a 95%
+    CI. Returns ((V_detect, low, high), {column: [point, low, high] per tool})."""
+    n = len(w)
+    rng = np.random.default_rng(seed)
+    # how often each unit is drawn in each resample
+    counts = np.stack([np.bincount(rng.integers(0, n, size=n), minlength=n) for _ in range(n_boot)]).astype(float)
+    w_boot = counts @ w
+    detect_boot = counts @ detect / w_boot
+    captured_boot = counts @ captured / w_boot[:, None]
+    share_boot = captured_boot / detect_boot[:, None]
+    v_detect = detect.sum() / w.sum()
+    v_captured = captured.sum(axis=0) / w.sum()
+    share = v_captured / v_detect
+
+    def with_ci(point, boot):
+        return [point, *np.quantile(boot, [0.025, 0.975], axis=0)]
+
+    return (v_detect, *np.quantile(detect_boot, [0.025, 0.975])), {
+        "V_captured": with_ci(v_captured, captured_boot),
+        "F_captured": with_ci(share, share_boot),
+        "V_diff": with_ci(v_captured[reference] - v_captured, captured_boot[:, [reference]] - captured_boot),
+        "F_diff": with_ci(share[reference] - share, share_boot[:, [reference]] - share_boot),
+    }
+
+
+def _not_applicable(a, names):
+    """True where score `a` has no value of its own for the variant: null or not finite, or
+    flagged as imputed (`<a>_is_na` = 1, if the table has that column)."""
+    value = pl.col(a).cast(pl.Float64)
+    missing = value.is_null() | ~value.is_finite()
+    return missing | (pl.col(f"{a}_is_na") == 1) if f"{a}_is_na" in names else missing
+
+
+VARIANT_CLASS = (
+    pl.when(pl.col("loftee_hc").fill_null(0) == 1).then(pl.lit("LOFTEE HC"))
+    .when(MISSENSE).then(pl.lit("missense"))
+    .when(pl.col("consequence_synonymous_variant").fill_null(0) == 1).then(pl.lit("synonymous"))
+    .otherwise(pl.lit("other"))
+)
+
+
+def ukbbgym_variance_missing_values(cfg, models, genebass_scores, stratum="coding"):
+    """How the master table holds a score that does not apply to a variant: per score and variant
+    class (LOFTEE HC, missense, synonymous) of the singletons of `stratum`, the number of
+    variants, of nulls / non-finite values, of values flagged as imputed (`<score>_is_na`, null
+    if the table has no such column), of distinct values, the range, and the most frequent value
+    with its share (a share near 1 = filled with a constant)."""
+    s = cfg["ukbbgym_variance"]
+    lf = (
+        pl.scan_parquet(cfg["paths"]["genebass_master"])
+        .join(genebass_scores.lazy(), on=["id", "region"], how="left")
+        .filter(SNP if s["only_snps"] else pl.lit(True), STRATA[stratum], pl.col("AC") == 1)
+    )
+    names = lf.collect_schema().names()
+    anno_cfg = benchmark_anno_config(cfg, models, "ukbbgym_variance", stratum)
+    tools = sorted(a for a in anno_cfg["annotation"] if a in names)
+    flags = [f"{a}_is_na" for a in tools if f"{a}_is_na" in names]
+    df = lf.select("id", "region", VARIANT_CLASS.alias("variant_class"), *tools, *flags).unique(["id", "region"]).collect()
+    rows = []
+    for a in tools:
+        value = pl.col(a).cast(pl.Float64)
+        rows.append(
+            df.group_by("variant_class")
+            .agg(
+                n_variants=pl.len(),
+                n_null=(value.is_null() | ~value.is_finite()).sum(),
+                n_flagged_is_na=(pl.col(f"{a}_is_na") == 1).sum().cast(pl.Int64) if f"{a}_is_na" in flags else pl.lit(None, pl.Int64),
+                n_distinct=value.n_unique(),
+                min=value.min(),
+                max=value.max(),
+                most_frequent=value.drop_nulls().mode().first(),
+                most_frequent_share=(value == value.drop_nulls().mode().first()).mean(),
+            )
+            .with_columns(annotation=pl.lit(a))
+        )
+    return (
+        pl.concat(rows, how="vertical_relaxed")
+        .join(anno_cfg.select("annotation", "label", "category"), on="annotation")
+        .select("category", "label", "annotation", "variant_class", pl.exclude("category", "label", "annotation", "variant_class"))
+        .sort("category", "label", "variant_class")
+    )
+
+
+AM_PLUS_LOFTEE = "am_plus_loftee"  # baseline of `ukbbgym_variance_benchmark`
+AM_PLUS_LOFTEE_LABEL = "AlphaMissense + LOFTEE"
+
+
+def ukbbgym_variance_benchmark(
+    cfg, models, genebass_scores, strata=("coding",), missing="drop", baselines=False, paired=False, reference=None
+):
     """{stratum: per score the variance of the singleton (AC = 1) carrier mean phenotypes it
     captures within gene-trait units, pooled over units (`V_captured`, with a 95% CI from a
     bootstrap over units), next to the detectable variance `V_detect` (total minus sampling
     noise, the ceiling for any score; same for every score) and `F_captured` = V_captured /
-    V_detect}. All scores are fitted on the same variants (those every score rates), in the
-    units with at least min_n_pair of them. `strata`: STRATA names or {name: filter}."""
+    V_detect}. All scores are fitted on the same variants, in the units with at least min_n_pair
+    of them. `strata`: STRATA names or {name: filter}.
+
+    `missing`: "drop" fits the variants every score has a (possibly imputed) value for;
+    "penalize" keeps all variants, and a score that does not apply to a variant (`_not_applicable`)
+    gets its least deleterious value in the stratum, as in the ClinVar benchmark.
+    `baselines`: adds, on the coding stratum, LOFTEE HC (0/1) and AlphaMissense + LOFTEE (1 for
+    LOFTEE HC, AlphaMissense for missense, 0 otherwise).
+    `paired`: the same resamples of the gene-trait units for every score (`_paired_unit_bootstrap`),
+    which adds the CI of F_captured (`F_low`, `F_high`) and the paired difference of `reference`
+    (a score, default the first of `models`) minus each score, as captured variance (`V_diff`) and
+    as share of the detectable variance (`F_diff`), with CIs (`*_low`, `*_high`)."""
+    if missing not in ("drop", "penalize"):
+        raise ValueError(f"missing must be 'drop' or 'penalize', not {missing!r}")
     s = cfg["ukbbgym_variance"]
     lf = (
         pl.scan_parquet(cfg["paths"]["genebass_master"])
@@ -770,16 +875,53 @@ def ukbbgym_variance_benchmark(cfg, models, genebass_scores, strata=("coding",))
         anno_cfg = benchmark_anno_config(cfg, models, "ukbbgym_variance", st)
         tools = sorted(a for a in anno_cfg["annotation"] if a in names)
         info = anno_cfg.select("annotation", "label", "color")
+        with_baselines = baselines and st == "coding"
+        baseline_cols = ["loftee_hc", "consequence_missense_variant"] if with_baselines else []
+        has_value = [pl.col(a).is_not_null() & pl.col(a).cast(pl.Float64).is_finite() for a in tools]
         df = (
             lf.filter(
                 strata[st], pl.col("AC") == 1,
                 pl.col("mean_pheno_value").is_not_null(), pl.col("mean_pheno_value").is_finite(),
-                *[pl.col(a).is_not_null() & pl.col(a).cast(pl.Float64).is_finite() for a in tools],
+                *(has_value if missing == "drop" else []),
             )
             .select("region", "phenotype", pl.col("mean_pheno_value").cast(pl.Float64).alias("beta"),
-                    *[pl.col(a).cast(pl.Float64) for a in tools])
+                    *[
+                        pl.col(a).cast(pl.Float64) if missing == "drop"
+                        else pl.when(~_not_applicable(a, names)).then(pl.col(a).cast(pl.Float64)).alias(a)
+                        for a in tools
+                    ],
+                    *[pl.col(c).fill_null(0).alias(f"is_{c}") for c in baseline_cols])
             .collect()
-            .join(noise, on="phenotype", how="inner")
+        )
+        if missing == "penalize":
+            n_filled = df.select(pl.col(tools).null_count()).row(0, named=True)
+            assert all(n_filled[m] == 0 for m in models), "singletons without a DeepRVAT score"
+            tools = [a for a in tools if n_filled[a] < df.height]  # a score that rates no variant is left out
+            df = orient_and_penalize(df, tools, directions(anno_cfg))
+            print(f"ukbbgym_variance / {st}: penalized values per score: "
+                  + ", ".join(f"{a} {n_filled[a] / df.height:.1%}" for a in tools if n_filled[a]))
+        if with_baselines:
+            plof_info = anno_config(cfg["scores_config"], {"plof"}, []).filter(pl.col("annotation") == "loftee_hc")
+            df = df.with_columns(loftee_hc=(pl.col("is_loftee_hc") == 1).cast(pl.Float64))
+            added = ["loftee_hc"]
+            if "am_pathogenicity" in tools:
+                df = df.with_columns(
+                    pl.when(pl.col("is_loftee_hc") == 1).then(1.0)
+                    .when(pl.col("is_consequence_missense_variant") == 1).then(pl.col("am_pathogenicity"))
+                    .otherwise(0.0).alias(AM_PLUS_LOFTEE)
+                )
+                added.append(AM_PLUS_LOFTEE)
+            else:
+                print(f"ukbbgym_variance / {st}: no am_pathogenicity among the scores, {AM_PLUS_LOFTEE} left out")
+            tools = [*tools, *added]
+            info = pl.concat([
+                info,
+                plof_info.select("annotation", "label", "color"),
+                # no color of its own in configs/benchmarks.yaml: the one of LOFTEE HC
+                plof_info.select(pl.lit(AM_PLUS_LOFTEE).alias("annotation"), pl.lit(AM_PLUS_LOFTEE_LABEL).alias("label"), "color"),
+            ]).filter(pl.col("annotation").is_in(tools))
+        df = (
+            df.join(noise, on="phenotype", how="inner")
             .filter(pl.len().over("region", "phenotype") >= s["min_n_pair"])
             .sort("region", "phenotype")
         )
@@ -789,11 +931,26 @@ def ukbbgym_variance_benchmark(cfg, models, genebass_scores, strata=("coding",))
             out[st] = None
             continue
         w, detect, captured = _variance_components(df, tools)
-        v_detect, detect_low, detect_high = _unit_bootstrap(w, detect, s["n_boot"], s["seed"])
-        rows = []
-        for i, a in enumerate(tools):
-            v, low, high = _unit_bootstrap(w, captured[:, i], s["n_boot"], s["seed"] + 1 + i)
-            rows.append({"annotation": a, "V_captured": v, "ci_low": low, "ci_high": high, "F_captured": v / v_detect})
+        if paired:
+            reference_tool = reference or list(models)[0]
+            (v_detect, detect_low, detect_high), boot = _paired_unit_bootstrap(
+                w, detect, captured, tools.index(reference_tool), s["n_boot"], s["seed"]
+            )
+            rows = [
+                {"annotation": a, "V_captured": boot["V_captured"][0][i], "ci_low": boot["V_captured"][1][i],
+                 "ci_high": boot["V_captured"][2][i], "F_captured": boot["F_captured"][0][i],
+                 "F_low": boot["F_captured"][1][i], "F_high": boot["F_captured"][2][i],
+                 "V_diff": boot["V_diff"][0][i], "V_diff_low": boot["V_diff"][1][i], "V_diff_high": boot["V_diff"][2][i],
+                 "F_diff": boot["F_diff"][0][i], "F_diff_low": boot["F_diff"][1][i], "F_diff_high": boot["F_diff"][2][i],
+                 "reference": reference_tool}
+                for i, a in enumerate(tools)
+            ]
+        else:
+            v_detect, detect_low, detect_high = _unit_bootstrap(w, detect, s["n_boot"], s["seed"])
+            rows = []
+            for i, a in enumerate(tools):
+                v, low, high = _unit_bootstrap(w, captured[:, i], s["n_boot"], s["seed"] + 1 + i)
+                rows.append({"annotation": a, "V_captured": v, "ci_low": low, "ci_high": high, "F_captured": v / v_detect})
         out[st] = (
             pl.DataFrame(rows)
             .join(info, on="annotation", how="left")
