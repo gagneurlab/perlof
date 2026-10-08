@@ -26,7 +26,7 @@ dependencies = [
   "wandb",
 ]
 # sorted-nearest 0.0.41 ships no wheels (sdist only) and fails to build without Python headers
-optional-dependencies.annotation = [ "pyfaidx", "pyranges<1", "snakemake==9.5.1", "snakemake-executor-plugin-slurm", "sorted-nearest==0.0.39" ]
+optional-dependencies.annotation = [ "pybigwig", "pyfaidx", "pyranges<1", "snakemake==9.5.1", "snakemake-executor-plugin-slurm", "sorted-nearest==0.0.39" ]
 optional-dependencies.bgen = [ "bgen==1.8.1" ]
 optional-dependencies.dev = [ "pre-commit", "pytest" ]
 optional-dependencies.docs = [ "mkdocs<2", "mkdocs-material", "mkdocstrings[python]" ]
