@@ -760,16 +760,104 @@ def prepare_alphamissense(vep_processed_path, am_tsv_path, idmap_path, output_pa
     logger.info(f"AlphaMissense scores written to {output_path}")
 
 
+# ── Step 1b: VESM++ ────────────────────────────────────────────────────────
+# hg38_VESM++_scores.parquet: one row per (variant, transcript), score column
+# "VESM++" (log-likelihood ratio; lower = more damaging).
+
+
+def prepare_vesm(vep_processed_path, vesm_path, output_path, idmap_path=None):
+    """Add VESM++ scores per (variant, gene).
+
+    VESM rows are mapped to genes through their transcript (version stripped)
+    via the dataset's own (feature, gene) pairs and, when idmap_path is given,
+    also via the UniProt idmapping (uniprot_id -> gene and transcript -> gene,
+    as for AlphaMissense; VESM often uses older transcripts). Within a gene the
+    minimum (most damaging) score is kept.
+    Writes (id, gene, vesm); merge_all_pre_cadd left-joins it on (id, gene).
+    """
+    logger.info("Step 1b: Preparing VESM++ scores")
+    annos = pl.scan_parquet(vep_processed_path)
+    dataset_pairs = annos.select(["id", "gene"]).unique()
+    enst_to_gene = (
+        annos.select(
+            enst_id=pl.col("feature").str.split(".").list.first(), gene=pl.col("gene")
+        )
+        .filter(pl.col("enst_id").str.starts_with("ENST"))
+        .unique()
+    )
+    uniprot_to_gene = None
+    if idmap_path is not None:
+        idmap_uniprot, idmap_enst = _build_am_id_maps(idmap_path)
+        enst_to_gene = pl.concat(
+            [enst_to_gene, idmap_enst.lazy().rename({"region": "gene"})]
+        ).unique()
+        uniprot_to_gene = idmap_uniprot.lazy().rename({"region": "gene"})
+
+    vesm = (
+        pl.scan_parquet(vesm_path)
+        .select(
+            id=pl.concat_str(
+                [pl.col("CHROM"), pl.col("POS").cast(pl.Utf8), pl.col("REF"), pl.col("ALT")],
+                separator=":",
+            ),
+            enst_id=pl.col("transcript_id").str.split(".").list.first(),
+            uniprot_id=pl.col("uniprot_id"),
+            vesm=pl.col("VESM++").cast(pl.Float32),
+        )
+        .join(dataset_pairs.select("id").unique(), on="id", how="semi")
+        .collect()
+        .lazy()
+    )
+    mapped = [vesm.join(enst_to_gene, on="enst_id", how="inner")]
+    if uniprot_to_gene is not None:
+        mapped.append(vesm.join(uniprot_to_gene, on="uniprot_id", how="inner"))
+    vesm = (
+        pl.concat([m.select(["id", "gene", "vesm"]) for m in mapped])
+        .group_by(["id", "gene"])
+        .agg(pl.col("vesm").min())
+        # only the dataset's own (variant, gene) pairs
+        .join(dataset_pairs, on=["id", "gene"], how="semi")
+        .collect()
+    )
+    logger.info(f"VESM++ scores for {vesm.height:,} (variant, gene) pairs")
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    vesm.write_parquet(output_path)
+
+
 # ── Step 2a: AbSplice2 ─────────────────────────────────────────────────────
 
 
-def merge_absplice2(vep_processed_path, absp_dir, output_path):
-    """Merge AbSplice2 per-gene parquet files (one job, all genes)."""
+def _absplice2_gene(path, gene_vars, cols):
+    """AbSplice2 scores of one gene's variants (left join on chrom, pos, ref, alt, gene)."""
+    scores = (
+        pl.read_parquet(path, columns=["chrom", "end", "ref", "alt", "gene_id"] + cols)
+        .rename({"end": "pos", "gene_id": "gene"})
+        .with_columns(
+            pl.col("chrom").cast(pl.Utf8),
+            pl.col("pos").cast(gene_vars.schema["pos"]),
+            pl.col("ref").cast(pl.Utf8),
+            pl.col("alt").cast(pl.Utf8),
+            pl.col("gene").cast(pl.Utf8),
+        )
+    )
+    keys = ["chrom", "pos", "ref", "alt", "gene"]
+    return gene_vars.join(scores, on=keys, how="left").select(keys + cols)
+
+
+def merge_absplice2(vep_processed_path, absp_dir, output_path, n_workers=16):
+    """Merge AbSplice2 per-gene parquet files (one job, all genes).
+
+    The dataset's variants are split by gene once, and the per-gene files are
+    read n_workers at a time (only the needed columns).
+    """
     logger.info("Loading VEP-processed annotations for AbSplice2")
-    annos = pl.scan_parquet(vep_processed_path)
-    vars_df = annos.select(["chrom", "pos", "ref", "alt", "gene"]).collect()
-    genes = vars_df["gene"].unique().to_list()
-    logger.info(f"Processing AbSplice2 for {len(genes)} genes")
+    vars_df = (
+        pl.scan_parquet(vep_processed_path)
+        .select(["chrom", "pos", "ref", "alt", "gene"])
+        .collect()
+    )
+    by_gene = vars_df.partition_by("gene", as_dict=True)
+    logger.info(f"Processing AbSplice2 for {len(by_gene)} genes ({n_workers} workers)")
 
     ab_splice_cols = [
         "pangolin_score",
@@ -778,32 +866,19 @@ def merge_absplice2(vep_processed_path, absp_dir, output_path):
         "AbSplice2_max",
     ]
     absp_list, skip_list = [], []
-
-    for idx, gene_id in enumerate(tqdm(genes), 1):
-        try:
-            scores_gene = (
-                pl.scan_parquet(f"{absp_dir}/{gene_id}_max_preds.parquet")
-                .rename({"end": "pos", "gene_id": "gene"})
-                .with_columns(
-                    pl.col("chrom").cast(pl.Utf8),
-                    pl.col("ref").cast(pl.Utf8),
-                    pl.col("alt").cast(pl.Utf8),
-                    pl.col("gene").cast(pl.Utf8),
-                )
-            )
-            sampled_gene = vars_df.filter(pl.col("gene") == gene_id).lazy()
-            result = sampled_gene.join(
-                scores_gene,
-                on=["chrom", "pos", "ref", "alt", "gene"],
-                how="left",
-            ).select(["chrom", "pos", "ref", "alt", "gene"] + ab_splice_cols)
-            absp_list.append(result.collect(engine="streaming"))
-        except FileNotFoundError:
-            logger.warning(f"AbSplice2 file not found for gene: {gene_id}")
-            skip_list.append(gene_id)
-
-        if idx % 500 == 0:
-            logger.info(f"Processed {idx}/{len(genes)} genes")
+    with ThreadPoolExecutor(max_workers=n_workers) as pool:
+        futures = {}
+        for (gene_id,), gene_vars in by_gene.items():
+            path = f"{absp_dir}/{gene_id}_max_preds.parquet"
+            if not os.path.exists(path):
+                logger.warning(f"AbSplice2 file not found for gene: {gene_id}")
+                skip_list.append(gene_id)
+                continue
+            futures[pool.submit(_absplice2_gene, path, gene_vars, ab_splice_cols)] = gene_id
+        for idx, fut in enumerate(as_completed(futures), 1):
+            absp_list.append(fut.result())
+            if idx % 500 == 0:
+                logger.info(f"Processed {idx}/{len(futures)} genes")
 
     logger.info(
         f"Concatenating {len(absp_list)} gene results (skipped {len(skip_list)})"
@@ -1173,6 +1248,94 @@ def prepare_alphagenome_splicing(
         vep_processed_path, splicing_file, "splicing", "alphagenome_splicing",
         output_path, tabix_bin=tabix_bin, work_dir=work_dir,
     )
+
+
+# ── Step 2k: conservation (bigWig) ────────────────────────────────────────
+# Per-position scores from UCSC bigWigs: Zoonomia Cactus 241-way phyloP
+# (cactus241way.phyloP.bw) and phastCons 470-way (hg38.phastCons470way.bw).
+# Lookups are seek-bound on network storage (~30 ms per isolated position),
+# so nearby positions are read as one window, one subprocess per chromosome.
+
+
+def _bigwig_chrom_values(path, chrom, positions, merge_gap, max_span):
+    """Values of a bigWig at 1-based `positions` (sorted int64 array) of one chromosome.
+
+    Positions closer than merge_gap are read as one window of at most max_span
+    bp. Positions outside the file's chromosomes or coverage give NaN.
+    """
+    import pyBigWig
+
+    out = np.full(len(positions), np.nan, dtype=np.float32)
+    bw = pyBigWig.open(path)
+    if chrom not in bw.chroms():
+        bw.close()
+        return out
+    i, n = 0, len(positions)
+    while i < n:
+        j = i + 1
+        while (
+            j < n
+            and positions[j] - positions[j - 1] <= merge_gap
+            and positions[j] - positions[i] < max_span
+        ):
+            j += 1
+        start, end = int(positions[i]) - 1, int(positions[j - 1])
+        vals = bw.values(chrom, start, end, numpy=True)
+        out[i:j] = vals[positions[i:j] - 1 - start]
+        i = j
+    bw.close()
+    return out
+
+
+def _bigwig_worker(path, chrom, positions_npy, out_npy, merge_gap, max_span):
+    """Subprocess entry point: positions from positions_npy, values to out_npy."""
+    positions = np.load(positions_npy)
+    np.save(out_npy, _bigwig_chrom_values(path, chrom, positions, merge_gap, max_span))
+
+
+def prepare_bigwig_score(
+    vep_processed_path, bigwig_file, out_col, output_path, work_dir=None,
+    n_workers=8, merge_gap=10_000, max_span=5_000_000,
+):
+    """One per-position bigWig score for the dataset's variants. Writes (id, out_col).
+
+    pyBigWig holds the GIL, so each chromosome runs in its own Python
+    subprocess (n_workers at a time); positions and values pass through .npy
+    files in work_dir.
+    """
+    work_dir = Path(work_dir or Path(output_path).parent / f"{out_col}_work")
+    work_dir.mkdir(parents=True, exist_ok=True)
+    variants = _dataset_variants(vep_processed_path)
+    positions = (
+        variants.select(["chrom", "pos"]).unique().sort(["chrom", "pos"])
+        .partition_by("chrom", as_dict=True)
+    )
+    logger.info(f"{out_col}: {variants.height:,} variants on {len(positions)} chromosomes")
+
+    def run(chrom, df):
+        pos_npy, out_npy = work_dir / f"{chrom}_pos.npy", work_dir / f"{chrom}_val.npy"
+        np.save(pos_npy, df["pos"].to_numpy())
+        code = (
+            f"import sys; sys.path.insert(0, {str(Path(__file__).parent)!r}); "
+            "from annotation_functions import _bigwig_worker; "
+            f"_bigwig_worker({str(bigwig_file)!r}, {chrom!r}, {str(pos_npy)!r}, "
+            f"{str(out_npy)!r}, {merge_gap}, {max_span})"
+        )
+        subprocess.run([sys.executable, "-c", code], check=True)
+        values = np.load(out_npy)
+        pos_npy.unlink(); out_npy.unlink()
+        return df.with_columns(pl.Series(out_col, values).fill_nan(None))
+
+    with ThreadPoolExecutor(max_workers=n_workers) as pool:
+        parts = list(pool.map(lambda kv: run(kv[0][0], kv[1]), positions.items()))
+    scores = (
+        _with_variant_id(variants.join(pl.concat(parts), on=["chrom", "pos"], how="left"))
+        .select(["id", out_col])
+        .unique(subset=["id"], keep="first")
+    )
+    logger.info(f"{out_col}: {scores[out_col].is_not_null().sum():,} variants scored")
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    scores.write_parquet(output_path)
 
 
 GPN_STAR_MODELS = [
@@ -1979,12 +2142,16 @@ def merge_all_pre_cadd(
     plddt_path=None,
     nmdetective_path=None,
     genebayes_shet_file=None,
+    vesm_path=None,
+    cactus241_path=None,
+    phastcons470_path=None,
 ):
     """
     Merge external scores (except CADD) into the main annotation table:
       AlphaMissense, AbSplice2, GPN-MSA, AbExp, PromoterAI, PrimateAI3D,
       protein domains (MobiDB/TED/LC), CPT-1, ESM-C, AlphaFold pLDDT, ENCODE,
-      LOFTEE-2, NMDetective, GeneBayes s_het.
+      LOFTEE-2, NMDetective, GeneBayes s_het, VESM++, Cactus 241-way phyloP,
+      phastCons 470-way.
     Every score is optional: a source whose path is None is skipped, and its
     columns are then absent from the output (fill_nulls warns and drops them).
     Writes to output_path (the pre-CADD intermediate).
@@ -2066,6 +2233,23 @@ def merge_all_pre_cadd(
         annos = annos.join(ag_splicing, on="id", how="left", validate="m:1")
     else:
         logger.info("Skipping AlphaGenome splicing (disabled)")
+
+    # ── VESM++ (step 1b) ──────────────────────────────────────────────────
+    if vesm_path is not None:
+        logger.info("Merging VESM++ scores")
+        vesm = pl.scan_parquet(vesm_path)
+        annos = annos.join(vesm, on=["id", "gene"], how="left", validate="m:1")
+    else:
+        logger.info("Skipping VESM++ (disabled)")
+
+    # ── Conservation: Cactus 241-way phyloP, phastCons 470-way ────────────
+    for name, path in [("Cactus 241-way phyloP", cactus241_path),
+                       ("phastCons 470-way", phastcons470_path)]:
+        if path is not None:
+            logger.info(f"Merging {name} scores")
+            annos = annos.join(pl.scan_parquet(path), on="id", how="left", validate="m:1")
+        else:
+            logger.info(f"Skipping {name} (disabled)")
 
     # # ── AbExp ─────────────────────────────────────────────────────────────
     if abexp_path is not None:

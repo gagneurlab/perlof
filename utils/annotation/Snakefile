@@ -65,7 +65,8 @@ ALL_TOOLS = [
     "alphamissense", "absplice2", "gpn_msa", "gpn_star", "alphagenome_avi",
     "alphagenome_splicing", "abexp",
     "protein_domains", "encode", "cpt1", "esmc", "plddt", "promoter_ai", "pai3",
-    "loftee2", "nmdetective", "genebayes_shet", "cadd",
+    "loftee2", "nmdetective", "genebayes_shet", "cadd", "vesm",
+    "cactus241", "phastcons470",
 ]
 _enabled_tools = config.get("tools")
 if not isinstance(_enabled_tools, list):
@@ -96,6 +97,9 @@ PRE_CADD_SOURCES = {
     "plddt":           ("plddt_path",           f"{TMP_DIR}/plddt_scores.parquet"),
     "encode":          ("encode_path",          f"{TMP_DIR}/encode_annotations.parquet"),
     "nmdetective":     ("nmdetective_path",     f"{TMP_DIR}/nmdetective_scores.parquet"),
+    "vesm":            ("vesm_path",            f"{TMP_DIR}/vesm_scores.parquet"),
+    "cactus241":       ("cactus241_path",       f"{TMP_DIR}/cactus241_scores.parquet"),
+    "phastcons470":    ("phastcons470_path",    f"{TMP_DIR}/phastcons470_scores.parquet"),
     # reference files consumed directly (no pre-processing rule)
     "promoter_ai":     ("promoter_ai_file",     IN["promoter_ai_file"]),
     "pai3":            ("pai3_file",            IN["pai3_file"]),
@@ -333,14 +337,39 @@ rule step1a_alphamissense:
         )
 
 
+# ── Step 1b: VESM++ ───────────────────────────────────────────────────────
+# Per-transcript VESM++ scores, mapped to genes via the VEP transcripts and the
+# UniProt idmapping (uniprot_id, transcript); minimum over a gene's transcripts.
+
+rule step1b_vesm:
+    input:
+        vep   = f"{TMP_DIR}/vep_processed.parquet",
+        vesm  = IN.get("vesm_file", ""),
+        idmap = UNIPROT_IDMAP,
+    output:
+        f"{TMP_DIR}/vesm_scores.parquet"
+    threads: 8
+    resources:
+        mem_mb = lambda wildcards, attempt: 64_000 * (attempt + 1)
+    run:
+        from annotation_functions import prepare_vesm
+        prepare_vesm(
+            vep_processed_path = input.vep,
+            vesm_path          = input.vesm,
+            output_path        = output[0],
+            idmap_path         = input.idmap,
+        )
+
+
 # ── Step 2a: AbSplice2 ────────────────────────────────────────────────────
-# Reads per-gene parquet files from absp_dir, one job for all genes.
+# Reads per-gene parquet files from absp_dir, one job for all genes, `threads` at a time.
 
 rule step2_absplice2:
     input:
         vep = f"{TMP_DIR}/vep_processed.parquet",
     output:
         f"{TMP_DIR}/absplice2_scores.parquet"
+    threads: 16
     resources:
         mem_mb  = 32_000 + 32_000,  # for loading VEP + absplice2 scores
     run:
@@ -349,6 +378,7 @@ rule step2_absplice2:
             vep_processed_path = input.vep,
             absp_dir           = IN["absp_dir"],
             output_path        = output[0],
+            n_workers          = threads,
         )
 
 
@@ -446,6 +476,37 @@ rule step2_alphagenome_splicing:
             output_path        = output[0],
             tabix_bin          = params.tabix_bin,
             work_dir           = params.work_dir,
+        )
+
+
+# ── Step 2k: conservation (bigWig) ────────────────────────────────────────
+# Zoonomia Cactus 241-way phyloP and phastCons 470-way from the UCSC bigWigs.
+
+CONSERVATION = {
+    "cactus241":    ("cactus241_file",    "cactus241_phylop"),
+    "phastcons470": ("phastcons470_file", "phastcons470"),
+}
+
+rule step2_conservation:
+    input:
+        vep = f"{TMP_DIR}/vep_processed.parquet",
+        bw  = lambda wc: IN[CONSERVATION[wc.tool][0]],
+    output:
+        f"{TMP_DIR}/{{tool}}_scores.parquet"
+    wildcard_constraints:
+        tool = "|".join(CONSERVATION)
+    threads: 8
+    resources:
+        mem_mb = lambda wildcards, attempt: 32_000 * (attempt + 1)
+    run:
+        from annotation_functions import prepare_bigwig_score
+        prepare_bigwig_score(
+            vep_processed_path = input.vep,
+            bigwig_file        = input.bw,
+            out_col            = CONSERVATION[wildcards.tool][1],
+            output_path        = output[0],
+            work_dir           = f"{TMP_DIR}/{wildcards.tool}_work",
+            n_workers          = threads,
         )
 
 

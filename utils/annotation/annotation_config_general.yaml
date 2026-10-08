@@ -28,6 +28,9 @@ tools:
   - nmdetective
   - genebayes_shet
   - cadd
+  - vesm
+  - cactus241
+  - phastcons470
 
 vep:
   lines_per_chunk: 500000
@@ -60,6 +63,10 @@ input_files:
   gpn_star_dir: ${PERLOF_DATA}/raw/gpn_msa  # from annotate_AGavi_GPNstar.ipynb
   alphagenome_avi_file: ${PERLOF_DATA}/raw/alphagenome/alphagenome_variant_impact_score_snvs.tsv.gz  # tabix-indexed
   alphagenome_splicing_file: ${PERLOF_DATA}/raw/alphagenome/restricted/combined_alphagenome_splicing_snvs.tsv.gz  # tabix-indexed
+  vesm_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/vesm/hg38_VESM++_scores.parquet.gzip
+  # UCSC hg38 bigWigs (free): Zoonomia Cactus 241-way phyloP, phastCons 470-way
+  cactus241_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/cactus241/cactus241way.phyloP.bw
+  phastcons470_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/phastcons470/hg38.phastCons470way.bw
   promoter_ai_file: ${PERLOF_DATA}/raw/promoter_ai/promoterAI_tss500.parquet
   abexp_dir: ${PERLOF_DATA}/public_webshare/public/abexp/hg38/chrom=
   cadd_file: ${PERLOF_DATA}/raw/cadd/v1.7/GRCh38/whole_genome_SNVs.parquet
@@ -143,6 +150,14 @@ annotation_specs:
     - 0.0009
   alphagenome_splicing:
     - 0.0284
+  # VESM++ is a log-likelihood ratio (lower = more damaging): 0 = no predicted effect
+  vesm:
+    - 0
+  # conservation: 0 = neutral / not conserved (missing = no alignment, ~0.1%)
+  cactus241_phylop:
+    - 0
+  phastcons470:
+    - 0
   gpn-star-hg38-v100-200m:
     - -0.061
   abs_gpn-star-hg38-v100-200m:
