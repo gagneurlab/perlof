@@ -120,7 +120,7 @@ def cadd_inputs(wildcards):
     return inputs
 
 
-skip_vep = False
+skip_vep = config.get('skip_vep', False)
 # ── Target ────────────────────────────────────────────────────────────────
 
 rule all:

@@ -9,7 +9,7 @@
 
 # annotation_dir: ${PERLOF_DATA}/project/deeprvat_wgs/input_data/annotations/annotation_pipeline_test
 # annotation_dir: ${PERLOF_DATA}/project/ukbbgym/annotation_files/clinvar
-
+skip_vep: False
 gene_filters:
   biotypes:
     - protein_coding
@@ -32,14 +32,12 @@ tools:
   - protein_domains
   - encode
   - cpt1
-  - esmc
-  - plddt
   # - promoter_ai
   # - pai3
   - loftee2
   - nmdetective
   - genebayes_shet
-  # - cadd
+  - cadd
 
 
 annotation_columns:
@@ -112,8 +110,6 @@ annotation_columns:
   - ted_domain
   - low_complexity_domain
   - cpt1_llr
-  - esmc_llr
-  - plddt_ordered
   - encode_pls
   - encode_pels
   - encode_dels
