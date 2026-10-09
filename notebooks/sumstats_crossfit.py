@@ -53,6 +53,7 @@ Outputs in <exp-dir>/<name>/:
 import argparse
 import copy
 import logging
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -112,7 +113,9 @@ def check_folds(folds, out_dir):
     """Every job prepares its own data: make sure they all got the same folds."""
     path = out_dir / "gene_folds.parquet"
     if not path.exists():
-        tmp = path.with_name(path.name + ".tmp")
+        # one tmp file per process: models of one experiment starting together would
+        # otherwise rename each other's file away (identical folds, so the last rename wins)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
         folds.write_parquet(tmp)
         tmp.replace(path)  # atomic, the training jobs run in parallel
         return

@@ -37,7 +37,12 @@ tools:
   - loftee2
   - nmdetective
   - genebayes_shet
-  - cadd
+  # - cadd
+  - vesm
+  - vesm3b
+  - vesm3
+  - cactus241
+  - phastcons470
 
 
 annotation_columns:
@@ -98,6 +103,11 @@ annotation_columns:
   - abs_gpn-star-hg38-m447-200m
   - alphagenome_avi
   - alphagenome_splicing
+  - vesm
+  - vesm3b
+  - vesm3
+  - cactus241_phylop
+  - phastcons470
   - promoterai
   - score_pai3d
   - blosum62

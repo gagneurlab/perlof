@@ -18,6 +18,7 @@ monotone scores (a zero column for a score without a flag):
     X_s   = T_s(x)                          tanh / mono_gelu hidden layers, all weights |W|, linear output of width score_dim; X_s = x with score_tower: false
     h     = H(g; X_s)                       every hidden layer: act(A_l g + |W_l| h_{l−1} + e_l), A_l unconstrained
     φ     = |w|ᵀ h_L + b  [+ |v|ᵀ x]        output layer: positive weights, no context; the skip |v|ᵀ x with score_skip
+                                            (free_skip: an unconstrained φ_free([x, g]) instead, see below)
 
 The scores arrive standardised by the data prep; lo_i / hi_i are the 0.1% / 99.9%
 quantiles of the oriented score sign_i · s_i over the training variants where it is
@@ -40,6 +41,32 @@ sign_i is the sign of the pooled within-gene covariance of s_i with β̂_k/β1_j
 training variants where score i is observed (`_score_signs`), unless `score_signs`
 fixes it. The signs and lo / hi are stored in the hparams, so a checkpoint needs no
 data.
+
+Soft monotonicity (`mono_constraint: none`, perlof_search round 23): every weight is
+used as it is (no |W|), so φ is not monotone by construction, and `mono_penalty` adds
+
+    λ · mean over points p and observed scores i of relu(−D_i φ(p))²
+
+to the loss, D_i φ the slope of φ in z_i: ∂φ/∂z_i ("grad", double backprop) or the
+finite difference (φ(z + δ/2 e_i) − φ(z − δ/2 e_i)) / δ, z clamped to score_clamp ("fd").
+In z, not in the raw score, so the scores share one scale; the gate is part of the slope
+(a gate near 0 also satisfies it). The points: `n_points` of the batch's variants, and
+as many of the same variants with each observed z_i drawn uniformly from score_clamp
+(off the data, where the sweeps of notebooks/monotonicity_behaviour.ipynb look). A
+missing score stays at 0 and is not penalised. The penalty's φ is computed without
+the dropout of T_s and H (the network that scores variants) and in float32. "gelu"
+(not monotone) is a valid activation of T_s and H only without the constraint.
+
+Monotone core plus a free part (`free_skip`, perlof_search round 23b): the skip |v|ᵀ x is
+replaced by a small unconstrained MLP over the gated scores and the context,
+
+    φ = φ_mono + φ_free,   φ_free = MLP_free([x, g])   (GELU hidden layers, linear output)
+
+φ_mono, everything else, keeps the hard constraint; φ_free can decrease in a score. The
+penalty λ_free · mean φ_free² over the batch's variants (`train_free_l2`, logged also at λ_free
+0) and the weight decay shrink it, so a departure from monotone has to pay for itself; its
+size on the validation variants (`val_free_rms`, `val_free_rel_rms`) shows how much the data
+wants one. Its output layer starts at out_scale · N(0, 1/d_in), as H's.
 
 The weight EMA (`training.ema_decay`) averages the raw W, also of the
 `positive_parameters`: a raw weight that keeps changing sign averages towards 0, which
@@ -103,9 +130,18 @@ def mono_gelu(z: torch.Tensor) -> torch.Tensor:
     return torch.cat([F.softplus(z[..., :k]) - LOG2, LOG2 - F.softplus(-z[..., k:])], -1)
 
 
-ACTIVATIONS = {"tanh": torch.tanh, "mono_gelu": mono_gelu}
+ACTIVATIONS = {"tanh": torch.tanh, "mono_gelu": mono_gelu, "gelu": F.gelu}
+# the increasing ones; "gelu" dips below 0 for z < −0.75, so only with mono_constraint: none
+MONOTONE_ACTIVATIONS = {"tanh", "mono_gelu"}
+MONO_CONSTRAINTS = ("hard", "none")
+# `mono_penalty`: its keys and their defaults ("type" and "weight" have none)
+MONO_PENALTY_DEFAULTS = {"n_points": 4096, "delta": 0.1}
+MONO_PENALTY_TYPES = ("grad", "fd")
 # T_ctx's activation: it never sees the monotone scores, so any activation keeps φ monotone
 CTX_ACTIVATIONS = {"leaky_relu": nn.LeakyReLU, "gelu": nn.GELU}
+# `free_skip`: its keys and their defaults; the activations of its hidden layers
+FREE_SKIP_DEFAULTS = {"hidden": [16], "activation": "gelu", "l2": 0.0}
+FREE_ACTIVATIONS = {"gelu": nn.GELU, "tanh": nn.Tanh}
 
 
 def _range(values: torch.Tensor) -> list:
@@ -180,9 +216,13 @@ class MonoMLP(nn.Module):
         activations: Sequence[str],
         dropout: float = 0.0,
         out_scale: float = 1.0,
+        positive: bool = True,
     ):
+        """positive=False: W_l and W_out are used as they are (no |W|), so y is not
+        monotone by construction."""
         super().__init__()
         self.d_free = d_free
+        self.positive = positive
         self.activations = list(activations)
         dims = [d_mono, *hidden]
         self.mono = nn.ModuleList(nn.Linear(a, b) for a, b in zip(dims[:-1], dims[1:]))
@@ -199,20 +239,25 @@ class MonoMLP(nn.Module):
         self.drop = nn.Dropout(dropout)
 
     def positive_parameters(self) -> list:
-        """The raw weights used as |W|."""
-        return [layer.weight for layer in [*self.mono, self.out]]
+        """The raw weights used as |W| (none with positive=False)."""
+        return [layer.weight for layer in [*self.mono, self.out]] if self.positive else []
 
-    def forward(self, x_free: Optional[torch.Tensor], x_mono: torch.Tensor):
+    def _w(self, layer: nn.Linear) -> torch.Tensor:
+        return layer.weight.abs() if self.positive else layer.weight
+
+    def forward(self, x_free: Optional[torch.Tensor], x_mono: torch.Tensor, dropout: bool = True):
         """x_free [V, d_free] (None when d_free == 0), x_mono [V, d_mono] -> y
-        [V, d_out] and the pre-activations of the hidden layers, a list of [V, h_l]."""
+        [V, d_out] and the pre-activations of the hidden layers, a list of [V, h_l].
+        dropout=False skips the dropout also in training mode."""
         z, pre = x_mono, []
         for l, layer in enumerate(self.mono):
-            a = F.linear(z, layer.weight.abs(), layer.bias)
+            a = F.linear(z, self._w(layer), layer.bias)
             if self.free is not None:
                 a = a + self.free[l](x_free)
             pre.append(a)
-            z = self.drop(ACTIVATIONS[self.activations[l]](a))
-        return F.linear(z, self.out.weight.abs(), self.out.bias), pre
+            z = ACTIVATIONS[self.activations[l]](a)
+            z = self.drop(z) if dropout else z
+        return F.linear(z, self._w(self.out), self.out.bias), pre
 
 
 def _int_list(name, value, non_empty=False) -> list:
@@ -262,6 +307,9 @@ class PerLoFModel(SumStatModelBase):
         head_hidden: Sequence[int] = (32, 32),
         head_activation: Union[str, Sequence[str]] = ("tanh", "mono_gelu"),
         mono_dropout: float = 0.2,
+        mono_constraint: str = "hard",
+        mono_penalty: Optional[Mapping] = None,
+        free_skip: Optional[Mapping] = None,
         optimizer: Optional[dict] = None,
         metrics: Optional[dict] = None,
         annotation_standardize_dict: Optional[dict] = None,
@@ -284,14 +332,17 @@ class PerLoFModel(SumStatModelBase):
         score_tower: pass x through T_s before the head (off: the head reads x directly, no bottleneck of width score_dim).
         score_skip: add the direct path |v|ᵀ x from the gated scores to φ (v starts small, as H's output weights).
         score_hidden: widths of T_s's hidden layers.
-        score_activation: their activation, "tanh" or "mono_gelu": one for every layer, or a list with one per layer.
+        score_activation: their activation, "tanh" or "mono_gelu" ("gelu" with mono_constraint: none): one for every layer, or a list with one per layer.
         score_dim: width of X_s, T_s's output.
         ctx_hidden: widths of T_ctx's layers; g is the last one's output. At least one.
         ctx_dropout: dropout in T_ctx.
         ctx_activation: T_ctx's activation, "leaky_relu" or "gelu".
         head_hidden: widths of H's hidden layers. At least one.
-        head_activation: the activation of each of H's hidden layers, "tanh" or "mono_gelu".
+        head_activation: the activation of each of H's hidden layers, "tanh" or "mono_gelu" ("gelu" with mono_constraint: none).
         mono_dropout: dropout after each activation of T_s and H.
+        mono_constraint: "hard": the weights of T_s, of H's h-path and output and of the skip are used as |W|, φ monotone by construction; "none": as they are, φ monotone only as far as `mono_penalty` makes it (see the module docstring).
+        free_skip: None, or {"hidden": widths (default [16]), "activation": "gelu" | "tanh" (default gelu), "l2": λ_free (default 0)}: replace the skip |v|ᵀ x by the unconstrained φ_free([x, g]) (needs score_skip: true; see the module docstring).
+        mono_penalty: None, or {"type": "grad" | "fd", "weight": λ, "n_points": variants per batch (and as many random points; default 4096), "delta": the finite-difference step in z (fd; default 0.1)}: the penalty on decreasing slopes, added to the loss in training (`train_mono_penalty`).
         optimizer: AdamW settings: "lr", "weight_decay", and the schedule: the lr is multiplied by "lr_decay" every "lr_decay_every" steps (no warmup).
         metrics: {"objective": ..., "objective_mode": ...}, read by `train_once`.
         annotation_standardize_dict: the annotation scaling the model was trained with, stored so that `run_burdens vep` can apply the same one.
@@ -308,6 +359,9 @@ class PerLoFModel(SumStatModelBase):
         score_activation = _activations("score_activation", score_activation, score_hidden)
         head_activation = _activations("head_activation", head_activation, head_hidden)
         self._validate(locals())
+        self.mono_penalty = None if mono_penalty is None else {**MONO_PENALTY_DEFAULTS, **mono_penalty}
+        self.free_cfg = None if free_skip is None else {**FREE_SKIP_DEFAULTS, **free_skip}
+        positive = mono_constraint == "hard"
 
         annotations = list(annotations)
         # the context columns are partitioned with the scores (so that their NA flags
@@ -377,14 +431,27 @@ class PerLoFModel(SumStatModelBase):
         nn.init.zeros_(self.gate.weight)
         nn.init.constant_(self.gate.bias, math.log(math.e - 1))
         if score_tower:
-            self.score_tower = MonoMLP(0, d_mono, score_hidden, score_dim, score_activation, mono_dropout)
+            self.score_tower = MonoMLP(
+                0, d_mono, score_hidden, score_dim, score_activation, mono_dropout, positive=positive
+            )
         else:
             self.score_tower = None
         self.head = MonoMLP(
             d_g, score_dim if score_tower else d_mono, head_hidden, 1, head_activation, mono_dropout,
-            out_scale=HEAD_OUT_SCALE,
+            out_scale=HEAD_OUT_SCALE, positive=positive,
         )
-        if score_skip:
+        self.free_skip = None
+        if score_skip and self.free_cfg is not None:
+            layers, d = [], d_mono + d_g
+            for h in self.free_cfg["hidden"]:
+                layers += [nn.Linear(d, h), FREE_ACTIVATIONS[self.free_cfg["activation"]]()]
+                d = h
+            out = nn.Linear(d, 1)
+            nn.init.normal_(out.weight, std=HEAD_OUT_SCALE * d**-0.5)
+            nn.init.zeros_(out.bias)
+            self.free_skip = nn.Sequential(*layers, out)
+            self.skip = None
+        elif score_skip:
             self.skip = nn.Linear(d_mono, 1, bias=False)
             nn.init.normal_(self.skip.weight, std=HEAD_OUT_SCALE * d_mono**-0.5)
         else:
@@ -448,6 +515,41 @@ class PerLoFModel(SumStatModelBase):
             raise ValueError(f"unknown optimizer settings {sorted(extra)}; one of {sorted(OPTIMIZER_KEYS)}")
         if not isinstance(args["val_top_k"], int) or args["val_top_k"] < 1:
             raise ValueError(f"val_top_k must be an integer >= 1, not {args['val_top_k']!r}")
+        if args["mono_constraint"] not in MONO_CONSTRAINTS:
+            raise ValueError(f"mono_constraint must be one of {list(MONO_CONSTRAINTS)}, not {args['mono_constraint']!r}")
+        if args["mono_constraint"] == "hard":
+            for name in ("score_activation", "head_activation"):
+                bad = [a for a in args[name] if a not in MONOTONE_ACTIVATIONS]
+                if bad:
+                    raise ValueError(f"{name} {bad} is not increasing: only with mono_constraint: none")
+        free = args["free_skip"]
+        if free is not None:
+            if not isinstance(free, Mapping) or set(free) - set(FREE_SKIP_DEFAULTS):
+                raise ValueError(f"free_skip must be null or a mapping of {list(FREE_SKIP_DEFAULTS)}, not {free!r}")
+            if not args["score_skip"]:
+                raise ValueError("free_skip replaces the skip: it needs score_skip: true")
+            _int_list("free_skip.hidden", free.get("hidden", FREE_SKIP_DEFAULTS["hidden"]))
+            if free.get("activation", "gelu") not in FREE_ACTIVATIONS:
+                raise ValueError(f"free_skip.activation must be one of {list(FREE_ACTIVATIONS)}, not {free.get('activation')!r}")
+            l2 = free.get("l2", 0.0)
+            if not isinstance(l2, (int, float)) or l2 < 0:
+                raise ValueError(f"free_skip.l2 must be a number >= 0, not {l2!r}")
+        penalty = args["mono_penalty"]
+        if penalty is not None:
+            if not isinstance(penalty, Mapping) or set(penalty) - {"type", "weight", *MONO_PENALTY_DEFAULTS}:
+                raise ValueError(
+                    f"mono_penalty must be null or a mapping of type, weight, {list(MONO_PENALTY_DEFAULTS)}, not {penalty!r}"
+                )
+            if penalty.get("type") not in MONO_PENALTY_TYPES:
+                raise ValueError(f"mono_penalty.type must be one of {list(MONO_PENALTY_TYPES)}, not {penalty.get('type')!r}")
+            if not isinstance(penalty.get("weight"), (int, float)) or penalty["weight"] < 0:
+                raise ValueError(f"mono_penalty.weight must be a number >= 0, not {penalty.get('weight')!r}")
+            n = penalty.get("n_points", MONO_PENALTY_DEFAULTS["n_points"])
+            if not isinstance(n, int) or n < 1:
+                raise ValueError(f"mono_penalty.n_points must be an integer >= 1, not {n!r}")
+            delta = penalty.get("delta", MONO_PENALTY_DEFAULTS["delta"])
+            if not isinstance(delta, (int, float)) or not 0 < delta <= args["score_clamp"][1]:
+                raise ValueError(f"mono_penalty.delta must be in (0, score_clamp high], not {delta!r}")
 
     def _resolve_signs(self, score_signs, sign_batch) -> dict:
         """{monotone score: ±1.0}, from `score_signs` or the data sign of `sign_batch`
@@ -503,7 +605,7 @@ class PerLoFModel(SumStatModelBase):
         params = self.head.positive_parameters()
         if self.score_tower is not None:
             params += self.score_tower.positive_parameters()
-        if self.skip is not None:
+        if self.skip is not None and self.head.positive:
             params.append(self.skip.weight)
         return params
 
@@ -519,21 +621,90 @@ class PerLoFModel(SumStatModelBase):
         # where, not a product: a NaN fill would survive 0 · NaN
         return torch.where(observed, z, torch.zeros_like(z))
 
-    def forward_terms(self, annotations: torch.Tensor) -> dict:
-        """φ [V], the gate [V, d_s] and the pre-activations of T_s's and H's hidden
-        layers (lists of [V, h_l]; none for T_s without `score_tower`)."""
+    def _context(self, annotations: torch.Tensor) -> dict:
+        """What does not depend on the monotone scores' values: g [V, d_g], where each
+        score is observed [V, d_s], the gate [V, d_s]; and z [V, d_s]."""
         s = annotations[:, self.s_idx]
         g = self.ctx_tower(torch.cat([annotations[:, self.c_idx], annotations[:, self.m_idx], s[:, self.free_pos]], -1))
         observed = self.mono_observed(annotations)
         gate_in = torch.cat([g, (~observed).to(g.dtype)], -1) if self.hparams.na_in_gate else g
         gate = F.softplus(self.gate(gate_in))
-        x = self.transform(s[:, self.mono_pos], observed) * gate
-        x_s, pre_score = self.score_tower(None, x) if self.score_tower is not None else (x, [])
-        phi, pre_head = self.head(g, x_s)
+        return dict(g=g, observed=observed, gate=gate, z=self.transform(s[:, self.mono_pos], observed))
+
+    def _phi(self, g: torch.Tensor, x: torch.Tensor, dropout: bool = True):
+        """φ [V] from g and the gated scores x = gate ⊙ z, the pre-activations of T_s's
+        and H's hidden layers, and φ_free [V] (None without `free_skip`; part of φ)."""
+        x_s, pre_score = self.score_tower(None, x, dropout) if self.score_tower is not None else (x, [])
+        phi, pre_head = self.head(g, x_s, dropout)
         phi = phi.squeeze(-1)
         if self.skip is not None:
-            phi = phi + F.linear(x, self.skip.weight.abs()).squeeze(-1)
-        return dict(phi=phi, gate=gate, observed=observed, pre_score=pre_score, pre_head=pre_head)
+            w = self.skip.weight.abs() if self.head.positive else self.skip.weight
+            phi = phi + F.linear(x, w).squeeze(-1)
+        phi_free = None
+        if self.free_skip is not None:
+            phi_free = self.free_skip(torch.cat([x, g.to(x.dtype)], -1)).squeeze(-1)
+            phi = phi + phi_free
+        return phi, pre_score, pre_head, phi_free
+
+    def forward_terms(self, annotations: torch.Tensor) -> dict:
+        """φ [V], the gate [V, d_s] and the pre-activations of T_s's and H's hidden
+        layers (lists of [V, h_l]; none for T_s without `score_tower`)."""
+        c = self._context(annotations)
+        phi, pre_score, pre_head, phi_free = self._phi(c["g"], c["z"] * c["gate"])
+        return dict(
+            phi=phi, gate=c["gate"], observed=c["observed"], pre_score=pre_score, pre_head=pre_head, phi_free=phi_free
+        )
+
+    def mono_slopes(self, annotations: torch.Tensor, kind: str = "grad", delta: float = 0.1, random_z: bool = False,
+                    create_graph: bool = False):
+        """D_i φ [V, d_s], the slope of φ in z_i (the gate included), and where score i
+        is observed [V, d_s] (elsewhere the slope is not meaningful): ∂φ/∂z_i ("grad") or
+        the central difference of step `delta`, clamped to score_clamp ("fd"). random_z:
+        every observed z_i drawn uniformly from score_clamp first. Without the dropout
+        of T_s and H, in float32; g and the gate keep the module's mode (training:
+        T_ctx's dropout)."""
+        c = self._context(annotations)
+        g, gate, observed = c["g"].float(), c["gate"].float(), c["observed"]
+        z = c["z"].detach().float()
+        low, high = (float(v) for v in self.hparams.score_clamp)
+        if random_z:
+            z = torch.where(observed, low + (high - low) * torch.rand_like(z), z)
+        with torch.autocast(device_type=z.device.type, enabled=False):
+            if kind == "grad":
+                with torch.enable_grad():
+                    z = z.requires_grad_()
+                    phi, *_ = self._phi(g, z * gate, dropout=False)
+                    (slope,) = torch.autograd.grad(phi.sum(), z, create_graph=create_graph)
+            else:
+                V, d = z.shape
+                eye = torch.eye(d, dtype=torch.bool, device=z.device)
+                # [2, d, V, d]: z with column i stepped down / up, for every i
+                steps = torch.stack([(z - delta / 2).clamp(low, high), (z + delta / 2).clamp(low, high)])
+                zz = torch.where(eye[None, :, None, :], steps[:, None], z[None, None].expand(2, d, V, d))
+                rep = lambda t: t[None, None].expand(2, d, *t.shape).reshape(-1, t.shape[-1])  # noqa: E731
+                phi, *_ = self._phi(rep(g), zz.reshape(-1, d) * rep(gate), dropout=False)
+                phi = phi.view(2, d, V)
+                dz = (steps[1] - steps[0]).T  # [d, V], > 0 unless the clamp range is shorter than delta
+                slope = ((phi[1] - phi[0]) / dz.clamp(min=1e-6)).T
+        return slope, observed
+
+    def _batch_penalties(self, phi: torch.Tensor, batch: dict) -> dict:
+        """`mono_penalty`: mono_penalty, the mean of relu(−D_i φ)² over the observed
+        (point, score) pairs of n_points batch variants and as many random-z points."""
+        cfg = self.mono_penalty
+        if cfg is None or not torch.is_grad_enabled():
+            return {}
+        x = batch["annotations"]
+        n = min(cfg["n_points"], x.shape[0])
+        if n < x.shape[0]:
+            x = x[torch.randperm(x.shape[0], device=x.device)[:n]]
+        terms, count = [], 0
+        for random_z in (False, True):
+            slope, observed = self.mono_slopes(x, cfg["type"], cfg["delta"], random_z=random_z, create_graph=True)
+            terms.append((F.relu(-slope) ** 2)[observed].sum())
+            count += int(observed.sum())
+        value = sum(terms) / max(count, 1)
+        return {"mono_penalty": (float(cfg["weight"]), value)}
 
     def score_variants(self, annotations: torch.Tensor) -> torch.Tensor:
         """φ for every variant, [V]."""
@@ -582,7 +753,12 @@ class PerLoFModel(SumStatModelBase):
             for k, (p, a) in enumerate(zip(pre, net.activations)):
                 if a == "mono_gelu":
                     extras[f"lin_{tower}_{k}"] = beyond(p).mean(-1)
-        return t["phi"], {}, extras
+        penalties = {}
+        if t["phi_free"] is not None:
+            extras["phi_free"], extras["phi_all"] = t["phi_free"], t["phi"]
+            # also at λ_free 0, so that its size is logged (train_free_l2)
+            penalties["free_l2"] = (float(self.free_cfg["l2"]), t["phi_free"].float().pow(2).mean())
+        return t["phi"], penalties, extras
 
     def validation_step(self, batch: dict, batch_idx: int):
         super().validation_step(batch, batch_idx)
@@ -592,13 +768,17 @@ class PerLoFModel(SumStatModelBase):
     def _epoch_metrics(self, cat, keys) -> dict:
         """Val only, over the val variants (the names of `GatedMonoModel`'s):
 
-        * mono_grad_<score>: mean sign_i · ∂φ/∂s_i (≥ 0; the raw column, so the gate
-          included) over the val variants where score i is observed; left out if it is
-          observed in none. mono_grad_n_<score>: the number of those variants.
+        * mono_grad_<score>: mean sign_i · ∂φ/∂s_i (≥ 0 with mono_constraint: hard; the
+          raw column, so the gate included) over the val variants where score i is
+          observed; left out if it is observed in none. mono_grad_n_<score>: the number
+          of those variants. mono_grad_neg_frac_<score> (mono_constraint: none, free_skip): the
+          fraction of them where it is < 0.
         * gate_obs_<score>, gate_miss_<score>: the mean gate of score i where it is
           observed / missing; gate_<score>_<class>: its mean gate per consequence class
           (`CONSEQUENCE_CLASSES`, then "other"). Left out when empty.
         * skip_weight_<score> (score_skip): |v_i|.
+        * free_rms, free_rel_rms (free_skip): sqrt(mean φ_free²) over the val variants, and
+          relative to sqrt(mean φ²).
         * tanh_saturation_score, tanh_saturation_head: fraction of (variant, unit)
           pairs of the tanh layers of T_s / of H with |pre-activation| > 3.
           mono_gelu_frac_linear_<k> / mono_gelu_frac_linear_score_<k>: the same
@@ -608,11 +788,15 @@ class PerLoFModel(SumStatModelBase):
         metrics = {}
         observed, gate, cls = cat("observed"), cat("gate").float(), cat("cons_class")
         n = observed.sum(0)
-        mean = (cat("mono_grad").float() * observed).sum(0) / n.clamp(min=1)
+        grad = cat("mono_grad").float()
+        mean = (grad * observed).sum(0) / n.clamp(min=1)
+        negative = ((grad < 0) & observed).sum(0) / n.clamp(min=1)
         for i, name in enumerate(self.monotone_names):
             metrics[f"mono_grad_n_{name}"] = n[i].float()
             if n[i] > 0:
                 metrics[f"mono_grad_{name}"] = mean[i]
+                if not self.head.positive or self.free_skip is not None:
+                    metrics[f"mono_grad_neg_frac_{name}"] = negative[i]
             for label, sel in [("obs", observed[:, i]), ("miss", ~observed[:, i])]:
                 if sel.any():
                     metrics[f"gate_{label}_{name}"] = gate[sel, i].mean()
@@ -623,6 +807,10 @@ class PerLoFModel(SumStatModelBase):
         if self.skip is not None:
             for name, v in zip(self.monotone_names, self.skip.weight.detach().abs()[0]):
                 metrics[f"skip_weight_{name}"] = v
+        if "phi_free" in keys:
+            free, total = cat("phi_free").float(), cat("phi_all").float()
+            metrics["free_rms"] = free.pow(2).mean().sqrt()
+            metrics["free_rel_rms"] = metrics["free_rms"] / total.pow(2).mean().sqrt().clamp(min=1e-12)
         for k in ("score", "head"):
             if f"sat_{k}" in keys:
                 metrics[f"tanh_saturation_{k}"] = cat(f"sat_{k}").float().mean()
