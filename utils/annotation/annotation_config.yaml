@@ -41,6 +41,8 @@ tools:
   - genebayes_shet
   # - cadd
   - vesm
+  - vesm3b
+  - vesm3
   - cactus241
   - phastcons470
 
@@ -104,6 +106,8 @@ annotation_columns:
   - alphagenome_avi
   - alphagenome_splicing
   - vesm
+  - vesm3b
+  - vesm3
   - cactus241_phylop
   - phastcons470
   - promoterai

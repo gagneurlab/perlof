@@ -762,20 +762,33 @@ def prepare_alphamissense(vep_processed_path, am_tsv_path, idmap_path, output_pa
 
 # ── Step 1b: VESM++ ────────────────────────────────────────────────────────
 # hg38_VESM++_scores.parquet: one row per (variant, transcript), score column
-# "VESM++" (log-likelihood ratio; lower = more damaging).
+# "VESM++" (log-likelihood ratio; lower = more damaging). The VESM_3B and VESM3
+# files of the same release (ntranoslab/vesm_scores) have the same layout.
+
+VESM_KEY_COLUMNS = [
+    "CHROM", "POS", "REF", "ALT", "genome", "uniprot_id", "transcript_id", "protein_variant",
+]
 
 
-def prepare_vesm(vep_processed_path, vesm_path, output_path, idmap_path=None):
-    """Add VESM++ scores per (variant, gene).
+def prepare_vesm(vep_processed_path, vesm_path, output_path, idmap_path=None, out_col="vesm"):
+    """Add VESM scores (VESM++, VESM_3B or VESM3) per (variant, gene) as out_col.
+
+    The score column is the file's one column outside VESM_KEY_COLUMNS.
 
     VESM rows are mapped to genes through their transcript (version stripped)
     via the dataset's own (feature, gene) pairs and, when idmap_path is given,
     also via the UniProt idmapping (uniprot_id -> gene and transcript -> gene,
     as for AlphaMissense; VESM often uses older transcripts). Within a gene the
     minimum (most damaging) score is kept.
-    Writes (id, gene, vesm); merge_all_pre_cadd left-joins it on (id, gene).
+    Writes (id, gene, out_col); merge_all_pre_cadd left-joins it on (id, gene).
     """
-    logger.info("Step 1b: Preparing VESM++ scores")
+    score_cols = [
+        c for c in pl.scan_parquet(vesm_path).collect_schema().names()
+        if c not in VESM_KEY_COLUMNS
+    ]
+    if len(score_cols) != 1:
+        raise ValueError(f"Expected one score column in {vesm_path}, got {score_cols}")
+    logger.info(f"Step 1b: Preparing {score_cols[0]} scores as {out_col}")
     annos = pl.scan_parquet(vep_processed_path)
     dataset_pairs = annos.select(["id", "gene"]).unique()
     enst_to_gene = (
@@ -802,7 +815,7 @@ def prepare_vesm(vep_processed_path, vesm_path, output_path, idmap_path=None):
             ),
             enst_id=pl.col("transcript_id").str.split(".").list.first(),
             uniprot_id=pl.col("uniprot_id"),
-            vesm=pl.col("VESM++").cast(pl.Float32),
+            vesm=pl.col(score_cols[0]).cast(pl.Float32),
         )
         .join(dataset_pairs.select("id").unique(), on="id", how="semi")
         .collect()
@@ -819,7 +832,8 @@ def prepare_vesm(vep_processed_path, vesm_path, output_path, idmap_path=None):
         .join(dataset_pairs, on=["id", "gene"], how="semi")
         .collect()
     )
-    logger.info(f"VESM++ scores for {vesm.height:,} (variant, gene) pairs")
+    vesm = vesm.rename({"vesm": out_col})
+    logger.info(f"{out_col}: scores for {vesm.height:,} (variant, gene) pairs")
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
     vesm.write_parquet(output_path)
 
@@ -1694,6 +1708,8 @@ def prepare_protein_domains(ginfo_file, mobi_db_file, ted_file, lc_file, output_
     # ── TED domains ───────────────────────────────────────────────────────
     logger.info(f"Loading TED domains from {ted_file}")
     ted_df_raw = pl.read_csv(ted_file, separator="\t", has_header=False)
+    # name columns column_1..N by position: polars >= 2 numbers its default names from 0
+    ted_df_raw.columns = [f"column_{i}" for i in range(1, ted_df_raw.width + 1)]
     ted_df = (
         ted_df_raw.with_columns(
             uniprot_id=pl.col("column_1").str.split("-").list.get(1),
@@ -1780,14 +1796,36 @@ CCRE_COLUMN_MAP = {
 }
 
 
+def _covered(positions, starts, ends):
+    """Whether each position lies in [start, end) of any interval (numpy arrays)."""
+    hit = np.zeros(len(positions), dtype=bool)
+    if len(starts) == 0:
+        return hit
+    order = np.argsort(starts, kind="stable")
+    starts, ends = starts[order], ends[order]
+    # merge overlapping / adjacent intervals so ends are increasing
+    run_end = np.maximum.accumulate(ends)
+    new = np.r_[True, starts[1:] > run_end[:-1]]
+    m_starts = starts[new]
+    m_ends = np.maximum.reduceat(ends, np.flatnonzero(new))
+    idx = np.searchsorted(m_starts, positions, side="right") - 1
+    ok = idx >= 0
+    hit[ok] = positions[ok] < m_ends[idx[ok]]
+    return hit
+
+
 def prepare_encode(variant_metadata_path, encode_bed_file, output_path):
     """
-    Annotate variants with ENCODE cCRE (candidate cis-Regulatory Element) types
-    using a PyRanges genomic overlap (left) join.
+    Annotate variants with ENCODE cCRE (candidate cis-Regulatory Element) types.
 
     Produces boolean columns for each cCRE type:
       encode_pls, encode_pels, encode_dels, encode_ca, encode_ca-ctcf,
       encode_ca-tf, encode_ca-h3k4me3, encode_tf, not_annotated_in_encode
+
+    A variant overlaps a cCRE when Start <= pos < End (pos as given in the
+    variant metadata, BED Start/End as read), as in the earlier PyRanges
+    join of [pos, pos + 1). Runs one chromosome at a time with interval
+    lookups in numpy, so memory stays bounded for hundreds of millions of variants.
 
     Input:
       variant_metadata_path – parquet with at minimum columns: id, chrom, pos
@@ -1795,49 +1833,48 @@ def prepare_encode(variant_metadata_path, encode_bed_file, output_path):
                                the BlockCount column must contain the cCRE type.
     Output: parquet with columns: id, encode_pls, …, not_annotated_in_encode
     """
-    logger.info(f"Loading variant metadata from {variant_metadata_path}")
-    vm = pd.read_parquet(variant_metadata_path, columns=["id", "chrom", "pos"])
-
     logger.info(f"Loading ENCODE cCRE BED from {encode_bed_file}")
-    cres_df = pr.read_bed(encode_bed_file, as_df=True)
-    cres_df.rename(columns={"BlockCount": "Feature"}, inplace=True)
-    cres_pr = pr.PyRanges(cres_df)
+    cres = pl.from_pandas(
+        pr.read_bed(encode_bed_file, as_df=True)[["Chromosome", "Start", "End", "BlockCount"]]
+        .astype({"Chromosome": str, "BlockCount": str})
+    ).rename({"BlockCount": "Feature"})
 
-    # Build PyRanges from variant positions (SNV-style: [pos, pos+1))
-    vars_pr_df = vm[["id", "chrom", "pos"]].copy()
-    vars_pr_df = vars_pr_df.rename(columns={"chrom": "Chromosome", "pos": "Start"})
-    vars_pr_df["Start"] = vars_pr_df["Start"].astype(np.int64)
-    vars_pr_df["End"] = vars_pr_df["Start"] + 1
-    vars_pr = pr.PyRanges(vars_pr_df)
-
-    logger.info("Joining variants to ENCODE cCREs (PyRanges left join)")
-    joined = vars_pr.join(cres_pr, how="left").df.copy()
-
-    # Replace missing-match sentinel (-1) with readable label
-    joined["Feature"] = joined["Feature"].apply(
-        lambda el: "Not annotated in ENCODE" if str(el) == "-1" else el
-    )
-
-    # Create boolean dummy columns, one per cCRE type
+    vm = pl.scan_parquet(variant_metadata_path).select(["id", "chrom", "pos"])
+    chroms = vm.select(pl.col("chrom").cast(pl.Utf8).unique()).collect()["chrom"].to_list()
+    type_cols = {f: c for f, c in CCRE_COLUMN_MAP.items() if f != "Not annotated in ENCODE"}
     encode_bool_cols = list(CCRE_COLUMN_MAP.values())
-    for feature, col_name in CCRE_COLUMN_MAP.items():
-        joined[col_name] = joined["Feature"] == feature
 
-    # A variant can overlap multiple cCREs → collapse with OR (max of bool)
-    result = joined.groupby("id")[encode_bool_cols].max().reset_index()
-
-    # Re-attach any variants that were dropped (shouldn't happen in left join,
-    # but guards against edge cases)
-    result = vm[["id"]].merge(result, on="id", how="left")
-    for col in encode_bool_cols:
-        result[col] = result[col].fillna(False)
+    parts_dir = Path(output_path).parent / "encode_parts"
+    parts_dir.mkdir(parents=True, exist_ok=True)
+    n_annotated = n_total = 0
+    for chrom in sorted(chroms):
+        v = (
+            vm.filter(pl.col("chrom").cast(pl.Utf8) == chrom)
+            .select(["id", "pos"])
+            .unique(subset=["id"], keep="first")
+            .collect()
+        )
+        pos = v["pos"].cast(pl.Int64).to_numpy()
+        c = cres.filter(pl.col("Chromosome") == chrom)
+        any_hit = _covered(pos, c["Start"].to_numpy(), c["End"].to_numpy())
+        cols = {}
+        for feature, col in type_cols.items():
+            ct = c.filter(pl.col("Feature") == feature)
+            cols[col] = _covered(pos, ct["Start"].to_numpy(), ct["End"].to_numpy())
+        cols["not_annotated_in_encode"] = ~any_hit
+        v.select("id").with_columns(
+            [pl.Series(col, cols[col]) for col in encode_bool_cols]
+        ).write_parquet(parts_dir / f"{chrom}.parquet")
+        n_annotated += int(any_hit.sum())
+        n_total += v.height
+        logger.info(f"  ENCODE {chrom}: {int(any_hit.sum()):,} / {v.height:,} in a cCRE")
 
     logger.info(
-        f"Annotated {(~result['not_annotated_in_encode']).sum():,} / "
-        f"{len(result):,} variants with at least one ENCODE cCRE"
+        f"Annotated {n_annotated:,} / {n_total:,} variants with at least one ENCODE cCRE"
     )
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-    pl.from_pandas(result).write_parquet(output_path)
+    pl.scan_parquet(str(parts_dir / "*.parquet")).sink_parquet(output_path)
+    shutil.rmtree(parts_dir)
     logger.info(f"ENCODE annotations written to {output_path}")
 
 
@@ -2143,6 +2180,8 @@ def merge_all_pre_cadd(
     nmdetective_path=None,
     genebayes_shet_file=None,
     vesm_path=None,
+    vesm3b_path=None,
+    vesm3_path=None,
     cactus241_path=None,
     phastcons470_path=None,
 ):
@@ -2150,7 +2189,7 @@ def merge_all_pre_cadd(
     Merge external scores (except CADD) into the main annotation table:
       AlphaMissense, AbSplice2, GPN-MSA, AbExp, PromoterAI, PrimateAI3D,
       protein domains (MobiDB/TED/LC), CPT-1, ESM-C, AlphaFold pLDDT, ENCODE,
-      LOFTEE-2, NMDetective, GeneBayes s_het, VESM++, Cactus 241-way phyloP,
+      LOFTEE-2, NMDetective, GeneBayes s_het, VESM++ / VESM_3B / VESM3, Cactus 241-way phyloP,
       phastCons 470-way.
     Every score is optional: a source whose path is None is skipped, and its
     columns are then absent from the output (fill_nulls warns and drops them).
@@ -2235,12 +2274,14 @@ def merge_all_pre_cadd(
         logger.info("Skipping AlphaGenome splicing (disabled)")
 
     # ── VESM++ (step 1b) ──────────────────────────────────────────────────
-    if vesm_path is not None:
-        logger.info("Merging VESM++ scores")
-        vesm = pl.scan_parquet(vesm_path)
-        annos = annos.join(vesm, on=["id", "gene"], how="left", validate="m:1")
-    else:
-        logger.info("Skipping VESM++ (disabled)")
+    for name, path in [("VESM++", vesm_path), ("VESM_3B", vesm3b_path), ("VESM3", vesm3_path)]:
+        if path is not None:
+            logger.info(f"Merging {name} scores")
+            annos = annos.join(
+                pl.scan_parquet(path), on=["id", "gene"], how="left", validate="m:1"
+            )
+        else:
+            logger.info(f"Skipping {name} (disabled)")
 
     # ── Conservation: Cactus 241-way phyloP, phastCons 470-way ────────────
     for name, path in [("Cactus 241-way phyloP", cactus241_path),
