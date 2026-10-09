@@ -27,7 +27,8 @@ tools:
   - loftee2
   - nmdetective
   - genebayes_shet
-  - cadd
+  # - cadd  # off by default: joins ~40 columns of CADD's whole-genome table (~170 GB RAM for
+  #         genebass); no model uses them. cadd_raw / cadd_phred come from VEP, not from this.
   - vesm
   - vesm3b
   - vesm3
