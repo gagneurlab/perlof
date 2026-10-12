@@ -19,7 +19,7 @@ Pipeline steps implemented here:
   merge_all_pre_cadd    – join AbSplice2 / GPN-MSA / AbExp / PromoterAI /
                           PrimateAI3D / protein domains / CPT-1 / ESM-C /
                           pLDDT / ENCODE
-  merge_cadd            – CADD score join + final float32 cast + write
+  finalize_annotations  – optional CADD join + lowercase names + float32 cast + write
   fill_nulls            – fill missing values, add _is_na indicators, select final columns
 """
 
@@ -2546,12 +2546,12 @@ def merge_all_pre_cadd(
     logger.info("Pre-CADD merge complete")
 
 
-# ── Step 4: CADD ───────────────────────────────────────────────────────────
+# ── Step 4: finalize (optional CADD join) ─────────────────────────────────
 
 
-def merge_cadd(nocadd_path, cadd_file, annotation_columns, output_path):
+def finalize_annotations(nocadd_path, cadd_file, annotation_columns, output_path):
     """
-    Merge CADD scores and write the final annotation file.
+    Optionally merge CADD scores, then write the finalized annotation table.
     Casts all float64 columns to float32 to reduce disk size.
     With cadd_file=None the CADD join is skipped; column names are still
     lowercased and floats cast, so the output schema conventions do not depend

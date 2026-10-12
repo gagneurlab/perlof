@@ -29,7 +29,7 @@ DAG overview:
                                │
                      step3_merge_all_pre_cadd
                                │
-                       step4_merge_cadd
+                       step4_finalize
                                │
                        step5_fill_nulls
                                │
@@ -119,14 +119,14 @@ def pre_cadd_inputs(wildcards):
     return inputs
 
 
-def cadd_inputs(wildcards):
+def finalize_inputs(wildcards):
     inputs = {"nocadd": f"{ANNOTATION_DIR}/vep_annotations_processed_nonan_nocadd.parquet"}
     if TOOLS["cadd"]:
         inputs["cadd"] = IN["cadd_file"]
     return inputs
 
 
-skip_vep = config.get('skip_vep', False)
+skip_vep = False
 # ── Target ────────────────────────────────────────────────────────────────
 
 rule all:
@@ -709,7 +709,8 @@ rule step3_merge_all_pre_cadd:
         f"{ANNOTATION_DIR}/vep_annotations_processed_nonan_nocadd.parquet"
     threads: 8
     resources:
-        mem_mb = lambda wildcards, attempt: 256_000 + (64_000 * attempt)
+        # genebass (7.6M variants, 19 sources) peaked at 53 GB
+        mem_mb = lambda wildcards, attempt: 48_000 + (32_000 * attempt)
     run:
         from annotation_functions import merge_all_pre_cadd
         merge_all_pre_cadd(
@@ -718,14 +719,15 @@ rule step3_merge_all_pre_cadd:
         )
 
 
-# ── Step 4: CADD merge ────────────────────────────────────────────────────
-# Kept separate because the CADD file is very large; reloading after step 3
-# frees the memory used by all the intermediate joins. Runs even with CADD
-# disabled: it also lowercases column names and casts float64 -> float32.
+# ── Step 4: finalize (optional CADD join) ─────────────────────────────────
+# Lowercases column names and casts float64 -> float32; with the `cadd` tool on
+# it first joins the CADD whole-genome table, which is very large, hence a step
+# of its own after step 3 (that frees the memory of all intermediate joins).
+# Output keeps its old name (vep_annotations_processed_nonan_cadd.parquet).
 
-rule step4_merge_cadd:
+rule step4_finalize:
     input:
-        unpack(cadd_inputs)
+        unpack(finalize_inputs)
     output:
         f"{ANNOTATION_DIR}/vep_annotations_processed_nonan_cadd.parquet"
     threads: 8
@@ -736,8 +738,8 @@ rule step4_merge_cadd:
             (160_000 if TOOLS["cadd"] else 64_000) + (64_000 * attempt)
         )
     run:
-        from annotation_functions import merge_cadd
-        merge_cadd(
+        from annotation_functions import finalize_annotations
+        finalize_annotations(
             nocadd_path  = input.nocadd,
             cadd_file    = input.cadd if TOOLS["cadd"] else None,
             annotation_columns = config["annotation_columns"],

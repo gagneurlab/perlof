@@ -23,7 +23,8 @@ monotone scores (a zero column for a score without a flag):
 The scores arrive standardised by the data prep; lo_i / hi_i are the 0.1% / 99.9%
 quantiles of the oriented score sign_i · s_i over the training variants where it is
 observed, so z_i ≈ [0, 1] there. `score_clamp` [0, 1.5] bounds it (no path
-extrapolates) and puts 0, the value of a missing score, at the benign end: no observed
+extrapolates far; [0, .inf] leaves the top open: z > 1.5 is rare, ~2e-7 of the observed
+genebass values) and puts 0, the value of a missing score, at the benign end: no observed
 value counts as more benign than "missing". ([−0.5, 1.5] is `GatedMonoModel`'s clamp,
 under which the lowest 0.1% of the observed values lie below a missing one.)
 
@@ -327,7 +328,7 @@ class PerLoFModel(SumStatModelBase):
         exclude_columns, na_suffix: columns dropped first, and the suffix of the NA flags m (of the scores and the context columns), see `partition_annotations`.
         score_signs: {score: ±1} for every monotone score; None: the data sign from `sign_batch`.
         score_transform_stats: {score: [lo, hi]} of the oriented score; None: from `sign_batch`.
-        score_clamp: [low, high] bounds of the range-scaled score z, low <= 0 < high. A missing score is 0: with low = 0 no observed value lies below it.
+        score_clamp: [low, high] bounds of the range-scaled score z, low <= 0 < high; high may be .inf (no upper bound, not with mono_penalty). A missing score is 0: with low = 0 no observed value lies below it.
         na_in_gate: feed the monotone scores' NA flags m_s to the gate (off: the gate sees g only; a missing score is 0, so its own gate has no effect either way, and g has seen every NA flag).
         score_tower: pass x through T_s before the head (off: the head reads x directly, no bottleneck of width score_dim).
         score_skip: add the direct path |v|ᵀ x from the gated scores to φ (v starts small, as H's output weights).
@@ -498,8 +499,8 @@ class PerLoFModel(SumStatModelBase):
         if args["model_class"] != self.model_class_name:
             raise ValueError(f"model_class must be {self.model_class_name!r}, not {args['model_class']!r}")
         clamp = args["score_clamp"]
-        if isinstance(clamp, str) or len(list(clamp)) != 2 or not clamp[0] <= 0 < clamp[1]:
-            raise ValueError(f"score_clamp must be [low, high] with low <= 0 < high, not {clamp!r}")
+        if isinstance(clamp, str) or len(list(clamp)) != 2 or not -math.inf < clamp[0] <= 0 < clamp[1]:
+            raise ValueError(f"score_clamp must be [low, high] with finite low <= 0 < high (high may be .inf), not {clamp!r}")
         for name in ("na_in_gate", "score_tower", "score_skip"):
             if not isinstance(args[name], bool):
                 raise ValueError(f"{name} must be true or false, not {args[name]!r}")
@@ -550,6 +551,8 @@ class PerLoFModel(SumStatModelBase):
             delta = penalty.get("delta", MONO_PENALTY_DEFAULTS["delta"])
             if not isinstance(delta, (int, float)) or not 0 < delta <= args["score_clamp"][1]:
                 raise ValueError(f"mono_penalty.delta must be in (0, score_clamp high], not {delta!r}")
+            if not math.isfinite(args["score_clamp"][1]):
+                raise ValueError("mono_penalty draws its random z uniformly from score_clamp: it needs a finite high")
 
     def _resolve_signs(self, score_signs, sign_batch) -> dict:
         """{monotone score: ±1.0}, from `score_signs` or the data sign of `sign_batch`
