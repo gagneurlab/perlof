@@ -23,6 +23,7 @@ Pipeline steps implemented here:
   fill_nulls            – fill missing values, add _is_na indicators, select final columns
 """
 
+import functools
 import gc
 import io
 import logging
@@ -230,6 +231,11 @@ def consolidate_vep(vcf_dir, annotated_dir, output_path, file_pattern_vm="varian
 
     Writes all chunks concatenated to output_path.
     Column names are kept in their original case; process_vep() lowercases them.
+
+    Streams: each chunk is written to <output_path>.parts/chunk_<n>.parquet (kept and reused
+    on a rerun while newer than its VEP file), then the parts are aligned to one schema
+    (columns missing in a chunk = null; a column typed differently across chunks = String)
+    and sunk to output_path, so memory stays at about one chunk.
     """
     vcf_paths = sorted(
         Path(vcf_dir).glob(file_pattern_vm + "*.vcf"),
@@ -237,12 +243,18 @@ def consolidate_vep(vcf_dir, annotated_dir, output_path, file_pattern_vm="varian
     )
     logger.info(f"Found {len(vcf_paths)} VCF chunks to consolidate")
 
-    df_list = []
+    parts_dir = Path(f"{output_path}.parts")
+    parts_dir.mkdir(parents=True, exist_ok=True)
+    parts = []
     for vcf_path in tqdm(vcf_paths):
         chunk_num = vcf_path.stem.split("_")[-1]
         anno_path = Path(annotated_dir) / f"{file_pattern_anno}{chunk_num}.txt"
         if not anno_path.exists():
             logger.warning(f"Missing annotated file: {anno_path}, skipping")
+            continue
+        part = parts_dir / f"chunk_{chunk_num}.parquet"
+        if part.exists() and part.stat().st_mtime > anno_path.stat().st_mtime:
+            parts.append(part)
             continue
 
         meta = pl.read_csv(
@@ -296,17 +308,134 @@ def consolidate_vep(vcf_dir, annotated_dir, output_path, file_pattern_vm="varian
 
         chunk_df = meta.join(anno, on="ID")
         chunk_df = _parse_vep_extra(chunk_df)
-        df_list.append(chunk_df)
+        # write-then-rename: a killed job never leaves a part that looks complete
+        tmp = part.with_suffix(".parquet.tmp")
+        chunk_df.write_parquet(tmp)
+        tmp.rename(part)
+        parts.append(part)
+        del chunk_df, meta, anno
+        gc.collect()
 
-    logger.info(f"Concatenating {len(df_list)} chunks")
-    df = pl.concat(df_list, how="diagonal")
-    logger.info(f"Total rows: {len(df):,}")
+    _concat_aligned(parts, output_path)
+    shutil.rmtree(parts_dir)
+
+
+def _concat_aligned(parts, output_path):
+    """Concatenates parquet files into output_path without loading them: one schema over
+    all parts in first-seen column order (a column missing in a part = null; a column typed
+    differently across parts = String), streamed, written to a .tmp file and renamed."""
+    dtypes = {}
+    for part in parts:
+        for col, dtype in pl.read_parquet_schema(part).items():
+            dtypes.setdefault(col, set()).add(dtype)
+    target = {
+        col: next(iter(types)) if len(types) == 1 else pl.String
+        for col, types in dtypes.items()
+    }
+    mixed = [col for col, types in dtypes.items() if len(types) > 1]
+    if mixed:
+        logger.info(f"Columns typed differently across parts, cast to String: {mixed}")
+
+    def aligned(part):
+        have = pl.read_parquet_schema(part)
+        return pl.scan_parquet(part).select(
+            [
+                pl.col(col).cast(dtype) if col in have else pl.lit(None, dtype=dtype).alias(col)
+                for col, dtype in target.items()
+            ]
+        )
+
+    logger.info(f"Concatenating {len(parts)} parts ({len(target)} columns)")
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-    df.lazy().sink_parquet(output_path)
-    logger.info(f"VEP consolidated output written to {output_path}")
+    tmp_out = f"{output_path}.tmp"
+    pl.concat([aligned(part) for part in parts], how="vertical").sink_parquet(tmp_out)
+    os.replace(tmp_out, output_path)
+    n_rows = pl.scan_parquet(output_path).select(pl.len()).collect().item()
+    logger.info(f"Written {output_path}: {n_rows:,} rows")
 
 
 # ── Step 1: VEP processing + local annotations ─────────────────────────────
+
+# UTRannotator's five_prime_UTR_variant_consequence values (columns
+# five_prime_utr_variant_consequence_<value>, in annotation_specs lowercased)
+UTR_CONSEQUENCES = ["uAUG_gained", "uAUG_lost", "uFrameShift", "uSTOP_gained", "uSTOP_lost"]
+
+
+@functools.lru_cache(maxsize=2)
+def _tss_table(gtf_path):
+    """Protein-coding genes of the GTF: region (unversioned gene id), tss, Strand,
+    gene_length. Cached, as one process may call process_vep several times."""
+    gencode_pr = pr.read_gtf(gtf_path, as_df=True)
+    gencode_pl = pl.from_pandas(gencode_pr).filter(
+        pl.col("gene_type") == "protein_coding"
+    )
+    gencode_genes = gencode_pl.filter(pl.col("Feature") == "gene").with_columns(
+        region=pl.col("gene_id").str.split(".").list.first()
+    )
+    return gencode_genes.with_columns(
+        gene_length=pl.col("End") - pl.col("Start") + 1,
+        tss=pl.when(pl.col("Strand") == "+")
+        .then(pl.col("Start"))
+        .otherwise(pl.col("End")),
+    ).select(["tss", "Strand", "gene_length", "region"]).unique(subset="region")
+
+
+def partition_vep(annotation_file, out_dir, max_rows=15_000_000):
+    """Splits the consolidated VEP table into parts of at most ~max_rows rows,
+    out_dir/part_<nnnn>.parquet, for the partitioned pipeline (config `partition_rows`).
+
+    Parts are cut at 1 Mb position bins within a chromosome, so all rows of a variant land
+    in the same part; every per-variant step (process_vep, the step-2 score lookups, the
+    merge, finalize, fill_nulls) then gives the same rows as one pass over the whole
+    table. A bin larger than max_rows forms its own part. Each part is written to a .tmp
+    file and renamed, so a killed job leaves no part that looks complete."""
+    vep = pl.scan_parquet(annotation_file)
+    bins = (
+        vep.group_by("CHROM", (pl.col("POS") // 1_000_000).alias("bin"))
+        .agg(pl.len().alias("n"))
+        .sort("CHROM", "bin")
+        .collect()
+    )
+    windows = []
+    for (chrom,), sub in bins.group_by("CHROM", maintain_order=True):
+        lo, n = None, 0
+        for b, nb in zip(sub["bin"], sub["n"]):
+            if lo is not None and n + nb > max_rows:
+                windows.append((chrom, lo, b, n))
+                lo, n = None, 0
+            if lo is None:
+                lo = b
+            n += nb
+        windows.append((chrom, lo, sub["bin"].max() + 1, n))
+    logger.info(f"Partitioning {annotation_file} into {len(windows)} parts of <= ~{max_rows:,} rows")
+
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for i, (chrom, lo, hi, n) in enumerate(windows):
+        part = out_dir / f"part_{i:04d}.parquet"
+        logger.info(f"Part {i}: {chrom} [{lo}, {hi}) Mb, {n:,} rows")
+        tmp = out_dir / f"part_{i:04d}.parquet.tmp"
+        vep.filter(
+            (pl.col("CHROM") == chrom)
+            & (pl.col("POS") >= lo * 1_000_000)
+            & (pl.col("POS") < hi * 1_000_000)
+        ).sink_parquet(tmp)
+        tmp.rename(part)
+
+
+def slice_by_ids(table_path, vep_processed_path, output_path):
+    """The rows of a dataset-wide score table (keyed by `id`, e.g. GPN-MSA, ENCODE) whose
+    id is in one part's processed VEP table: the partitioned pipeline merges these per
+    part instead of joining the whole table into every part."""
+    ids = pl.scan_parquet(vep_processed_path).select("id").unique()
+    tmp = f"{output_path}.tmp"
+    pl.scan_parquet(table_path).join(ids, on="id", how="semi").sink_parquet(tmp)
+    os.replace(tmp, output_path)
+
+
+def concat_parts(parts, output_path):
+    """Concatenates the per-part final annotation tables into output_path (streamed)."""
+    _concat_aligned(sorted(parts), output_path)
 
 
 def process_vep(
@@ -453,8 +582,11 @@ def process_vep(
             protein_pos=pl.col("cds_parts").list.get(0),
         )
         .with_columns(
+            # max of the integer parts of "123" / "123-125" / "?-125" (= convert_to_int_and_get_max)
             pl.col("protein_pos")
-            .map_elements(convert_to_int_and_get_max, return_dtype=pl.Int64)
+            .str.split("-")
+            .list.eval(pl.element().cast(pl.Int64, strict=False))
+            .list.max()
             .alias("protein_pos")
         )
         .filter(pl.col("protein_pos").is_not_null())
@@ -567,28 +699,20 @@ def process_vep(
     # ── 5' UTR dummies ────────────────────────────────────────────────────
     logger.info("Processing 5' UTR variant consequence annotations")
     if "five_prime_utr_variant_consequence" in annos.collect_schema().names():
-        utr_df = annos.select(
-            "id", "gene", "five_prime_utr_variant_consequence"
-        ).with_row_index("row_nr")
-        dummies = (
-            utr_df.select(["row_nr", "five_prime_utr_variant_consequence"])
-            .with_columns(pl.col("five_prime_utr_variant_consequence").str.split("&"))
-            .explode("five_prime_utr_variant_consequence")
-            .filter(
-                pl.col("five_prime_utr_variant_consequence").is_not_null()
-                & (pl.col("five_prime_utr_variant_consequence") != "")
-            )
-            .collect()
-            .to_dummies(columns="five_prime_utr_variant_consequence")
-            .group_by("row_nr")
-            .max()
+        # Row-wise, one Int8 column per UTRannotator consequence: 1 if the row's
+        # "&"-separated list has it, 0 if not, null without a 5' UTR annotation. (The
+        # earlier version joined to_dummies back by a row index taken after the
+        # unordered unique() above, which put the flags on the wrong rows.)
+        utr = pl.col("five_prime_utr_variant_consequence")
+        annos = annos.with_columns(
+            [
+                pl.when(utr.is_null() | (utr == ""))
+                .then(None)
+                .otherwise(utr.str.split("&").list.contains(cons).cast(pl.Int8))
+                .alias(f"five_prime_utr_variant_consequence_{cons}")
+                for cons in UTR_CONSEQUENCES
+            ]
         )
-        utr_df = (
-            utr_df.select("id", "gene", "row_nr")
-            .join(dummies.lazy(), on="row_nr", how="left")
-            .drop("row_nr")
-        )
-        annos = annos.join(utr_df, on=["id", "gene"], how="left", validate="1:1")
 
     # ── Variant length / indel flags ──────────────────────────────────────
     logger.info("Computing variant lengths and indel flags")
@@ -611,19 +735,7 @@ def process_vep(
 
     # ── Distance to TSS ───────────────────────────────────────────────────
     logger.info("Calculating distance to TSS")
-    gencode_pr = pr.read_gtf(gtf_path, as_df=True)
-    gencode_pl = pl.from_pandas(gencode_pr).filter(
-        pl.col("gene_type") == "protein_coding"
-    )
-    gencode_genes = gencode_pl.filter(pl.col("Feature") == "gene").with_columns(
-        region=pl.col("gene_id").str.split(".").list.first()
-    )
-    tss_df = gencode_genes.with_columns(
-        gene_length=pl.col("End") - pl.col("Start") + 1,
-        tss=pl.when(pl.col("Strand") == "+")
-        .then(pl.col("Start"))
-        .otherwise(pl.col("End")),
-    ).select(["tss", "Strand", "gene_length", "region"]).unique(subset="region")
+    tss_df = _tss_table(gtf_path)
 
     logger.info("Joining distance to TSS")
     anno_tss = (
@@ -1522,73 +1634,58 @@ def prepare_nmdetective(vep_processed_path, gtf_path, bed_files, output_path):
 
 
 def merge_abexp(vep_processed_path, abexp_dir, output_path):
-    """Merge AbExp v1.1 tissue scores for all chromosomes (one job)."""
-    logger.info("Loading VEP-processed annotations for AbExp")
-    annos = pl.scan_parquet(vep_processed_path)
-    varm = (
-        annos.select("chrom", "pos", "ref", "alt", "region")
-        .collect()
-        .rename({"pos": "end", "region": "gene"})
-    )
-    chroms = varm["chrom"].unique().to_list()
-    logger.info(f"Processing AbExp for {len(chroms)} chromosomes")
+    """AbExp v1.1 per (variant, gene): min and max |score| over the tissues.
 
+    The AbExp table is long (one row per variant x gene x tissue; chr22 alone has
+    7.9e9 rows), so it is semi-joined to the variants and aggregated while streaming,
+    never materialized per tissue. Only abexp_min and abexp_abs_max are used
+    downstream (the per-tissue columns were never selected).
+    """
+    logger.info("Loading VEP-processed annotations for AbExp")
+    varm = (
+        pl.scan_parquet(vep_processed_path)
+        .select("chrom", pl.col("pos").cast(pl.Int64).alias("end"), "ref", "alt",
+                pl.col("region").alias("gene"))
+        .unique()
+        .collect()
+    )
+    chroms = varm["chrom"].unique().sort().to_list()
+    logger.info(f"Processing AbExp for {len(chroms)} chromosomes, {varm.height} keys")
+
+    keys = ["chrom", "end", "ref", "alt", "gene"]
     chrom_dfs = []
     for chrom in tqdm(chroms):
-        scores_lazy = pl.scan_parquet(abexp_dir + chrom).select(
-            ["chrom", "end", "ref", "alt", "gene", "tissue", "abexp_v1.1"]
-        )
+        v = varm.filter(pl.col("chrom") == chrom)
+        lo, hi = v["end"].min(), v["end"].max()
         scores_chrom = (
-            scores_lazy.join(
-                varm.filter(pl.col("chrom") == chrom).lazy(),
-                on=["chrom", "end", "ref", "alt", "gene"],
-                how="semi",
+            pl.scan_parquet(abexp_dir + chrom)
+            .select("end", "ref", "alt", "gene", "abexp_v1.1")
+            # position range first: lets the scan skip row groups
+            .filter(pl.col("end").is_between(lo, hi))
+            .with_columns(chrom=pl.lit(chrom))
+            .join(v.lazy(), on=keys, how="semi")
+            .group_by(keys)
+            .agg(
+                abexp_min=pl.col("abexp_v1.1").min(),
+                abexp_abs_max=pl.col("abexp_v1.1").abs().max(),
             )
             .collect(engine="streaming")
-            .with_columns(
-                tissue="abexp_"
-                + pl.col("tissue")
-                .str.replace_all(r"\(", "_")
-                .str.replace_all(r"\)", "")
-                .str.replace_all(" - ", "_")
-                .str.replace_all(" ", "_")
-                .str.to_lowercase(),
-                id=pl.col("chrom")
-                + ":"
-                + pl.col("end").cast(pl.Utf8)
-                + ":"
-                + pl.col("ref")
-                + ":"
-                + pl.col("alt"),
-            )
-            .pivot(
-                values="abexp_v1.1",
-                index=["id", "chrom", "end", "ref", "alt", "gene"],
-                on="tissue",
-            )
-            .rename({"end": "pos", "gene": "region"})
         )
         chrom_dfs.append(scores_chrom)
-        logger.info(f"  AbExp done for {chrom}")
+        logger.info(f"  AbExp done for {chrom}: {scores_chrom.height} (variant, gene) pairs")
 
-    all_scores = pl.concat(chrom_dfs)
-    abexp_columns = set(all_scores.columns) - {
-        "id",
-        "chrom",
-        "pos",
-        "ref",
-        "alt",
-        "region",
-    }
-    logger.info(
-        f"Computing AbExp min and abs-max across {len(abexp_columns)} tissue columns"
-    )
-    all_scores = all_scores.with_columns(
-        abexp_min=pl.min_horizontal([pl.col(c) for c in abexp_columns]),
-        abexp_abs_max=pl.max_horizontal([pl.col(c).abs() for c in abexp_columns]),
+    all_scores = (
+        pl.concat(chrom_dfs)
+        .with_columns(
+            id=pl.concat_str(["chrom", pl.col("end").cast(pl.Utf8), "ref", "alt"], separator=":")
+        )
+        .rename({"end": "pos", "gene": "region"})
+        .select("id", "chrom", "pos", "ref", "alt", "region", "abexp_min", "abexp_abs_max")
     )
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-    all_scores.write_parquet(output_path)
+    tmp = f"{output_path}.tmp"
+    all_scores.write_parquet(tmp)
+    os.replace(tmp, output_path)
     logger.info(f"AbExp scores written to {output_path}")
 
 
@@ -2213,6 +2310,9 @@ def merge_all_pre_cadd(
         .unique(subset=["id", "feature"], keep="first")
         .lazy()
     )
+    # the variant keys, without the joins below (for pre-filtering the genome-wide
+    # PromoterAI / PrimateAI-3D tables)
+    base = annos.select("chrom", "pos", "id", "gene")
 
     # ── AlphaMissense (step 1a) ───────────────────────────────────────────
     if alphamissense_path is not None:
@@ -2303,8 +2403,21 @@ def merge_all_pre_cadd(
     # ── PromoterAI ────────────────────────────────────────────────────────
     if promoter_ai_file is not None:
         logger.info("Merging PromoterAI scores")
+        # The PromoterAI file is genome-wide: restrict it to the positions of these
+        # variants before building ids and grouping (building ids for the whole file
+        # ran out of memory even for 1M-variant parts).
+        ranges = base.group_by("chrom").agg(
+            lo=pl.col("pos").min().cast(pl.Int64), hi=pl.col("pos").max().cast(pl.Int64)
+        ).collect()
+        in_range = pl.any_horizontal(
+            [
+                (pl.col("chrom") == c) & pl.col("pos").cast(pl.Int64).is_between(lo, hi)
+                for c, lo, hi in ranges.iter_rows()
+            ]
+        )
         promoter_ai = (
             pl.scan_parquet(promoter_ai_file)
+            .filter(in_range)
             .with_columns(
                 pl.concat_str(
                     [
@@ -2321,20 +2434,18 @@ def merge_all_pre_cadd(
             )
             .with_columns(pl.col("promoterai").abs().alias("promoterai_abs"))
             .select("promoterai", "promoterai_abs", "id", "gene")
-        )
-        scores = annos.select("gene", "id").join(
-            promoter_ai, how="left", on=["id", "gene"], validate="1:m"
-        )
-        scores_grouped = scores.group_by(["gene", "id"]).agg(
-            pl.col("promoterai")
-            .sort_by(pl.col("promoterai_abs"), descending=True)
-            .first()
+            .join(base.select("id", "gene").unique(), on=["id", "gene"], how="semi")
+            # one score per (id, gene): the one with the largest |score|
+            .group_by(["gene", "id"])
+            .agg(
+                pl.col("promoterai")
+                .sort_by(pl.col("promoterai_abs"), descending=True)
+                .first()
+            )
+            .collect()
         )
         annos = annos.join(
-            scores_grouped.select("promoterai", "id", "gene"),
-            how="left",
-            on=["id", "gene"],
-            validate="1:1",
+            promoter_ai.lazy(), how="left", on=["id", "gene"], validate="m:1"
         )
     else:
         logger.info("Skipping PromoterAI (disabled)")
@@ -2342,8 +2453,12 @@ def merge_all_pre_cadd(
     # ── PrimateAI-3D ─────────────────────────────────────────────────────
     if pai3_file is not None:
         logger.info("Merging PrimateAI-3D scores")
-        paidf = pl.scan_parquet(pai3_file)
-        annos = annos.join(paidf, how="left", on=["id", "feature"], validate="1:1")
+        paidf = (
+            pl.scan_parquet(pai3_file)
+            .join(base.select("id").unique(), on="id", how="semi")
+            .collect()
+        )
+        annos = annos.join(paidf.lazy(), how="left", on=["id", "feature"], validate="1:1")
     else:
         logger.info("Skipping PrimateAI-3D (disabled)")
 

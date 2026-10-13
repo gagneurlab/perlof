@@ -59,6 +59,34 @@ TMP_DIR        = f"{ANNOTATION_DIR}/tmp"
 IN             = config["input_files"]
 VEP_CFG        = config.get("vep", {})
 
+# skip_vep: annotations_vep.parquet already exists and is used as a source (no step 0).
+SKIP_VEP = config.get("skip_vep", False)
+
+# partition_rows (off by default): for very large variant sets (the ~460M exonic SNVs,
+# ~770M VEP rows), the consolidated VEP table is split into parts of ~partition_rows rows
+# (whole 1 Mb bins of a chromosome, so all rows of a variant stay together) and steps 1-5
+# run once per part, in <annotation_dir>/parts/<part>/, as independent jobs; step 6
+# concatenates the parts' final tables. Dataset-wide tables (GPN-MSA, ENCODE, protein
+# domains, reference files) stay global; GPN-MSA and ENCODE are sliced to each part's ids.
+# Off: one pass, the paths below equal the usual ones.
+PARTITION_ROWS = config.get("partition_rows")
+if PARTITION_ROWS:
+    PART_DIR  = f"{ANNOTATION_DIR}/parts/{{part}}"
+    PTMP      = f"{PART_DIR}/tmp"
+    VEP_TABLE = f"{ANNOTATION_DIR}/parts/vep/part_{{part}}.parquet"
+else:
+    PART_DIR  = ANNOTATION_DIR
+    PTMP      = TMP_DIR
+    VEP_TABLE = f"{ANNOTATION_DIR}/annotations_vep.parquet"
+
+wildcard_constraints:
+    part = r"\d{4}"
+
+
+def at_part(path, wildcards):
+    """path with the {part} wildcard filled in (input functions return concrete paths)."""
+    return path.format(part=wildcards.part) if PARTITION_ROWS else path
+
 # Score sources to merge: the `tools` list in the config names the ones to run
 # (see annotation_config_general.yaml). Anything not listed is skipped.
 ALL_TOOLS = [
@@ -84,24 +112,24 @@ print(f"Annotation tools enabled: {[t for t, on in TOOLS.items() if on]}")
 
 # merge_all_pre_cadd argument -> file, for each switchable score source
 PRE_CADD_SOURCES = {
-    "alphamissense":   ("alphamissense_path",   f"{TMP_DIR}/alphamissense_scores.parquet"),
-    "absplice2":      ("absplice2_path",       f"{TMP_DIR}/absplice2_scores.parquet"),
-    "gpn_msa":         ("gpn_msa_path",         f"{TMP_DIR}/gpn_msa_merged.parquet"),
-    "gpn_star":        ("gpn_star_path",        f"{TMP_DIR}/gpn_star_scores.parquet"),
-    "alphagenome_avi": ("alphagenome_avi_path", f"{TMP_DIR}/alphagenome_avi_scores.parquet"),
-    "alphagenome_splicing": ("alphagenome_splicing_path", f"{TMP_DIR}/alphagenome_splicing_scores.parquet"),
-    "abexp":           ("abexp_path",           f"{TMP_DIR}/abexp_all_dataset_vars.parquet"),
+    "alphamissense":   ("alphamissense_path",   f"{PTMP}/alphamissense_scores.parquet"),
+    "absplice2":      ("absplice2_path",       f"{PTMP}/absplice2_scores.parquet"),
+    "gpn_msa":         ("gpn_msa_path",         f"{PTMP}/gpn_msa_merged_slice.parquet" if PARTITION_ROWS else f"{TMP_DIR}/gpn_msa_merged.parquet"),
+    "gpn_star":        ("gpn_star_path",        f"{PTMP}/gpn_star_scores.parquet"),
+    "alphagenome_avi": ("alphagenome_avi_path", f"{PTMP}/alphagenome_avi_scores.parquet"),
+    "alphagenome_splicing": ("alphagenome_splicing_path", f"{PTMP}/alphagenome_splicing_scores.parquet"),
+    "abexp":           ("abexp_path",           f"{PTMP}/abexp_all_dataset_vars.parquet"),
     "protein_domains": ("protein_domains_path", f"{TMP_DIR}/protein_domain_annotations.parquet"),
-    "cpt1":            ("cpt1_path",            f"{TMP_DIR}/cpt1_scores.parquet"),
-    "esmc":            ("esmc_path",            f"{TMP_DIR}/esmc_scores.parquet"),
-    "plddt":           ("plddt_path",           f"{TMP_DIR}/plddt_scores.parquet"),
-    "encode":          ("encode_path",          f"{TMP_DIR}/encode_annotations.parquet"),
-    "nmdetective":     ("nmdetective_path",     f"{TMP_DIR}/nmdetective_scores.parquet"),
-    "vesm":            ("vesm_path",            f"{TMP_DIR}/vesm_scores.parquet"),
-    "vesm3b":          ("vesm3b_path",          f"{TMP_DIR}/vesm3b_scores.parquet"),
-    "vesm3":           ("vesm3_path",           f"{TMP_DIR}/vesm3_scores.parquet"),
-    "cactus241":       ("cactus241_path",       f"{TMP_DIR}/cactus241_scores.parquet"),
-    "phastcons470":    ("phastcons470_path",    f"{TMP_DIR}/phastcons470_scores.parquet"),
+    "cpt1":            ("cpt1_path",            f"{PTMP}/cpt1_scores.parquet"),
+    "esmc":            ("esmc_path",            f"{PTMP}/esmc_scores.parquet"),
+    "plddt":           ("plddt_path",           f"{PTMP}/plddt_scores.parquet"),
+    "encode":          ("encode_path",          f"{PTMP}/encode_annotations_slice.parquet" if PARTITION_ROWS else f"{TMP_DIR}/encode_annotations.parquet"),
+    "nmdetective":     ("nmdetective_path",     f"{PTMP}/nmdetective_scores.parquet"),
+    "vesm":            ("vesm_path",            f"{PTMP}/vesm_scores.parquet"),
+    "vesm3b":          ("vesm3b_path",          f"{PTMP}/vesm3b_scores.parquet"),
+    "vesm3":           ("vesm3_path",           f"{PTMP}/vesm3_scores.parquet"),
+    "cactus241":       ("cactus241_path",       f"{PTMP}/cactus241_scores.parquet"),
+    "phastcons470":    ("phastcons470_path",    f"{PTMP}/phastcons470_scores.parquet"),
     # reference files consumed directly (no pre-processing rule)
     "promoter_ai":     ("promoter_ai_file",     IN["promoter_ai_file"]),
     "pai3":            ("pai3_file",            IN["pai3_file"]),
@@ -112,21 +140,21 @@ PRE_CADD_SOURCES = {
 
 def pre_cadd_inputs(wildcards):
     """VEP output plus only the enabled score sources, so disabled step-2 rules never run."""
-    inputs = {"vep_processed_path": f"{TMP_DIR}/vep_processed.parquet"}
+    inputs = {"vep_processed_path": at_part(f"{PTMP}/vep_processed.parquet", wildcards)}
     for tool, (arg, path) in PRE_CADD_SOURCES.items():
         if TOOLS[tool]:
-            inputs[arg] = path
+            inputs[arg] = at_part(path, wildcards)
     return inputs
 
 
 def finalize_inputs(wildcards):
-    inputs = {"nocadd": f"{ANNOTATION_DIR}/vep_annotations_processed_nonan_nocadd.parquet"}
+    inputs = {"nocadd": at_part(f"{PART_DIR}/vep_annotations_processed_nonan_nocadd.parquet", wildcards)}
     if TOOLS["cadd"]:
         inputs["cadd"] = IN["cadd_file"]
     return inputs
 
 
-skip_vep = False
+skip_vep = SKIP_VEP
 # ── Target ────────────────────────────────────────────────────────────────
 
 rule all:
@@ -187,9 +215,11 @@ if not skip_vep:
             SCRIPT_DIR=$(dirname "$VEP_SCRIPT")
             export PERL5LIB="$LOFTEE_SRC:$SCRIPT_DIR:$SCRIPT_DIR/modules"
             mkdir -p $(dirname {output})
+            # VEP writes to {output}.tmp, renamed only on success: a preempted or cancelled
+            # job never leaves a partial output that a later run would take as finished
             vep \
             --input_file {input.vcf} \
-            --output_file {output} \
+            --output_file {output}.tmp \
             --species homo_sapiens \
             --assembly GRCh38 \
             --format vcf \
@@ -199,7 +229,6 @@ if not skip_vep:
             --cache \
             --dir_cache {params.vep_dir} \
             --dir_plugins {params.vep_dir}/Plugins/ \
-            --fork 5 \
             --fasta {params.fasta} \
             --tab \
             --total_length \
@@ -219,6 +248,7 @@ if not skip_vep:
             --plugin "UTRannotator,{params.utr_file}" \
             --check_ref \
             --dont_skip
+            mv {output}.tmp {output}
             """
                         # --plugin "AlphaMissense,file={params.am_tsv}" \
 
@@ -270,18 +300,22 @@ if not skip_vep:
 
 rule step1_process_vep:
     input:
-        vep   = f"{ANNOTATION_DIR}/annotations_vep.parquet",
+        vep   = VEP_TABLE,
         vm    = f"{ANNOTATION_DIR}/variant_metadata.parquet",
         fasta = IN["fasta_path"],
         gtf   = IN["gtf_path"],
         blosum = IN["blosum62_file"],
     output:
-        f"{TMP_DIR}/vep_processed.parquet"
+        f"{PTMP}/vep_processed.parquet"
     message:
         "step1_process_vep | process_vep(annotation_file={input.vep}, variant_metadata_file={input.vm}, fasta_path={input.fasta}, gtf_path={input.gtf}, output_path={output})"
     threads: 8
     resources:
-        mem_mb  = 256_000 + 128_000,  # generous memory for loading VEP + metadata + FASTA + GTF
+        # generous memory for loading VEP + metadata + FASTA + GTF; a part of 15M rows
+        # needs a fraction (2.8M rows peaked at ~14 GB)
+        mem_mb  = lambda wildcards, attempt: (
+            128_000 * attempt if PARTITION_ROWS else 256_000 + 128_000
+        ),
     run:
         from annotation_functions import process_vep
         process_vep(
@@ -323,11 +357,11 @@ if not IN.get("uniprot_idmap_file"):
 
 rule step1a_alphamissense:
     input:
-        vep    = f"{TMP_DIR}/vep_processed.parquet",
+        vep    = f"{PTMP}/vep_processed.parquet",
         am_tsv = IN["am_tsv"],
         idmap  = UNIPROT_IDMAP,
     output:
-        f"{TMP_DIR}/alphamissense_scores.parquet"
+        f"{PTMP}/alphamissense_scores.parquet"
     threads: 8
     resources:
         mem_mb = lambda wildcards, attempt: 64_000 * (attempt + 1)
@@ -350,11 +384,11 @@ VESM = {"vesm": "vesm_file", "vesm3b": "vesm3b_file", "vesm3": "vesm3_file"}
 
 rule step1b_vesm:
     input:
-        vep   = f"{TMP_DIR}/vep_processed.parquet",
+        vep   = f"{PTMP}/vep_processed.parquet",
         vesm  = lambda wc: IN[VESM[wc.tool]],
         idmap = UNIPROT_IDMAP,
     output:
-        f"{TMP_DIR}/{{tool}}_scores.parquet"
+        f"{PTMP}/{{tool}}_scores.parquet"
     wildcard_constraints:
         tool = "|".join(VESM)
     threads: 8
@@ -376,9 +410,9 @@ rule step1b_vesm:
 
 rule step2_absplice2:
     input:
-        vep = f"{TMP_DIR}/vep_processed.parquet",
+        vep = f"{PTMP}/vep_processed.parquet",
     output:
-        f"{TMP_DIR}/absplice2_scores.parquet"
+        f"{PTMP}/absplice2_scores.parquet"
     threads: 16
     resources:
         mem_mb  = 32_000 + 32_000,  # for loading VEP + absplice2 scores
@@ -418,9 +452,9 @@ rule step2_gpn_msa:
 
 rule step2_gpn_star:
     input:
-        vep = f"{TMP_DIR}/vep_processed.parquet",
+        vep = f"{PTMP}/vep_processed.parquet",
     output:
-        f"{TMP_DIR}/gpn_star_scores.parquet"
+        f"{PTMP}/gpn_star_scores.parquet"
     params:
         gpn_star_dir = IN.get("gpn_star_dir", ""),
         models       = config.get("gpn_star_models"),
@@ -442,13 +476,13 @@ rule step2_gpn_star:
 
 rule step2_alphagenome_avi:
     input:
-        vep = f"{TMP_DIR}/vep_processed.parquet",
+        vep = f"{PTMP}/vep_processed.parquet",
         avi = IN.get("alphagenome_avi_file", ""),
     output:
-        f"{TMP_DIR}/alphagenome_avi_scores.parquet"
+        f"{PTMP}/alphagenome_avi_scores.parquet"
     params:
         tabix_bin = config.get("tabix_bin"),
-        work_dir  = f"{TMP_DIR}/alphagenome_avi_work",
+        work_dir  = lambda wc, output: os.path.join(os.path.dirname(output[0]), "alphagenome_avi_work"),
     threads: 8
     resources:
         mem_mb = lambda wildcards, attempt: 32_000 * (attempt + 1)
@@ -468,13 +502,13 @@ rule step2_alphagenome_avi:
 
 rule step2_alphagenome_splicing:
     input:
-        vep      = f"{TMP_DIR}/vep_processed.parquet",
+        vep      = f"{PTMP}/vep_processed.parquet",
         splicing = IN.get("alphagenome_splicing_file", ""),
     output:
-        f"{TMP_DIR}/alphagenome_splicing_scores.parquet"
+        f"{PTMP}/alphagenome_splicing_scores.parquet"
     params:
         tabix_bin = config.get("tabix_bin"),
-        work_dir  = f"{TMP_DIR}/alphagenome_splicing_work",
+        work_dir  = lambda wc, output: os.path.join(os.path.dirname(output[0]), "alphagenome_splicing_work"),
     threads: 8
     resources:
         mem_mb = lambda wildcards, attempt: 32_000 * (attempt + 1)
@@ -499,10 +533,10 @@ CONSERVATION = {
 
 rule step2_conservation:
     input:
-        vep = f"{TMP_DIR}/vep_processed.parquet",
+        vep = f"{PTMP}/vep_processed.parquet",
         bw  = lambda wc: IN[CONSERVATION[wc.tool][0]],
     output:
-        f"{TMP_DIR}/{{tool}}_scores.parquet"
+        f"{PTMP}/{{tool}}_scores.parquet"
     wildcard_constraints:
         tool = "|".join(CONSERVATION)
     threads: 8
@@ -515,7 +549,7 @@ rule step2_conservation:
             bigwig_file        = input.bw,
             out_col            = CONSERVATION[wildcards.tool][1],
             output_path        = output[0],
-            work_dir           = f"{TMP_DIR}/{wildcards.tool}_work",
+            work_dir           = os.path.join(os.path.dirname(output[0]), f"{wildcards.tool}_work"),
             n_workers          = threads,
         )
 
@@ -526,11 +560,11 @@ rule step2_conservation:
 
 rule step2_nmdetective:
     input:
-        vep = f"{TMP_DIR}/vep_processed.parquet",
+        vep = f"{PTMP}/vep_processed.parquet",
         gtf = IN["gtf_path"],
         beds = list(IN["nmdetective_files"].values()),
     output:
-        f"{TMP_DIR}/nmdetective_scores.parquet"
+        f"{PTMP}/nmdetective_scores.parquet"
     resources:
         mem_mb = lambda wildcards, attempt: 64_000 * (attempt + 1)
     run:
@@ -548,9 +582,9 @@ rule step2_nmdetective:
 
 rule step2_abexp:
     input:
-        vep = f"{TMP_DIR}/vep_processed.parquet",
+        vep = f"{PTMP}/vep_processed.parquet",
     output:
-        f"{TMP_DIR}/abexp_all_dataset_vars.parquet"
+        f"{PTMP}/abexp_all_dataset_vars.parquet"
     resources:
         mem_mb  = 64_000,
         runtime = 480,
@@ -613,11 +647,11 @@ rule step2_encode:
 
 rule step2_cpt1:
     input:
-        vep         = f"{TMP_DIR}/vep_processed.parquet",
+        vep         = f"{PTMP}/vep_processed.parquet",
         ginfo       = IN["ginfo_file"],
         uniprot_map = IN["uniprot_map_file"],
     output:
-        f"{TMP_DIR}/cpt1_scores.parquet"
+        f"{PTMP}/cpt1_scores.parquet"
     resources:
         mem_mb  = 32_000 + 32_000,  # for loading VEP + CPT-1 scores
     run:
@@ -637,10 +671,10 @@ rule step2_cpt1:
 
 rule step2_esmc:
     input:
-        vep  = f"{TMP_DIR}/vep_processed.parquet",
+        vep  = f"{PTMP}/vep_processed.parquet",
         esmc = IN.get("esmc_file", ""),
     output:
-        f"{TMP_DIR}/esmc_scores.parquet"
+        f"{PTMP}/esmc_scores.parquet"
     threads: 8
     resources:
         mem_mb = lambda wildcards, attempt: 64_000 * (attempt + 1)
@@ -680,11 +714,11 @@ if not IN.get("alphafold_plddt_file"):
 
 rule step2_plddt:
     input:
-        vep    = f"{TMP_DIR}/vep_processed.parquet",
+        vep    = f"{PTMP}/vep_processed.parquet",
         plddt  = ALPHAFOLD_PLDDT,
         idmap  = UNIPROT_IDMAP,
     output:
-        f"{TMP_DIR}/plddt_scores.parquet"
+        f"{PTMP}/plddt_scores.parquet"
     threads: 8
     resources:
         mem_mb = lambda wildcards, attempt: 64_000 * (attempt + 1)
@@ -706,11 +740,12 @@ rule step3_merge_all_pre_cadd:
     input:
         unpack(pre_cadd_inputs)
     output:
-        f"{ANNOTATION_DIR}/vep_annotations_processed_nonan_nocadd.parquet"
+        f"{PART_DIR}/vep_annotations_processed_nonan_nocadd.parquet"
     threads: 8
     resources:
-        # genebass (7.6M variants, 19 sources) peaked at 53 GB
-        mem_mb = lambda wildcards, attempt: 48_000 + (32_000 * attempt)
+        # genebass (7.6M variants, 19 sources) peaked at 53 GB; a 15M-row exonic part
+        # 43 GB (PromoterAI / PrimateAI-3D pre-filtered to the part's variants)
+        mem_mb = lambda wildcards, attempt: 64_000 + (32_000 * attempt)
     run:
         from annotation_functions import merge_all_pre_cadd
         merge_all_pre_cadd(
@@ -729,7 +764,7 @@ rule step4_finalize:
     input:
         unpack(finalize_inputs)
     output:
-        f"{ANNOTATION_DIR}/vep_annotations_processed_nonan_cadd.parquet"
+        f"{PART_DIR}/vep_annotations_processed_nonan_cadd.parquet"
     threads: 8
     resources:
         # mem_mb  = 256_000 + 64_000,
@@ -755,9 +790,9 @@ rule step4_finalize:
 
 rule step5_fill_nulls:
     input:
-        f"{ANNOTATION_DIR}/vep_annotations_processed_nonan_cadd.parquet"
+        f"{PART_DIR}/vep_annotations_processed_nonan_cadd.parquet"
     output:
-        f"{ANNOTATION_DIR}/vep_annotations_processed_cadd_fill_na.parquet"
+        f"{PART_DIR}/vep_annotations_processed_cadd_fill_na.parquet"
     resources:
         mem_mb = 64_000,
     run:
@@ -768,3 +803,64 @@ rule step5_fill_nulls:
             cols_to_keep       = config["annotation_columns"],
             output_path        = output[0],
         )
+
+
+# ── Partitioned mode (config partition_rows): split, slice, concatenate ─────────
+
+if PARTITION_ROWS:
+
+    checkpoint step0b_partition_vep:
+        input:
+            f"{ANNOTATION_DIR}/annotations_vep.parquet"
+        output:
+            directory(f"{ANNOTATION_DIR}/parts/vep")
+        resources:
+            mem_mb = 64_000,
+        run:
+            from annotation_functions import partition_vep
+            partition_vep(
+                annotation_file = input[0],
+                out_dir         = output[0],
+                max_rows        = PARTITION_ROWS,
+            )
+
+
+    # dataset-wide tables keyed by id, restricted to one part's variants
+    rule step2_slice_global:
+        input:
+            table = f"{TMP_DIR}/{{gtable}}.parquet",
+            vep   = f"{PTMP}/vep_processed.parquet",
+        output:
+            f"{PTMP}/{{gtable}}_slice.parquet"
+        wildcard_constraints:
+            gtable = "gpn_msa_merged|encode_annotations"
+        resources:
+            mem_mb = 32_000,
+        run:
+            from annotation_functions import slice_by_ids
+            slice_by_ids(
+                table_path         = input.table,
+                vep_processed_path = input.vep,
+                output_path        = output[0],
+            )
+
+
+    def partition_outputs(wildcards):
+        parts_dir = checkpoints.step0b_partition_vep.get().output[0]
+        parts = glob_wildcards(os.path.join(parts_dir, "part_{part}.parquet")).part
+        return expand(
+            f"{ANNOTATION_DIR}/parts/{{part}}/vep_annotations_processed_cadd_fill_na.parquet",
+            part=sorted(parts),
+        )
+
+
+    rule step6_concat_parts:
+        input:
+            partition_outputs
+        output:
+            f"{ANNOTATION_DIR}/vep_annotations_processed_cadd_fill_na.parquet"
+        resources:
+            mem_mb = 64_000,
+        run:
+            from annotation_functions import concat_parts
+            concat_parts(parts=list(input), output_path=output[0])
