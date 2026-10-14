@@ -5,7 +5,8 @@ options that configuration leaves off, and with a missing score at the true beni
 (`score_clamp`, see below). `PerLoFModel.from_gated_mono` turns a trained
 `GatedMonoModel` of that configuration into this class with the same φ.
 
-Variant k in gene j: ŷ_k = β1_j · φ_k (no per-gene bias). The config decides the
+Variant k in gene j: ŷ_k = β1_j · φ_k (no per-gene bias); β1_j fixed at the gene's pLoF
+anchor, or learned from there (`beta1_free`, see below). The config decides the
 annotation classes (`partition_annotations`): c the consequence flags
 (`consequence_columns`), s the monotone scores (`score_columns`), f the continuous
 context features (`context_columns`), m all their NA flags, and m_s the NA flags of the
@@ -68,6 +69,24 @@ penalty λ_free · mean φ_free² over the batch's variants (`train_free_l2`, lo
 0) and the weight decay shrink it, so a departure from monotone has to pay for itself; its
 size on the validation variants (`val_free_rms`, `val_free_rel_rms`) shows how much the data
 wants one. Its output layer starts at out_scale · N(0, 1/d_in), as H's.
+
+Free anchors (`beta1_free`, perlof_search round 26): β1_j is a parameter, initialised at
+the anchor (the IVW mean β̂ of the gene's LOFTEE HC variants) and trained with φ (no
+weight decay; the weight EMA averages it too). ŷ = β1 · φ then only fixes φ up to a common
+factor (φ·c with β1/c fits as well), so the scale comes from `anchor_penalty`,
+
+    "gene":   λ · mean_j (φ̄_j − 1)²        φ̄_j = Σ_k w_k φ_k / Σ_k w_k over gene j's anchor
+    "global": λ · (mean_j φ̄_j − 1)²        variants k (`column`, sumstats.plof_col) in the batch
+    "pooled": λ · (φ̄ − 1)²                 φ̄ = Σ_k w_k φ_k / Σ_k w_k over all anchor variants k
+                                            of the batch, whatever their gene (round 27)
+
+over the batch's genes that have anchor variants: per gene, every gene's LOFTEE HC
+variants score 1 on average; global, only their mean over genes does; pooled, their mean
+over variants (a gene with more anchor variants counts more). With `beta1_warmup_epochs`
+β1 stays at the anchor for that many epochs, so φ is fitted first and β1 freed after. Also usable with
+fixed anchors (round 14's `anchor_l2` of `GatedMonoModel` is "gene" with β1 fixed).
+`val_beta1_rel_change` (mean |β1_j / β1_j^init − 1|) and `val_beta1_ratio_median` show
+how far the anchors moved.
 
 The weight EMA (`training.ema_decay`) averages the raw W, also of the
 `positive_parameters`: a raw weight that keeps changing sign averages towards 0, which
@@ -143,6 +162,9 @@ CTX_ACTIVATIONS = {"leaky_relu": nn.LeakyReLU, "gelu": nn.GELU}
 # `free_skip`: its keys and their defaults; the activations of its hidden layers
 FREE_SKIP_DEFAULTS = {"hidden": [16], "activation": "gelu", "l2": 0.0}
 FREE_ACTIVATIONS = {"gelu": nn.GELU, "tanh": nn.Tanh}
+# `anchor_penalty`: its keys and their defaults ("weight" and "mode" have none); its modes
+ANCHOR_PENALTY_DEFAULTS = {"column": "loftee_hc"}
+ANCHOR_PENALTY_MODES = ("gene", "global", "pooled")
 
 
 def _range(values: torch.Tensor) -> list:
@@ -311,6 +333,9 @@ class PerLoFModel(SumStatModelBase):
         mono_constraint: str = "hard",
         mono_penalty: Optional[Mapping] = None,
         free_skip: Optional[Mapping] = None,
+        beta1_free: bool = False,
+        beta1_warmup_epochs: int = 0,
+        anchor_penalty: Optional[Mapping] = None,
         optimizer: Optional[dict] = None,
         metrics: Optional[dict] = None,
         annotation_standardize_dict: Optional[dict] = None,
@@ -343,6 +368,9 @@ class PerLoFModel(SumStatModelBase):
         mono_dropout: dropout after each activation of T_s and H.
         mono_constraint: "hard": the weights of T_s, of H's h-path and output and of the skip are used as |W|, φ monotone by construction; "none": as they are, φ monotone only as far as `mono_penalty` makes it (see the module docstring).
         free_skip: None, or {"hidden": widths (default [16]), "activation": "gelu" | "tanh" (default gelu), "l2": λ_free (default 0)}: replace the skip |v|ᵀ x by the unconstrained φ_free([x, g]) (needs score_skip: true; see the module docstring).
+        beta1_free: learn β1_j, starting at `betas` (see the module docstring); needs `anchor_penalty` to fix the scale of φ.
+        beta1_warmup_epochs: with beta1_free, keep β1 at the anchors (no gradient) for the first this many epochs.
+        anchor_penalty: None, or {"weight": λ, "mode": "gene" | "global" | "pooled", "column": the anchor flag (default loftee_hc, the config's sumstats.plof_col)}: the penalty pulling the mean φ of the anchor variants to 1, added to the loss in training (`train_anchor_penalty`).
         mono_penalty: None, or {"type": "grad" | "fd", "weight": λ, "n_points": variants per batch (and as many random points; default 4096), "delta": the finite-difference step in z (fd; default 0.1)}: the penalty on decreasing slopes, added to the loss in training (`train_mono_penalty`).
         optimizer: AdamW settings: "lr", "weight_decay", and the schedule: the lr is multiplied by "lr_decay" every "lr_decay_every" steps (no warmup).
         metrics: {"objective": ..., "objective_mode": ...}, read by `train_once`.
@@ -362,9 +390,13 @@ class PerLoFModel(SumStatModelBase):
         self._validate(locals())
         self.mono_penalty = None if mono_penalty is None else {**MONO_PENALTY_DEFAULTS, **mono_penalty}
         self.free_cfg = None if free_skip is None else {**FREE_SKIP_DEFAULTS, **free_skip}
+        self.anchor_cfg = None if anchor_penalty is None else {**ANCHOR_PENALTY_DEFAULTS, **anchor_penalty}
         positive = mono_constraint == "hard"
 
         annotations = list(annotations)
+        if self.anchor_cfg is not None and self.anchor_cfg["column"] not in annotations:
+            raise ValueError(f"anchor_penalty.column {self.anchor_cfg['column']!r} is not among the annotations")
+        self._anchor_idx = annotations.index(self.anchor_cfg["column"]) if self.anchor_cfg is not None else None
         # the context columns are partitioned with the scores (so that their NA flags
         # are paired with them) and told apart by name below
         part = partition_annotations(
@@ -458,8 +490,8 @@ class PerLoFModel(SumStatModelBase):
         else:
             self.skip = None
 
-        # gene level: β1_j; b_j = 0
-        self._init_gene_level(n_genes, betas, "zero")
+        # gene level: β1_j (fixed, or learned with beta1_free); b_j = 0
+        self._init_gene_level(n_genes, betas, "zero", beta1_free=beta1_free, beta1_warmup_epochs=beta1_warmup_epochs)
 
     @classmethod
     def from_gated_mono(cls, model) -> "PerLoFModel":
@@ -535,6 +567,23 @@ class PerLoFModel(SumStatModelBase):
             l2 = free.get("l2", 0.0)
             if not isinstance(l2, (int, float)) or l2 < 0:
                 raise ValueError(f"free_skip.l2 must be a number >= 0, not {l2!r}")
+        if not isinstance(args["beta1_free"], bool):
+            raise ValueError(f"beta1_free must be true or false, not {args['beta1_free']!r}")
+        warm = args["beta1_warmup_epochs"]
+        if isinstance(warm, bool) or not isinstance(warm, int) or warm < 0:
+            raise ValueError(f"beta1_warmup_epochs must be an integer >= 0, not {warm!r}")
+        if warm and not args["beta1_free"]:
+            raise ValueError("beta1_warmup_epochs needs beta1_free: true")
+        anchor = args["anchor_penalty"]
+        if anchor is not None:
+            if not isinstance(anchor, Mapping) or set(anchor) - {"weight", "mode", *ANCHOR_PENALTY_DEFAULTS}:
+                raise ValueError(f"anchor_penalty must be null or a mapping of weight, mode, column, not {anchor!r}")
+            if anchor.get("mode") not in ANCHOR_PENALTY_MODES:
+                raise ValueError(f"anchor_penalty.mode must be one of {list(ANCHOR_PENALTY_MODES)}, not {anchor.get('mode')!r}")
+            if not isinstance(anchor.get("weight"), (int, float)) or anchor["weight"] < 0:
+                raise ValueError(f"anchor_penalty.weight must be a number >= 0, not {anchor.get('weight')!r}")
+        if args["beta1_free"] and not (anchor is not None and anchor["weight"] > 0):
+            logger.warning("beta1_free without anchor_penalty: the scale of φ is not identified")
         penalty = args["mono_penalty"]
         if penalty is not None:
             if not isinstance(penalty, Mapping) or set(penalty) - {"type", "weight", *MONO_PENALTY_DEFAULTS}:
@@ -692,11 +741,15 @@ class PerLoFModel(SumStatModelBase):
         return slope, observed
 
     def _batch_penalties(self, phi: torch.Tensor, batch: dict) -> dict:
-        """`mono_penalty`: mono_penalty, the mean of relu(−D_i φ)² over the observed
-        (point, score) pairs of n_points batch variants and as many random-z points."""
+        """`anchor_penalty`: anchor_penalty (see the module docstring); `mono_penalty`:
+        mono_penalty, the mean of relu(−D_i φ)² over the observed (point, score) pairs of
+        n_points batch variants and as many random-z points."""
+        penalties = {}
+        if self.anchor_cfg is not None:
+            penalties["anchor_penalty"] = (float(self.anchor_cfg["weight"]), self._anchor_penalty(phi, batch))
         cfg = self.mono_penalty
         if cfg is None or not torch.is_grad_enabled():
-            return {}
+            return penalties
         x = batch["annotations"]
         n = min(cfg["n_points"], x.shape[0])
         if n < x.shape[0]:
@@ -707,7 +760,28 @@ class PerLoFModel(SumStatModelBase):
             terms.append((F.relu(-slope) ** 2)[observed].sum())
             count += int(observed.sum())
         value = sum(terms) / max(count, 1)
-        return {"mono_penalty": (float(cfg["weight"]), value)}
+        return {**penalties, "mono_penalty": (float(cfg["weight"]), value)}
+
+    def _anchor_penalty(self, phi: torch.Tensor, batch: dict) -> torch.Tensor:
+        """(φ̄_j − 1)² averaged over the batch's genes with anchor variants ("gene"), or
+        (mean_j φ̄_j − 1)² ("global"); φ̄_j the w-weighted mean φ of gene j's anchor
+        variants; ("pooled") (φ̄ − 1)², φ̄ the w-weighted mean φ of all the batch's anchor
+        variants. 0 if the batch has none."""
+        gene_idx = batch["variant_gene_idx"].long()
+        w = batch["weight"].float() * (batch["annotations"][:, self._anchor_idx] > 0.5).float()
+        if self.anchor_cfg["mode"] == "pooled":
+            if not (w > 0).any():
+                return phi.float().sum() * 0.0
+            return ((w * phi.float()).sum() / w.sum() - 1.0) ** 2
+        G = int(gene_idx.max()) + 1 if gene_idx.numel() else 0
+        total = w.new_zeros(G).index_add_(0, gene_idx, w)
+        has = total > 0
+        if not has.any():
+            return phi.float().sum() * 0.0
+        mean_phi = (w.new_zeros(G).index_add_(0, gene_idx, w * phi.float()) / total.clamp(min=1e-12))[has]
+        if self.anchor_cfg["mode"] == "gene":
+            return ((mean_phi - 1.0) ** 2).mean()
+        return (mean_phi.mean() - 1.0) ** 2
 
     def score_variants(self, annotations: torch.Tensor) -> torch.Tensor:
         """φ for every variant, [V]."""
@@ -780,6 +854,8 @@ class PerLoFModel(SumStatModelBase):
           observed / missing; gate_<score>_<class>: its mean gate per consequence class
           (`CONSEQUENCE_CLASSES`, then "other"). Left out when empty.
         * skip_weight_<score> (score_skip): |v_i|.
+        * beta1_rel_change, beta1_ratio_median (beta1_free): mean |β1_j / β1_j^init − 1|
+          and the median β1_j / β1_j^init over the training genes.
         * free_rms, free_rel_rms (free_skip): sqrt(mean φ_free²) over the val variants, and
           relative to sqrt(mean φ²).
         * tanh_saturation_score, tanh_saturation_head: fraction of (variant, unit)
@@ -810,6 +886,13 @@ class PerLoFModel(SumStatModelBase):
         if self.skip is not None:
             for name, v in zip(self.monotone_names, self.skip.weight.detach().abs()[0]):
                 metrics[f"skip_weight_{name}"] = v
+        if self.hparams.get("beta1_free", False) and hasattr(self, "beta1_init"):
+            init = self.beta1_init
+            ok = init != 0
+            if ok.any():
+                ratio = self.beta1.detach().float()[ok] / init[ok]
+                metrics["beta1_rel_change"] = (ratio - 1).abs().mean()
+                metrics["beta1_ratio_median"] = ratio.median()
         if "phi_free" in keys:
             free, total = cat("phi_free").float(), cat("phi_all").float()
             metrics["free_rms"] = free.pow(2).mean().sqrt()
@@ -826,7 +909,7 @@ class PerLoFModel(SumStatModelBase):
 
     def _param_groups(self, weight_decay: float) -> list:
         """Weight decay on every 2-D weight (T_ctx, the gate's Γ, T_s, H with its A_l,
-        the skip), none on the biases (γ included)."""
+        the skip), none on the biases (γ included) and on a free β1."""
         return [
             {"params": [p for p in self.parameters() if p.ndim == 2], "weight_decay": weight_decay},
             {"params": [p for p in self.parameters() if p.ndim != 2], "weight_decay": 0.0},

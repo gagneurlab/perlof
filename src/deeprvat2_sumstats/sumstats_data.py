@@ -295,6 +295,35 @@ def prepare_data_sumstats(config, anno_cols, seed_gene_val_frac=0.3, sanity_chec
     return batch_dict, betas, standardize_dict, df, scales
 
 
+def _pairs_per_mask(candidates, best, kw):
+    """`sumstats.traits_per_gene: per_mask`: per gene the most significant trait of each mask in
+    `sumstats.masks` (the gene-trait association table `sumstats.mask_pairs_file`: region,
+    phenocode, annotation, Pvalue_Burden; burden P <= `gene_pval_threshold`), so a gene can enter
+    once with the trait its pLoF burden found and once with the one its missense burden found.
+    A gene significant for none of the masks keeps its one most significant trait (`best`)."""
+    masks = (
+        pl.scan_parquet(kw["mask_pairs_file"])
+        .filter(pl.col("annotation").is_in(kw["masks"]))
+        .group_by("region", "phenocode", "annotation")
+        .agg(pl.col("Pvalue_Burden").min().alias("mask_p"))
+        .filter(pl.col("mask_p") <= kw["gene_pval_threshold"])
+        .rename({"region": "gene_id", "phenocode": "phenotype"})
+        .collect()
+    )
+    masks = masks.with_columns(
+        pl.col("gene_id").cast(candidates.schema["gene_id"]),
+        pl.col("phenotype").cast(candidates.schema["phenotype"]),
+    )
+    per_mask = (
+        candidates.join(masks, on=["gene_id", "phenotype"], how="inner")
+        .sort("mask_p", "phenotype")
+        .unique(subset=["gene_id", "annotation"], keep="first", maintain_order=True)
+        .select("gene_id", "phenotype", "Pvalue")
+    )
+    rest = best.join(per_mask, on="gene_id", how="anti")
+    return pl.concat([per_mask, rest]).unique(["gene_id", "phenotype"]).sort("gene_id", "phenotype")
+
+
 def load_sumstats_table(config, anno_cols, sanity_check=False, extended=False):
     """The filtered per-variant training table, one trait per gene, with targets,
     weights and the calibration anchor. Returns ``(df, scales)``.
@@ -404,17 +433,32 @@ def load_sumstats_table(config, anno_cols, sanity_check=False, extended=False):
     ref_rows = df.filter(pl.col("is_reference")) if extended else df
     scales = _trait_scale(ref_rows, kw["standardize_targets_per_trait"])
 
-    pairs = (
+    candidates = (
         ref_rows.select("gene_id", "phenotype", "Pvalue")
         .unique(maintain_order=True)
         .filter(~pl.col("gene_id").is_in(list(excluded)) if excluded else pl.lit(True))
-        .sort("Pvalue", "phenotype")
-        .unique(subset=["gene_id"], keep="first", maintain_order=True)
     )
+    pairs = candidates.sort("Pvalue", "phenotype").unique(
+        subset=["gene_id"], keep="first", maintain_order=True
+    )
+    per_mask = kw.get("traits_per_gene", "one") == "per_mask"
+    if per_mask:
+        pairs = _pairs_per_mask(candidates, pairs, kw)
     df = df.join(pairs.select("gene_id", "phenotype"), on=["gene_id", "phenotype"], how="semi")
+    if per_mask:
+        # the training unit is the gene-trait pair: its own anchor, filters and gene-level
+        # parameters; `base_gene` keeps the gene for the folds, the val split and scoring
+        df = df.with_columns(
+            base_gene=pl.col("gene_id"),
+            gene_id=pl.col("gene_id") + "|" + pl.col("phenotype").cast(pl.String),
+        )
+        units_excluded = set(kw.get("units_to_exclude", []))
+        if units_excluded:
+            df = df.filter(~pl.col("gene_id").is_in(list(units_excluded)))
     logger.info(
-        "Gene-trait pairs: %d genes over %d traits",
+        "Gene-trait pairs: %d pairs of %d genes over %d traits",
         pairs.height,
+        pairs["gene_id"].n_unique(),
         pairs["phenotype"].n_unique(),
     )
 
@@ -491,6 +535,21 @@ def split_train_val_genes(df, config, seed_gene_val_frac=0.3):
     kw = config["sumstats"]
     if kw.get("val_genes_file"):
         gene_dict = _fixed_val_split(df, kw["val_genes_file"])
+    elif "base_gene" in df.columns:
+        # gene-trait units: split the genes (by their most significant unit), so the traits
+        # of a gene are never on both sides
+        units = df.select("gene_id", "phenotype", "Pvalue", "base_gene").unique()
+        seed_df = (
+            units.sort("Pvalue", "phenotype", "gene_id")
+            .unique("base_gene", keep="first", maintain_order=True)
+            .select(pl.col("base_gene").alias("gene_id"), "phenotype", "Pvalue")
+            .sort("phenotype", "Pvalue", "gene_id")
+        )
+        split = _split_seed_genes(seed_df, seed_gene_val_frac)
+        gene_dict = {
+            role: units.filter(pl.col("base_gene").is_in(genes)).sort("gene_id")["gene_id"].to_list()
+            for role, genes in split.items()
+        }
     else:
         # `_split_seed_genes` splits along the p-value rank within each trait, so the
         # sort has to be total -- `gene_id` breaks ties in pval_fdr.
@@ -546,7 +605,24 @@ def assign_gene_folds(df, n_folds):
     The K-fold version of `_split_seed_genes`: within each trait, genes are ranked by
     p-value and gene k of the ranking goes to fold k mod n_folds, so every fold spans the
     whole significance range of every trait. Deterministic -- `gene_id` breaks ties.
+
+    With gene-trait units (`base_gene`, traits_per_gene: per_mask) the genes are dealt, by
+    their most significant unit, and every unit gets its gene's fold: a gene is held out
+    with all of its traits.
     """
+    if "base_gene" in df.columns:
+        units = df.select("gene_id", "phenotype", "Pvalue", "base_gene").unique()
+        genes = (
+            units.sort("Pvalue", "phenotype", "gene_id")
+            .unique("base_gene", keep="first", maintain_order=True)
+            .select(pl.col("base_gene").alias("gene_id"), "phenotype", "Pvalue")
+        )
+        fold = assign_gene_folds(genes, n_folds).select(pl.col("gene_id").alias("base_gene"), "fold")
+        return (
+            units.join(fold, on="base_gene", how="left", validate="m:1")
+            .select("gene_id", "phenotype", "fold", "base_gene")
+            .sort("gene_id")
+        )
     return (
         df.select("gene_id", "phenotype", "Pvalue")
         .unique()

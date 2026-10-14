@@ -261,8 +261,9 @@ def score(config, out_dir, n_folds):
     df, anno_cols = load_table(config)
     folds = assign_gene_folds(df, n_folds)
     check_folds(folds, out_dir)  # the table is the one the models were trained on
+    gene = gene_key(df)
     training = (
-        df.select("id", "gene_id", "phenotype", "beta", "SE", "w", "beta1")
+        df.select("id", "gene_id", "phenotype", "beta", "SE", "w", "beta1", pl.col(gene).alias("gene"))
         .rename({"gene_id": "region"})
         .join(
             folds.select(pl.col("gene_id").alias("region"), "fold"),
@@ -276,9 +277,11 @@ def score(config, out_dir, n_folds):
     # Raw annotations of the training variants: cmd_vep applies each model's own
     # scaling, so the (train-fitted, per-model) scaled batch annotations are not used.
     train_anno_file = out_dir / "training_variant_annotations.parquet"
+    # (one row per training unit: a gene-trait unit gets its gene's annotation row)
     (
         pl.scan_parquet(config["annotation_file"])
-        .join(training.lazy().select("id", "region"), on=["id", "region"], how="semi")
+        .rename({"region": "gene"})
+        .join(training.lazy().select("id", "region", "gene"), on=["id", "gene"], how="inner")
         .select("id", "region", *anno_cols)
         .sink_parquet(train_anno_file)
     )
@@ -342,7 +345,10 @@ def score(config, out_dir, n_folds):
         raise ValueError(
             f"{n_unscored} training variants have no held-out score (no annotation row?)"
         )
-    per_variant.write_parquet(out_dir / "training_variant_scores.parquet")
+    # region = the gene (the unit, if a gene-trait pair, in `unit`), as the evaluations expect
+    per_variant.rename({"region": "unit"}).rename({"gene": "region"}).write_parquet(
+        out_dir / "training_variant_scores.parquet"
+    )
 
     # --- sanity check: held-out vs seen, per-gene correlation with the target ------
     score_cols = ["heldout_score", "full_score", "fold_train_score_mean"]
@@ -378,9 +384,16 @@ def score(config, out_dir, n_folds):
         out_dir / "variant_scores.parquet",
         df=df,
     )
-    n_missing = training.height - all_scores["is_training_row"].sum()
+    n_missing = training.select("id", "gene").n_unique() - all_scores["is_training_row"].sum()
     if n_missing:
         raise ValueError(f"{n_missing} training variants not found in annotation_file")
+
+
+def gene_key(df):
+    """The column naming a gene in the annotation files: `gene_id`, or `base_gene` when the
+    training units are gene-trait pairs (traits_per_gene: per_mask; all units of a gene
+    share its fold, `assign_gene_folds`)."""
+    return "base_gene" if "base_gene" in df.columns else "gene_id"
 
 
 def routing(df, folds):
@@ -395,8 +408,9 @@ def routing(df, folds):
 
     Everything else has been seen by no model and goes to the full model.
     """
-    rows = df.select("id", pl.col("gene_id").alias("region")).join(
-        folds.select(pl.col("gene_id").alias("region"), "fold"), on="region"
+    gene = gene_key(df)
+    rows = df.select("id", pl.col(gene).alias("region")).unique().join(
+        folds.select(pl.col(gene).alias("region"), "fold").unique(), on="region"
     )
     return rows, rows.group_by("id").agg(pl.col("fold").min().alias("id_fold"))
 
@@ -419,8 +433,8 @@ def route(keys, df, folds):
     """
     exact, by_id = routing(df, folds)
     gene_fold = folds.select(
-        pl.col("gene_id").alias("region"), pl.col("fold").alias("gene_fold")
-    )
+        pl.col(gene_key(df)).alias("region"), pl.col("fold").alias("gene_fold")
+    ).unique()
     routed = (
         keys.join(exact, on=["id", "region"], how="left", validate="1:1")
         .join(gene_fold, on="region", how="left", validate="m:1")

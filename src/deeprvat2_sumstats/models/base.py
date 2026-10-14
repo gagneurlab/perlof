@@ -6,8 +6,10 @@ predicts it as
 
     ŷ_k = β1_j · φ_k + b_j,
 
-with β1_j the gene's fixed pLoF anchor (so φ is in pLoF-equivalent units) and b_j a
-learned per-gene bias. Models differ only in how they compute φ_k from the variant's
+with β1_j the gene's pLoF anchor (so φ is in pLoF-equivalent units) and b_j a
+learned per-gene bias. β1_j is fixed at the mean effect of the gene's pLoF variants, or,
+with `beta1_free`, a learned parameter that starts there (a model that offers it then
+needs a penalty that fixes the scale of φ, e.g. `PerLoFModel`'s `anchor_penalty`). Models differ only in how they compute φ_k from the variant's
 annotations: a subclass of `SumStatModelBase` implements `_score`, and the base does
 the rest (loss, pooling to genes, validation metrics, optimizer).
 
@@ -104,13 +106,21 @@ class SumStatModelBase(_GeneMetricsMixin, lt.LightningModule):
     * optionally `_batch_penalties(phi, batch) -> dict`: penalties that need the batch.
     """
 
-    def _init_gene_level(self, n_genes: int, betas=None, gene_bias: str = "free"):
-        """β1_j (a buffer, restored from the checkpoint's weights) and b_j: learned
-        ("free", "shrunk") or fixed at 0 ("zero"). Call last in `__init__`: b_j's init
-        draws from the global RNG."""
-        self.register_buffer("beta1", torch.zeros(n_genes))
-        if betas is not None:
-            self.beta1.copy_(betas)
+    def _init_gene_level(self, n_genes: int, betas=None, gene_bias: str = "free", beta1_free: bool = False,
+                         beta1_warmup_epochs: int = 0):
+        """β1_j (a buffer, restored from the checkpoint's weights; with `beta1_free` a
+        parameter without weight decay, initialised at `betas`, under the same state-dict
+        key) and b_j: learned ("free", "shrunk") or fixed at 0 ("zero"). A free β1 stays at
+        its init for the first `beta1_warmup_epochs` epochs (`_beta1`). Call last in
+        `__init__`: b_j's init draws from the global RNG."""
+        self._beta1_warmup_epochs = beta1_warmup_epochs
+        init = torch.zeros(n_genes) if betas is None else torch.as_tensor(betas, dtype=torch.float32).clone()
+        if beta1_free:
+            self.beta1 = nn.Parameter(init)
+            # the data anchors, for the val_beta1_* metrics; not in the checkpoint
+            self.register_buffer("beta1_init", init.clone(), persistent=False)
+        else:
+            self.register_buffer("beta1", init)
         if gene_bias == "zero":
             self.register_buffer("b_j", torch.zeros(n_genes))
         else:
@@ -121,6 +131,15 @@ class SumStatModelBase(_GeneMetricsMixin, lt.LightningModule):
         # the train batches of the current epoch (one with full-batch training, one
         # per gene batch otherwise), scored in eval mode for the train_* metrics
         self._train_batches = []
+
+    def _beta1(self) -> torch.Tensor:
+        """β1 as the loss sees it: detached (no gradient, so the optimizer leaves it at
+        its init) during a free β1's warm-up epochs."""
+        warmup = getattr(self, "_beta1_warmup_epochs", 0)
+        # _trainer: `self.trainer` raises outside a Trainer (training_step called directly)
+        if warmup and getattr(self, "_trainer", None) is not None and self.current_epoch < warmup:
+            return self.beta1.detach()
+        return self.beta1
 
     @classmethod
     def needs_gene_features(cls, config: dict) -> bool:
@@ -165,7 +184,8 @@ class SumStatModelBase(_GeneMetricsMixin, lt.LightningModule):
         phi, penalties, _ = self._score(batch["annotations"], q=batch.get("gene_features"))
         penalties = {**penalties, **self._batch_penalties(phi, batch)}
         # ŷ = β1·φ + b per gene; the mask carries the weights w_k / W_j
-        y_hat = self._scatter_to_genes(phi, batch) * self.beta1 + self.b_j
+        beta1 = self._beta1()
+        y_hat = self._scatter_to_genes(phi, batch) * beta1 + self.b_j
         mask = batch["phenotype_mask"]
         squared_error = (batch["phenotypes"] - y_hat) ** 2
         mse = (squared_error * mask).sum() / mask.sum().clamp(min=1)
@@ -178,7 +198,7 @@ class SumStatModelBase(_GeneMetricsMixin, lt.LightningModule):
             # Σ w β̂ β1 / Σ w β1². Not on the anchor's own variants: β1 is their mean, so
             # their uncorrected minimiser is already 1. v1 is capped at ANCHOR_VAR_CAP·β1²,
             # which keeps the loss bounded below for a gene whose anchor is mostly noise.
-            v1 = torch.minimum(batch["beta1_var"], ANCHOR_VAR_CAP * self.beta1**2)
+            v1 = torch.minimum(batch["beta1_var"], ANCHOR_VAR_CAP * beta1**2)
             off_anchor = (~batch["anchor_row"]).to(mask.dtype)[:, None]
             scores = self._scatter_to_genes(phi, batch)
             correction = (v1 * scores**2 * mask * off_anchor).sum() / mask.sum().clamp(min=1)
