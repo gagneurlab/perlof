@@ -38,17 +38,24 @@ mean effect.
 
 ## Training the PerLoF model
 
-`configs/genebass_sumstats.yaml` is the PerLoF model: a `PerLoFModel`
-(`deeprvat2_sumstats.models.perlof`) trained on the AC 1 variants, with weight EMA and no
-checkpoint before epoch 200. Its predecessor, `GatedMonoModel`, is
-`configs/genebass_sumstats_gated_mono.yaml`. The score is an
-ensemble, the mean of 8 cross-fitted runs of this config that differ only in their seed:
+`configs/genebass_sumstats.yaml` is the PerLoF model, `p29_permask_balanced_hcz3` of
+`notebooks/perlof_search` (`HANDOVER_ROUND29.md`): a `PerLoFModel`
+(`deeprvat2_sumstats.models.perlof`) trained on the AC 1 variants of gene-trait pairs (one
+trait per burden mask per gene, `sumstats.traits_per_gene: per_mask`), with a small
+unconstrained part beside the monotone core (`free_skip`), anchors learned after a 100-epoch
+warm-up with the pooled LOFTEE HC anchor penalty, weight EMA and no checkpoint before epoch
+200. These are also `PerLoFModel`'s defaults. The earlier releases, `p16_rawema` (PERLoF) and
+`p19_feat` (PERLoF+), set `free_skip: null`, `beta1_free: false`, `anchor_penalty: null` and
+`score_clamp: [0, 1.5]` (`configs/genebass_sumstats_vesm.yaml`,
+`configs/genebass_sumstats_plus_vesm.yaml`); their checkpoints load as they were trained. Their
+predecessor, `GatedMonoModel`, is `configs/genebass_sumstats_gated_mono.yaml`. The score is an
+ensemble, the mean of 4 cross-fitted runs of this config that differ only in their seed:
 
 ```bash
-notebooks/sumstats_ensemble.sh /path/to/experiments/perlof 8
+notebooks/sumstats_ensemble.sh /path/to/experiments/perlof 4
 ```
 
-This writes `seed0/ .. seed7/` (the config with `repeat: rep0 .. rep7`), submits one GPU job
+This writes `seed0/ .. seed3/` (the config with `repeat: rep0 .. rep3`), submits one GPU job
 per seed (`sumstats_crossfit_packed.sbatch`: the 5 fold models and the full model in parallel,
 then the held-out scores) and writes the ensemble's `config.yaml`, which lists the seed dirs
 under `ensemble_of`. `DRY_RUN=1` prints the `sbatch` calls instead of submitting. Once the jobs

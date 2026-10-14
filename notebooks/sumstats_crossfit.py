@@ -391,7 +391,7 @@ def score(config, out_dir, n_folds):
 
 def gene_key(df):
     """The column naming a gene in the annotation files: `gene_id`, or `base_gene` when the
-    training units are gene-trait pairs (traits_per_gene: per_mask; all units of a gene
+    training units are gene-trait pairs (traits_per_gene: per_mask or all; all units of a gene
     share its fold, `assign_gene_folds`)."""
     return "base_gene" if "base_gene" in df.columns else "gene_id"
 
@@ -479,8 +479,7 @@ def apply_models(config, out_dir, n_folds, annotation_file, output, df=None):
     if df is None:
         df, _ = load_table(config)
     folds = assign_gene_folds(df, n_folds)
-    # TODO: re-enable; disabled for the Solve-RD scoring (p29_permask r0 folds mismatch)
-    # check_folds(folds, out_dir)  # the table is the one the models were trained on
+    check_folds(folds, out_dir)  # the table is the one the models were trained on
 
     annotations = pl.scan_parquet(annotation_file)
     # consequence one-hots absent from the file (no variant has that consequence)
