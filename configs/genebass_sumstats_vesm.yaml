@@ -1,0 +1,186 @@
+# PERLoF (base) + VESM: configs/genebass_sumstats.yaml (p16_rawema) with the monotone score
+# +vesm3b (VESM_3B, MIT licence) and its NA flag. Free to use: no licence-restricted scores.
+# + cactus241_phylop (Zoonomia Cactus 241-way phyloP) and phastcons470 (phastCons 470-way), UCSC
+# tracks, free to use (cite Zoonomia / Hiller lab), and their NA flags.
+# Seeds: experiments dirs add `repeat: rep<k>` (notebooks/perlof_search/submit_vesm.sh).
+annotation_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/genebass/vep_annotations_processed_cadd_fill_na.parquet
+base_seed: 1000
+compile_model: false
+model:
+  config:
+    consequence_columns:
+    - consequence_
+    - loftee_
+    - loftee2_
+    - is_insertion
+    - is_deletion
+    - ted_domain
+    - low_complexity_domain
+    - plddt_ordered
+    context_columns:
+    - relative_cds_position
+    - variant_length
+    - nmdetective_ai
+    - nmdetective_bplus
+    - next_in_frame_relative
+    ctx_activation: gelu
+    ctx_dropout: 0.2
+    ctx_hidden:
+    - 8
+    - 8
+    - 8
+    - 8
+    exclude_columns: []
+    head_activation:
+    - tanh
+    - mono_gelu
+    head_hidden:
+    - 32
+    - 32
+    metrics:
+      objective: avg_correlation
+      objective_mode: max
+    model_class: perlof
+    mono_dropout: 0.2
+    na_in_gate: true
+    na_suffix: _is_na
+    optimizer:
+      lr: 0.001
+      lr_decay: 1.0
+      lr_decay_every: 1000
+      weight_decay: 0.01
+    score_activation: tanh
+    # the earlier releases' model (p16_rawema / p19_feat): the monotone skip, fixed anchors, no anchor
+    # penalty (PerLoFModel's defaults are now p29_permask_balanced_hcz3's, configs/genebass_sumstats.yaml)
+    free_skip: null
+    beta1_free: false
+    anchor_penalty: null
+    score_clamp:
+    - 0.0
+    - 1.5
+    score_columns:
+    - am_pathogenicity
+    - cpt1_llr
+    - esmc_llr
+    - pangolin_score
+    - absplice2_max
+    - gpn_score
+    - gpn-star-hg38-v100-200m
+    - gpn-star-hg38-p243-200m
+    - gpn-star-hg38-m447-200m
+    - vesm3b
+    - cactus241_phylop
+    - phastcons470
+    score_dim: 4
+    score_hidden:
+    - 32
+    score_signs: null
+    score_skip: true
+    score_tower: true
+  type: perlof
+rare_variant_annotations:
+- am_pathogenicity
+- am_pathogenicity_is_na
+- consequence_frameshift_variant
+- consequence_inframe_deletion
+- consequence_inframe_insertion
+- consequence_missense_variant
+- consequence_protein_altering_variant
+- consequence_splice_acceptor_variant
+- consequence_splice_donor_variant
+- consequence_splice_region_variant
+- consequence_start_lost
+- consequence_stop_gained
+- consequence_stop_lost
+- pangolin_score
+- pangolin_score_is_na
+- relative_cds_position
+- relative_cds_position_is_na
+- variant_length
+- variant_length_is_na
+- loftee_hc
+- loftee_lc
+- loftee2_relaxed
+- loftee2_strict
+- loftee2_is_na
+- next_in_frame_relative
+- next_in_frame_relative_is_na
+- nmdetective_ai
+- nmdetective_ai_is_na
+- nmdetective_bplus
+- nmdetective_bplus_is_na
+- gpn_score
+- gpn_score_is_na
+- gpn-star-hg38-v100-200m
+- gpn-star-hg38-v100-200m_is_na
+- gpn-star-hg38-p243-200m
+- gpn-star-hg38-p243-200m_is_na
+- gpn-star-hg38-m447-200m
+- gpn-star-hg38-m447-200m_is_na
+- is_insertion
+- is_deletion
+- ted_domain
+- low_complexity_domain
+- absplice2_max
+- absplice2_max_is_na
+- cpt1_llr
+- cpt1_llr_is_na
+- consequence_coding_sequence_variant
+- consequence_intron_variant
+- consequence_splice_donor_region_variant
+- consequence_start_retained_variant
+- consequence_stop_retained_variant
+- consequence_synonymous_variant
+- plddt_ordered
+- esmc_llr
+- esmc_llr_is_na
+- plddt_ordered_is_na
+- vesm3b
+- vesm3b_is_na
+- cactus241_phylop
+- phastcons470
+- cactus241_phylop_is_na
+- phastcons470_is_na
+standardize_annotations: true
+standardize_ignore_na_fill: true
+sumstats:
+  gene_pval_col: Pvalue_Burden
+  gene_pval_threshold: 6.7e-07
+  genes_to_exclude: []
+  min_abs_beta1: 0.02
+  min_plof_variants: 3
+  min_variants_per_gene: 10
+  pheno_col: phenocode
+  plof_col: loftee_hc
+  se_col: SE
+  standardize_targets_per_trait: true
+  target_col: mean_pheno_value
+  variant_threshold: 1
+  variant_threshold_col: AC_proxy
+sumstats_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/genebass/genebass_variant_effects_genebass_pairs_processed.parquet
+training:
+  checkpoint:
+    start_epoch: 200
+  config:
+    wandb_entity: deeprvat2
+    wandb_project: deeprvat_sumstats
+  early_stopping:
+    min_delta: 1.0e-07
+    mode: max
+    patience: 50
+    start_epoch: 200
+    verbose: true
+  ema_decay: 0.995
+  gene_batch_size: 16
+  pl_trainer:
+    accelerator: auto
+    check_val_every_n_epoch: 1
+    devices: 1
+    enable_progress_bar: false
+    gradient_clip_val: 0.5
+    log_every_n_steps: 50
+    max_epochs: 2000
+    min_epochs: 500
+    precision: bf16-mixed
+  wandb_watch: false
+  ema_abs_positive: false

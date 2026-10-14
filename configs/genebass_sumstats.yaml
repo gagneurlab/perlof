@@ -1,34 +1,24 @@
 # The PerLoF model: PerLoFModel (deeprvat2_sumstats.models.perlof) trained on the Genebass summary
 # statistics of AC 1 variants. This is the default config of notebooks/sumstats_crossfit.py and
-# notebooks/sumstats_ensemble.sh (`p16_rawema` of notebooks/perlof_search).
+# notebooks/sumstats_ensemble.sh: `p29_permask_balanced_hcz3` of notebooks/perlof_search (round 29,
+# notebooks/perlof_search/HANDOVER_ROUND29.md), whose 4-seed ensemble is
+# ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p29_permask_balanced_hcz3_ens4.
 #
-# The score is an ensemble: the mean of 8 cross-fitted runs of this config that differ only in
-# their seed (notebooks/sumstats_ensemble.sh; see docs/training.md).
-# Its predecessor, GatedMonoModel with a clamp of the scores from -0.5 (`rsgmnb_ckema`), is
-# configs/genebass_sumstats_gated_mono.yaml; the DeepSet config configs/genebass_sumstats_deepset.yaml.
-
-sumstats:
-  target_col: mean_pheno_value
-  se_col: SE
-  plof_col: loftee_hc
-  variant_threshold_col: AC_proxy
-  variant_threshold: 1
-  gene_pval_col: Pvalue_Burden
-  gene_pval_threshold: 6.7e-07
-  pheno_col: phenocode
-  standardize_targets_per_trait: true
-  min_plof_variants: 3
-  min_abs_beta1: 0.02
-  min_variants_per_gene: 10
-  genes_to_exclude: []
+# The score is an ensemble: the mean of cross-fitted runs of this config that differ only in their
+# seed (notebooks/sumstats_ensemble.sh; see docs/training.md).
+# The earlier releases are p16_rawema (configs/genebass_sumstats_vesm.yaml; PERLoF) and p19_feat
+# (configs/genebass_sumstats_plus_vesm.yaml; PERLoF+). Their predecessor, GatedMonoModel with a clamp
+# of the scores from -0.5 (`rsgmnb_ckema`), is configs/genebass_sumstats_gated_mono.yaml; the DeepSet
+# config configs/genebass_sumstats_deepset.yaml.
 
 # Seed of the run: base_seed + N for `repeat: repN`. sumstats_ensemble.sh writes one config per
 # seed (rep0, rep1, ...) from this file.
 repeat: rep0
 base_seed: 1000
-sumstats_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/genebass/genebass_variant_effects_genebass_pairs_processed.parquet
-annotation_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/genebass/vep_annotations_processed_cadd_fill_na.parquet
+sumstats_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/genebass/genebass_variant_effects_more_genes_allburdens_burden_P6.7e-7.parquet
+annotation_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/genebass_more_vars/vep_annotations_processed_cadd_fill_na.parquet
 standardize_annotations: true
+standardize_ignore_na_fill: true
 rare_variant_annotations:
 - am_pathogenicity
 - am_pathogenicity_is_na
@@ -86,10 +76,14 @@ rare_variant_annotations:
 - esmc_llr
 - esmc_llr_is_na
 - plddt_ordered_is_na
+- vesm3b
+- vesm3b_is_na
 
-# PerLoFModel (deeprvat2_sumstats.models.perlof): the scores enter monotonically, range-scaled
-# onto [0, 1] and clamped to score_clamp, a missing score at 0 (the benign end); each is scaled by
-# a context gate. na_in_gate / score_tower / score_skip / ctx_hidden are the ablations.
+# PerLoFModel (deeprvat2_sumstats.models.perlof): the scores enter monotonically, range-scaled onto
+# [0, 1] and clamped to score_clamp ([0, .inf]: the top open), a missing score at 0 (the benign end);
+# each is scaled by a context gate. Plus a small unconstrained part (free_skip, shrunk by its l2
+# penalty), anchors learned from the pLoF anchor after beta1_warmup_epochs, and the pooled LOFTEE HC
+# anchor penalty that fixes the scale of the score. These are also PerLoFModel's defaults.
 model:
   config:
     model_class: perlof
@@ -118,26 +112,22 @@ model:
     - gpn-star-hg38-v100-200m
     - gpn-star-hg38-p243-200m
     - gpn-star-hg38-m447-200m
-    exclude_columns: []
+    - vesm3b
     na_suffix: _is_na
     score_signs: null
     score_clamp:
     - 0.0
-    - 1.5
-    na_in_gate: true
-    score_tower: true
-    score_activation: tanh
+    - .inf
     score_hidden:
     - 32
+    score_activation: tanh
     score_dim: 4
-    score_skip: true
     ctx_hidden:
     - 8
     - 8
     - 8
     - 8
     ctx_dropout: 0.2
-    ctx_activation: gelu
     head_hidden:
     - 32
     - 32
@@ -145,11 +135,22 @@ model:
     - tanh
     - mono_gelu
     mono_dropout: 0.2
+    free_skip:
+      hidden:
+      - 16
+      activation: gelu
+      l2: 10.0
+    beta1_free: true
+    beta1_warmup_epochs: 100
+    anchor_penalty:
+      weight: 1.0
+      mode: pooled
+      column: loftee_hc
     optimizer:
       lr: 0.001
-      weight_decay: 0.01
       lr_decay: 1.0
       lr_decay_every: 1000
+      weight_decay: 0.01
     metrics:
       objective: avg_correlation
       objective_mode: max
@@ -160,29 +161,532 @@ model:
 # (ema_decay; ema_abs_positive: true would average the positive weights as |W|).
 # Early stopping counts from the same epoch (early_stopping.start_epoch), against the best since.
 training:
-  early_stopping:
+  checkpoint:
     start_epoch: 200
+  config:
+    wandb_entity: deeprvat2
+    wandb_project: deeprvat_sumstats
+  early_stopping:
     min_delta: 1.0e-07
     mode: max
     patience: 50
+    start_epoch: 200
     verbose: true
+  ema_decay: 0.995
+  gene_batch_size: 16
   pl_trainer:
     accelerator: auto
-    devices: 1
     check_val_every_n_epoch: 1
-    log_every_n_steps: 50
+    devices: 1
     enable_progress_bar: false
+    gradient_clip_val: 0.5
+    log_every_n_steps: 50
     max_epochs: 2000
     min_epochs: 500
-    gradient_clip_val: 0.5
     precision: bf16-mixed
-  config:
-    wandb_project: deeprvat_sumstats
-    wandb_entity: deeprvat2
-  gene_batch_size: 16
-  checkpoint:
-    start_epoch: 200
-  ema_decay: 0.995
   wandb_watch: false
+  ema_abs_positive: false
 compile_model: false
-standardize_ignore_na_fill: true
+
+# Training units: gene-trait pairs (traits_per_gene: per_mask): per gene the most significant trait of
+# each burden mask in `masks` (mask_pairs_file), so a gene can enter with the trait its pLoF burden found
+# and with the one its missense burden found; folds, the val split and scoring stay by gene. Burden-test
+# pairs of every mask (sumstats_file), only pairs with a precise LOFTEE HC effect (AC 2-20 |z| >= 3), the
+# pLoF-only pairs subsampled to the number of the others: units_to_exclude (at the end of this file;
+# notebooks/perlof_search/make_round29.py, calibration_data/round29_exclude_permask_balanced.txt).
+sumstats:
+  gene_pval_col: Pvalue_Burden
+  gene_pval_threshold: 6.7e-07
+  min_abs_beta1: 0.02
+  min_plof_variants: 3
+  min_variants_per_gene: 10
+  pheno_col: phenocode
+  plof_col: loftee_hc
+  se_col: SE
+  standardize_targets_per_trait: true
+  target_col: mean_pheno_value
+  variant_threshold: 1
+  variant_threshold_col: AC_proxy
+  traits_per_gene: per_mask
+  mask_pairs_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/genebass/genebass_gene_trait_pairs_pLoF_missense_P0.05_20missingness.parquet
+  masks:
+  - pLoF
+  - missense|LC
+  units_to_exclude:
+  - ENSG00000001626|30750
+  - ENSG00000004478|30850
+  - ENSG00000005381|30140
+  - ENSG00000005381|30190
+  - ENSG00000010310|49
+  - ENSG00000012504|30830
+  - ENSG00000014914|50
+  - ENSG00000019186|30720
+  - ENSG00000021488|30700
+  - ENSG00000027644|30880
+  - ENSG00000029534|30270
+  - ENSG00000030110|30090
+  - ENSG00000034971|30110
+  - ENSG00000035928|30050
+  - ENSG00000038945|30770
+  - ENSG00000039987|30040
+  - ENSG00000042429|30050
+  - ENSG00000047457|30090
+  - ENSG00000048405|30610
+  - ENSG00000049192|50
+  - ENSG00000049540|51
+  - ENSG00000052749|30080
+  - ENSG00000056291|30890
+  - ENSG00000056586|630
+  - ENSG00000060566|30620
+  - ENSG00000062282|30630
+  - ENSG00000062282|30840
+  - ENSG00000064687|30020
+  - ENSG00000064687|30270
+  - ENSG00000065054|30020
+  - ENSG00000066056|30080
+  - ENSG00000066379|30120
+  - ENSG00000068001|50
+  - ENSG00000068078|50
+  - ENSG00000068831|30120
+  - ENSG00000068976|30880
+  - ENSG00000069399|30640
+  - ENSG00000070159|30730
+  - ENSG00000070501|50
+  - ENSG00000071127|30880
+  - ENSG00000072080|30810
+  - ENSG00000074803|30670
+  - ENSG00000076258|30110
+  - ENSG00000076604|30100
+  - ENSG00000076864|30610
+  - ENSG00000078098|30720
+  - ENSG00000078668|30260
+  - ENSG00000079385|30620
+  - ENSG00000079459|102
+  - ENSG00000079999|30210
+  - ENSG00000080031|30090
+  - ENSG00000080031|30130
+  - ENSG00000081052|30880
+  - ENSG00000081800|20015
+  - ENSG00000084110|30890
+  - ENSG00000084652|50
+  - ENSG00000084734|30870
+  - ENSG00000085982|30840
+  - ENSG00000087053|30110
+  - ENSG00000088002|30610
+  - ENSG00000088827|30730
+  - ENSG00000089041|30710
+  - ENSG00000089159|30730
+  - ENSG00000089225|102
+  - ENSG00000089685|30750
+  - ENSG00000089820|30120
+  - ENSG00000090013|30260
+  - ENSG00000091181|30210
+  - ENSG00000091640|30140
+  - ENSG00000091831|50
+  - ENSG00000092067|30190
+  - ENSG00000094631|50
+  - ENSG00000095539|30730
+  - ENSG00000099331|30100
+  - ENSG00000099940|30110
+  - ENSG00000100014|30730
+  - ENSG00000100023|30050
+  - ENSG00000100024|30730
+  - ENSG00000100209|30070
+  - ENSG00000100345|30100
+  - ENSG00000100345|30300
+  - ENSG00000100354|30670
+  - ENSG00000100578|23114
+  - ENSG00000101004|30700
+  - ENSG00000101076|30830
+  - ENSG00000101158|30110
+  - ENSG00000101166|30110
+  - ENSG00000101310|30070
+  - ENSG00000101347|30190
+  - ENSG00000101435|30720
+  - ENSG00000101782|30290
+  - ENSG00000102174|30810
+  - ENSG00000102595|50
+  - ENSG00000102743|30190
+  - ENSG00000103126|30050
+  - ENSG00000104044|2217
+  - ENSG00000104320|30120
+  - ENSG00000104522|30040
+  - ENSG00000104859|30640
+  - ENSG00000104998|30750
+  - ENSG00000105122|30120
+  - ENSG00000105205|30220
+  - ENSG00000105397|30090
+  - ENSG00000105472|50
+  - ENSG00000105520|30630
+  - ENSG00000105726|30090
+  - ENSG00000105851|30150
+  - ENSG00000106266|30860
+  - ENSG00000106327|30020
+  - ENSG00000106624|50
+  - ENSG00000106688|30090
+  - ENSG00000106819|50
+  - ENSG00000106868|30250
+  - ENSG00000106991|30290
+  - ENSG00000107014|30090
+  - ENSG00000107984|20015
+  - ENSG00000108559|30000
+  - ENSG00000108821|20015
+  - ENSG00000108846|30660
+  - ENSG00000109062|30000
+  - ENSG00000109072|30810
+  - ENSG00000109758|30830
+  - ENSG00000110090|50
+  - ENSG00000110768|30100
+  - ENSG00000111247|30810
+  - ENSG00000111802|30610
+  - ENSG00000112343|30050
+  - ENSG00000112787|30000
+  - ENSG00000113504|30070
+  - ENSG00000113739|50
+  - ENSG00000114126|30040
+  - ENSG00000114395|30240
+  - ENSG00000114626|30070
+  - ENSG00000114650|30020
+  - ENSG00000115112|30670
+  - ENSG00000115234|30870
+  - ENSG00000115267|30120
+  - ENSG00000115956|30090
+  - ENSG00000116752|30720
+  - ENSG00000116954|30140
+  - ENSG00000117616|30080
+  - ENSG00000118046|30180
+  - ENSG00000118514|30050
+  - ENSG00000118520|30700
+  - ENSG00000118655|30090
+  - ENSG00000118972|30810
+  - ENSG00000119638|20015
+  - ENSG00000119718|30050
+  - ENSG00000120341|30610
+  - ENSG00000120659|30610
+  - ENSG00000120889|30730
+  - ENSG00000121281|30210
+  - ENSG00000121853|50
+  - ENSG00000122025|30130
+  - ENSG00000123191|30260
+  - ENSG00000123384|30770
+  - ENSG00000123405|30100
+  - ENSG00000123454|4079
+  - ENSG00000123892|30680
+  - ENSG00000124089|20015
+  - ENSG00000124257|30760
+  - ENSG00000124507|23130
+  - ENSG00000124508|30300
+  - ENSG00000124532|30610
+  - ENSG00000124641|30040
+  - ENSG00000124749|4080
+  - ENSG00000124875|30140
+  - ENSG00000125149|30040
+  - ENSG00000125703|30830
+  - ENSG00000125730|30860
+  - ENSG00000127324|30840
+  - ENSG00000127528|30120
+  - ENSG00000127824|30100
+  - ENSG00000128829|30110
+  - ENSG00000129173|30040
+  - ENSG00000129255|30830
+  - ENSG00000130173|30870
+  - ENSG00000130202|30710
+  - ENSG00000130203|30630
+  - ENSG00000130204|30640
+  - ENSG00000130300|30250
+  - ENSG00000130561|30660
+  - ENSG00000130561|30840
+  - ENSG00000130700|3063
+  - ENSG00000130779|30100
+  - ENSG00000131459|50
+  - ENSG00000131482|30700
+  - ENSG00000131482|30870
+  - ENSG00000131910|30610
+  - ENSG00000132004|30110
+  - ENSG00000132170|30760
+  - ENSG00000133135|30700
+  - ENSG00000133805|30750
+  - ENSG00000134013|50
+  - ENSG00000134853|30050
+  - ENSG00000135218|30110
+  - ENSG00000135414|20015
+  - ENSG00000135587|30070
+  - ENSG00000135636|30000
+  - ENSG00000135766|30030
+  - ENSG00000135776|30050
+  - ENSG00000135925|30000
+  - ENSG00000135953|30850
+  - ENSG00000136122|30270
+  - ENSG00000136542|30810
+  - ENSG00000136802|50
+  - ENSG00000136872|30700
+  - ENSG00000136888|30130
+  - ENSG00000137033|30210
+  - ENSG00000137198|30050
+  - ENSG00000137337|30020
+  - ENSG00000137343|30120
+  - ENSG00000138075|30690
+  - ENSG00000138075|30780
+  - ENSG00000138379|30700
+  - ENSG00000138760|30720
+  - ENSG00000139083|30050
+  - ENSG00000139567|30080
+  - ENSG00000139718|30100
+  - ENSG00000140505|30510
+  - ENSG00000140650|30730
+  - ENSG00000140675|30880
+  - ENSG00000140961|30610
+  - ENSG00000140968|30190
+  - ENSG00000141027|47
+  - ENSG00000141738|30700
+  - ENSG00000141977|30100
+  - ENSG00000142002|30830
+  - ENSG00000142082|30100
+  - ENSG00000142327|30100
+  - ENSG00000142494|30700
+  - ENSG00000142798|30610
+  - ENSG00000142961|30110
+  - ENSG00000143028|30640
+  - ENSG00000143257|30730
+  - ENSG00000143257|30840
+  - ENSG00000143365|30730
+  - ENSG00000143375|30730
+  - ENSG00000143627|30240
+  - ENSG00000143851|30100
+  - ENSG00000143924|23127
+  - ENSG00000143942|30240
+  - ENSG00000144152|20015
+  - ENSG00000144306|30750
+  - ENSG00000144481|30840
+  - ENSG00000144852|30840
+  - ENSG00000144908|30700
+  - ENSG00000145321|30890
+  - ENSG00000145386|23105
+  - ENSG00000145604|30040
+  - ENSG00000145777|30150
+  - ENSG00000145850|30690
+  - ENSG00000147454|30050
+  - ENSG00000147548|46
+  - ENSG00000147649|30070
+  - ENSG00000147799|30620
+  - ENSG00000148291|30610
+  - ENSG00000148296|30610
+  - ENSG00000148297|30610
+  - ENSG00000148300|30610
+  - ENSG00000148835|30610
+  - ENSG00000149131|30830
+  - ENSG00000149781|30120
+  - ENSG00000151414|30630
+  - ENSG00000151914|23121
+  - ENSG00000152242|30180
+  - ENSG00000152254|30740
+  - ENSG00000152382|30100
+  - ENSG00000153048|30750
+  - ENSG00000153066|30730
+  - ENSG00000154122|30750
+  - ENSG00000155158|30870
+  - ENSG00000155926|30090
+  - ENSG00000156140|50
+  - ENSG00000157992|30730
+  - ENSG00000158019|30870
+  - ENSG00000158125|30880
+  - ENSG00000158716|30710
+  - ENSG00000159069|30180
+  - ENSG00000159640|50
+  - ENSG00000160255|30120
+  - ENSG00000160325|30610
+  - ENSG00000160326|30610
+  - ENSG00000160593|30000
+  - ENSG00000160593|30140
+  - ENSG00000160813|30060
+  - ENSG00000160870|30260
+  - ENSG00000161091|30210
+  - ENSG00000161542|30880
+  - ENSG00000161905|30210
+  - ENSG00000161955|30860
+  - ENSG00000162032|20015
+  - ENSG00000162241|30700
+  - ENSG00000162368|30050
+  - ENSG00000162511|30090
+  - ENSG00000163050|30050
+  - ENSG00000163219|30130
+  - ENSG00000163295|30840
+  - ENSG00000163501|50
+  - ENSG00000163531|30100
+  - ENSG00000163694|30670
+  - ENSG00000163754|50
+  - ENSG00000163792|30880
+  - ENSG00000163867|20015
+  - ENSG00000163946|30100
+  - ENSG00000164062|30750
+  - ENSG00000164068|30240
+  - ENSG00000164181|30100
+  - ENSG00000164949|4080
+  - ENSG00000165288|23116
+  - ENSG00000165434|30750
+  - ENSG00000165572|23119
+  - ENSG00000165591|30100
+  - ENSG00000165702|30100
+  - ENSG00000166278|30600
+  - ENSG00000166509|50
+  - ENSG00000166592|102
+  - ENSG00000166819|30760
+  - ENSG00000166855|30700
+  - ENSG00000166925|30070
+  - ENSG00000167113|30760
+  - ENSG00000167165|30840
+  - ENSG00000167325|30040
+  - ENSG00000167363|30750
+  - ENSG00000167522|50
+  - ENSG00000167658|30040
+  - ENSG00000167674|30050
+  - ENSG00000167676|23127
+  - ENSG00000167700|30620
+  - ENSG00000168065|30880
+  - ENSG00000168071|30280
+  - ENSG00000168453|50
+  - ENSG00000168496|23117
+  - ENSG00000168612|30100
+  - ENSG00000169031|30670
+  - ENSG00000169231|20015
+  - ENSG00000169371|30300
+  - ENSG00000169992|30830
+  - ENSG00000170180|30260
+  - ENSG00000170214|30030
+  - ENSG00000170471|3064
+  - ENSG00000170927|30700
+  - ENSG00000171174|30830
+  - ENSG00000171295|30890
+  - ENSG00000171564|30770
+  - ENSG00000171587|3063
+  - ENSG00000171700|30220
+  - ENSG00000171766|30700
+  - ENSG00000171812|50
+  - ENSG00000171988|30100
+  - ENSG00000172057|30070
+  - ENSG00000172661|30050
+  - ENSG00000172663|30210
+  - ENSG00000172893|30890
+  - ENSG00000173064|30080
+  - ENSG00000173156|30730
+  - ENSG00000173250|48
+  - ENSG00000173535|30000
+  - ENSG00000173575|30180
+  - ENSG00000173889|23121
+  - ENSG00000173991|30140
+  - ENSG00000174032|30610
+  - ENSG00000174358|30700
+  - ENSG00000174576|50
+  - ENSG00000175318|50
+  - ENSG00000175426|48
+  - ENSG00000175575|30880
+  - ENSG00000175634|30050
+  - ENSG00000176170|30120
+  - ENSG00000176170|30290
+  - ENSG00000176225|30040
+  - ENSG00000176387|50
+  - ENSG00000176390|30110
+  - ENSG00000176928|20015
+  - ENSG00000176971|50
+  - ENSG00000177453|50
+  - ENSG00000177963|30100
+  - ENSG00000178026|30730
+  - ENSG00000178163|30880
+  - ENSG00000178607|30080
+  - ENSG00000178921|30750
+  - ENSG00000178997|50
+  - ENSG00000179218|30080
+  - ENSG00000179295|23125
+  - ENSG00000179846|30640
+  - ENSG00000180061|50
+  - ENSG00000180815|30750
+  - ENSG00000180871|30140
+  - ENSG00000181284|30830
+  - ENSG00000181444|30100
+  - ENSG00000181690|50
+  - ENSG00000181722|30840
+  - ENSG00000182512|30050
+  - ENSG00000183765|30090
+  - ENSG00000184009|50
+  - ENSG00000185038|30660
+  - ENSG00000185480|30770
+  - ENSG00000186951|30610
+  - ENSG00000187091|20015
+  - ENSG00000187098|30720
+  - ENSG00000187244|30640
+  - ENSG00000187266|30290
+  - ENSG00000187323|3062
+  - ENSG00000187535|30720
+  - ENSG00000187796|30710
+  - ENSG00000188487|30890
+  - ENSG00000188536|30040
+  - ENSG00000188536|30050
+  - ENSG00000188993|30100
+  - ENSG00000189050|30070
+  - ENSG00000189134|50
+  - ENSG00000196171|30270
+  - ENSG00000196218|30650
+  - ENSG00000196235|30070
+  - ENSG00000196616|30630
+  - ENSG00000196660|30650
+  - ENSG00000197249|30600
+  - ENSG00000197265|30050
+  - ENSG00000197616|102
+  - ENSG00000198198|30050
+  - ENSG00000198502|30190
+  - ENSG00000198535|30770
+  - ENSG00000198551|30100
+  - ENSG00000198569|30720
+  - ENSG00000198756|20015
+  - ENSG00000198793|30040
+  - ENSG00000198795|50
+  - ENSG00000203747|30860
+  - ENSG00000204006|50
+  - ENSG00000204290|30080
+  - ENSG00000204296|30150
+  - ENSG00000204301|30650
+  - ENSG00000204305|30120
+  - ENSG00000204424|30120
+  - ENSG00000204469|30130
+  - ENSG00000204520|50
+  - ENSG00000204542|30080
+  - ENSG00000204560|30180
+  - ENSG00000204580|30120
+  - ENSG00000204590|30120
+  - ENSG00000204614|30120
+  - ENSG00000204614|30300
+  - ENSG00000204711|30660
+  - ENSG00000204713|20015
+  - ENSG00000204842|30090
+  - ENSG00000205045|30110
+  - ENSG00000205544|30830
+  - ENSG00000205639|30090
+  - ENSG00000206013|30610
+  - ENSG00000206177|30050
+  - ENSG00000213398|30760
+  - ENSG00000213563|30620
+  - ENSG00000213654|30120
+  - ENSG00000213996|30690
+  - ENSG00000214706|30290
+  - ENSG00000217128|30830
+  - ENSG00000224389|30110
+  - ENSG00000228727|30120
+  - ENSG00000231852|30690
+  - ENSG00000240505|30090
+  - ENSG00000240505|30860
+  - ENSG00000241119|30840
+  - ENSG00000241839|30110
+  - ENSG00000242366|30840
+  - ENSG00000242515|30840
+  - ENSG00000244122|30840
+  - ENSG00000244474|30840
+  - ENSG00000248144|30770
+  - ENSG00000253767|30100
+  - ENSG00000254122|30100
+  - ENSG00000255974|30610
+  - ENSG00000261934|30100
+  - ENSG00000267534|30130
+  - ENSG00000269190|51
+  - ENSG00000269858|30020
+  - ENSG00000276045|30100
+  - ENSG00000278318|30640

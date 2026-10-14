@@ -324,6 +324,12 @@ def _pairs_per_mask(candidates, best, kw):
     return pl.concat([per_mask, rest]).unique(["gene_id", "phenotype"]).sort("gene_id", "phenotype")
 
 
+def _pairs_all(candidates):
+    """`sumstats.traits_per_gene: all`: every trait of a gene that passes the gene threshold
+    (a cap or other selection of the pairs goes through `sumstats.units_to_exclude`)."""
+    return candidates.select("gene_id", "phenotype", "Pvalue").sort("gene_id", "phenotype")
+
+
 def load_sumstats_table(config, anno_cols, sanity_check=False, extended=False):
     """The filtered per-variant training table, one trait per gene, with targets,
     weights and the calibration anchor. Returns ``(df, scales)``.
@@ -441,9 +447,14 @@ def load_sumstats_table(config, anno_cols, sanity_check=False, extended=False):
     pairs = candidates.sort("Pvalue", "phenotype").unique(
         subset=["gene_id"], keep="first", maintain_order=True
     )
-    per_mask = kw.get("traits_per_gene", "one") == "per_mask"
-    if per_mask:
+    traits_per_gene = kw.get("traits_per_gene", "one")
+    if traits_per_gene not in ("one", "per_mask", "all"):
+        raise ValueError(f"sumstats.traits_per_gene: {traits_per_gene!r} (one, per_mask or all)")
+    per_mask = traits_per_gene != "one"  # gene-trait units
+    if traits_per_gene == "per_mask":
         pairs = _pairs_per_mask(candidates, pairs, kw)
+    elif traits_per_gene == "all":
+        pairs = _pairs_all(candidates)
     df = df.join(pairs.select("gene_id", "phenotype"), on=["gene_id", "phenotype"], how="semi")
     if per_mask:
         # the training unit is the gene-trait pair: its own anchor, filters and gene-level

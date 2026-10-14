@@ -391,7 +391,7 @@ def score(config, out_dir, n_folds):
 
 def gene_key(df):
     """The column naming a gene in the annotation files: `gene_id`, or `base_gene` when the
-    training units are gene-trait pairs (traits_per_gene: per_mask; all units of a gene
+    training units are gene-trait pairs (traits_per_gene: per_mask or all; all units of a gene
     share its fold, `assign_gene_folds`)."""
     return "base_gene" if "base_gene" in df.columns else "gene_id"
 

@@ -2,7 +2,7 @@
 # Train the PerLoF ensemble: N cross-fitted runs of one config that differ only in their seed,
 # and the ensemble experiment whose score is their mean.
 #
-#   notebooks/sumstats_ensemble.sh EXP_DIR [N_SEEDS=8] [CONFIG=configs/genebass_sumstats.yaml]
+#   notebooks/sumstats_ensemble.sh EXP_DIR [N_SEEDS=4] [CONFIG=configs/genebass_sumstats.yaml]
 #
 # Writes EXP_DIR/seed<k>/config.yaml (the config with `repeat: rep<k>`, i.e. seed base_seed + k)
 # and submits one GPU job per seed (sumstats_crossfit_packed.sbatch: 6 models, then --score).
@@ -18,7 +18,7 @@
 set -euo pipefail
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 EXP_DIR=${1:?give the experiment dir}
-N=${2:-8}
+N=${2:-4}
 CONFIG=${3:-$REPO/configs/genebass_sumstats.yaml}
 if [[ -z "${PYTHON:-}" ]]; then
     PYTHON=python
