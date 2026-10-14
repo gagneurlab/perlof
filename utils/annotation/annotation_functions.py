@@ -713,6 +713,25 @@ def process_vep(
                 for cons in UTR_CONSEQUENCES
             ]
         )
+        # # To keep all consequences: works independent of VEP version (UTR consequences differ btw vep113 and vep115)
+        # # Keyed on (id, gene), not on a row index: 
+        # # annos is a lazy query whose row order is not stable between evaluations (unique(), joins)
+        # # -> row index from the collect() below pointed to other variants when
+        # # the final query ran, and the dummies landed on the wrong rows.
+        # dummies = (
+        #     annos.select("id", "gene", "five_prime_utr_variant_consequence")
+        #     .with_columns(pl.col("five_prime_utr_variant_consequence").str.split("&"))
+        #     .explode("five_prime_utr_variant_consequence")
+        #     .filter(
+        #         pl.col("five_prime_utr_variant_consequence").is_not_null()
+        #         & (pl.col("five_prime_utr_variant_consequence") != "")
+        #     )
+        #     .collect()
+        #     .to_dummies(columns="five_prime_utr_variant_consequence")
+        #     .group_by(["id", "gene"])
+        #     .max()
+        # )
+        # annos = annos.join(dummies.lazy(), on=["id", "gene"], how="left", validate="1:1")
 
     # ── Variant length / indel flags ──────────────────────────────────────
     logger.info("Computing variant lengths and indel flags")

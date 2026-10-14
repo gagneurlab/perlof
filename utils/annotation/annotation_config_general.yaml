@@ -49,7 +49,7 @@ vep:
   conda_env: /opt/conda/envs/vep_v113
 
 # tabix used by step2_alphagenome_avi
-tabix_bin: /opt/conda/envs/vep_v113/bin/tabix
+tabix_bin: /opt/conda/envs/vep_v113/bin/tabix #/opt/conda/envs/vep-v115/bin/tabix #${PERLOF_DATA}/raw/cadd/v1.7/GRCh38/whole_genome_SNVs.parquet #
 
 # GPN-Star models read by step2_gpn_star from <gpn_star_dir>/<model>/*.parquet
 gpn_star_models:
@@ -75,7 +75,7 @@ input_files:
   phastcons470_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/phastcons470/hg38.phastCons470way.bw
   promoter_ai_file: ${PERLOF_DATA}/raw/promoter_ai/promoterAI_tss500.parquet
   abexp_dir: ${PERLOF_DATA}/public_webshare/public/abexp/hg38/chrom=
-  cadd_file: ${PERLOF_DATA}/raw/cadd/v1.7/GRCh38/whole_genome_SNVs.parquet
+  cadd_file:  ${PERLOF_DATA}/raw/cadd/v1.6/GRCh38/whole_genome_SNVs.parquet  #${PERLOF_DATA}/raw/cadd/v1.7/GRCh38/whole_genome_SNVs.parquet #
   pai3_file: ${PERLOF_DATA}/databases/PrimateAI-3D/primate_ai_3d_scores.parquet
   loftee2_file: ${PERLOF_DATA}/raw/loftee2/loftee2_scores.tsv
   # NMDetective stop-gain predictions (hg38), output column -> BED from
