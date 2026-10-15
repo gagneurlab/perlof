@@ -66,26 +66,21 @@ from paper_style import (
     ONE_AND_HALF_COLUMN_MM,
     PERLOF,
     PERLOF_COLOR,
-    PERLOF_PLUS,
     SCORE_COLORS,
     SINGLE_COLUMN_MM,
     mm,
     theme_paper,
 )
 
-OPEN_SYMBOL_FILL = "#FFFFFF"  # PerLoF+ is drawn as an open symbol
-
-
 AM_PLUS_LOFTEE = "am_plus_loftee"  # the baseline: 1 for LOFTEE HC, AlphaMissense for missense, 0 otherwise
 
 
 def _with_fill(df, score_col="annotation"):
-    """`fill`: the score's color; white for PerLoF+ (open symbol); the AlphaMissense color for
-    AlphaMissense + LOFTEE, whose outline keeps the LOFTEE color (it has none of its own in
-    configs/benchmarks.yaml, and would look like LOFTEE HC)."""
+    """`fill`: the score's color; the AlphaMissense color for AlphaMissense + LOFTEE, whose
+    outline keeps the LOFTEE color (it has none of its own in configs/benchmarks.yaml, and would
+    look like LOFTEE HC)."""
     return df.with_columns(
-        fill=pl.when(pl.col(score_col) == PERLOF_PLUS).then(pl.lit(OPEN_SYMBOL_FILL))
-        .when(pl.col(score_col) == AM_PLUS_LOFTEE).then(pl.lit(SCORE_COLORS["am_pathogenicity"]))
+        fill=pl.when(pl.col(score_col) == AM_PLUS_LOFTEE).then(pl.lit(SCORE_COLORS["am_pathogenicity"]))
         .otherwise(pl.col("color"))
     )
 
@@ -192,9 +187,9 @@ VARIANCE_BASELINES = ["loftee_hc", AM_PLUS_LOFTEE]
 
 
 def variance_rows(variance, n_other=6):
-    """The scores of the main panel: PerLoF, PerLoF+, the baselines, and the `n_other` other
-    scores with the largest share in any stratum."""
-    fixed = [PERLOF, PERLOF_PLUS, *VARIANCE_BASELINES]
+    """The scores of the main panel: PerLoF, the baselines, and the `n_other` other scores with
+    the largest share in any stratum."""
+    fixed = [PERLOF, *VARIANCE_BASELINES]
     best_others = (
         variance.filter(~pl.col("annotation").is_in(fixed))
         .group_by("annotation")
@@ -209,14 +204,14 @@ def variance_rows(variance, n_other=6):
 def panel_1c(variance, rows=None, variant_set=None, ncol=None, figure_size=mm(ONE_AND_HALF_COLUMN_MM, 70)):
     """Share of the detectable variance of singleton effects each score captures within gene-trait
     pairs, per stratum of `variance` (stratum, annotation, label, color, share, share_low,
-    share_high, V_detect, n_units). `rows`: the scores shown (default: `variance_rows`). PerLoF,
-    PerLoF+ and the baselines are on top, above a line, the other scores below it; each group is
+    share_high, V_detect, n_units). `rows`: the scores shown (default: `variance_rows`). PerLoF
+    and the baselines are on top, above a line, the other scores below it; each group is
     sorted by its coding value, in the same order in every facet. `variant_set`: the variants the
     table is of (e.g. "SNVs"), named in the axis title. `ncol`: facets per row (default: all)."""
     rows = variance_rows(variance) if rows is None else rows
     shown = variance.filter(pl.col("annotation").is_in(rows))
     order_stratum = "coding" if "coding" in shown["stratum"].unique().to_list() else shown["stratum"][0]
-    is_reference = pl.col("annotation").is_in([PERLOF, PERLOF_PLUS, *VARIANCE_BASELINES])
+    is_reference = pl.col("annotation").is_in([PERLOF, *VARIANCE_BASELINES])
     # bottom to top: the other scores, then PerLoF and the baselines
     ordered = shown.filter(pl.col("stratum") == order_stratum).sort(is_reference, "share")
     label_order = [*[lab for lab in shown["label"].unique().sort().to_list() if lab not in ordered["label"].to_list()], *ordered["label"].to_list()]
@@ -309,23 +304,17 @@ def panel_2a(benchmark_means, xlab="ClinVar coding (pLoF, missense, synonymous),
     """One point per score: ClinVar coding mean per-gene AUROC (x) vs. ProteinGym mean Spearman ρ
     (y) with both CIs, from `benchmark_means` (annotation, label, color, missense_only,
     clinvar_auroc, clinvar_low, clinvar_high, proteingym_rho, proteingym_low, proteingym_high).
-    PerLoF+ is an open symbol and shares PerLoF's label, which is set off from the two markers with
-    a leader line. `xlab`: the ClinVar stratum, for the
-    same scatter on another one."""
+    PerLoF's label is set off from its marker with a leader line. `xlab`: the ClinVar stratum, for
+    the same scatter on another one."""
     benchmark_means = _with_fill(benchmark_means)
-    has_plus = PERLOF_PLUS in benchmark_means["annotation"].to_list()
-    labels = benchmark_means.filter(pl.col("annotation") != PERLOF_PLUS).with_columns(
-        label=pl.when((pl.col("annotation") == PERLOF) & pl.lit(has_plus))
-        .then(pl.format("{} / {}", pl.col("label"), pl.lit(benchmark_means.filter(pl.col("annotation") == PERLOF_PLUS)["label"].first())))
-        .otherwise(pl.col("label"))
-    )
+    labels = benchmark_means
     auroc_range = benchmark_means["clinvar_high"].max() - benchmark_means["clinvar_low"].min()
     labels = labels.with_columns(
         label_left=pl.col("clinvar_auroc") > benchmark_means["clinvar_low"].min() + auroc_range / 2
     ).with_columns(
         label_x=pl.when("label_left").then(pl.col("clinvar_low") - 0.035 * auroc_range).otherwise(pl.col("clinvar_high") + 0.035 * auroc_range)
     )
-    # the PerLoF label: further left and up, with a leader line to its markers
+    # the PerLoF label: further left and up, with a leader line to its marker
     rho_range = benchmark_means["proteingym_high"].max() - benchmark_means["proteingym_low"].min()
     perlof_label = labels.filter(pl.col("annotation") == PERLOF).with_columns(
         label_x=pl.col("clinvar_auroc") - 0.07 * auroc_range, label_y=pl.col("proteingym_rho") + 0.11 * rho_range
@@ -335,8 +324,7 @@ def panel_2a(benchmark_means, xlab="ClinVar coding (pLoF, missense, synonymous),
         ggplot(benchmark_means, aes("clinvar_auroc", "proteingym_rho"))
         + geom_linerange(aes(ymin="proteingym_low", ymax="proteingym_high"), color="#B3B3B3", size=0.3)
         + geom_segment(aes(x="clinvar_low", xend="clinvar_high", yend="proteingym_rho"), color="#B3B3B3", size=0.3)
-        # PerLoF+ last, on top of PerLoF
-        + geom_point(aes(color="color", fill="fill"), data=benchmark_means.sort(pl.col("annotation") == PERLOF_PLUS), size=1.6, stroke=0.4)
+        + geom_point(aes(color="color", fill="fill"), size=1.6, stroke=0.4)
         # labels towards the middle of the x axis, where there is room; overlapping ones are moved apart vertically
         + geom_text(aes(x="label_x", label="label"), data=labels.filter("label_left"), size=5.5, ha="right", adjust_text=LABEL_SPREAD)
         + geom_text(aes(x="label_x", label="label"), data=labels.filter(~pl.col("label_left")), size=5.5, ha="left", adjust_text=LABEL_SPREAD)
@@ -475,7 +463,7 @@ def panel_2d(auroc, figure_size=mm(SINGLE_COLUMN_MM, 70)):
 
 # ── Fig 2e: structured vs. unstructured protein regions ───────────────────
 
-STRUCTURE_ROWS = [PERLOF, PERLOF_PLUS, "am_pathogenicity", "cpt1_llr", "esmc_llr", "alphagenome_avi", "cadd_raw"]
+STRUCTURE_ROWS = [PERLOF, "am_pathogenicity", "cpt1_llr", "esmc_llr", "alphagenome_avi", "cadd_raw"]
 REGION_OFFSET = 0.14  # the two regions of a score are drawn this far above and below its row
 
 
@@ -522,7 +510,7 @@ def panel_score_points(summary, xlab, ref=None, facet_col=None, facet_titles=Non
                        figure_size=mm(SINGLE_COLUMN_MM, 80)):
     """One row per score with its value and CI: `summary` (annotation, label, color, mean, ci_low,
     ci_high, and `facet_col` if given). Scores are sorted by their value in the first facet, in the
-    same order in every facet; PerLoF+ is an open symbol. `ref`: a dashed reference line."""
+    same order in every facet. `ref`: a dashed reference line."""
     summary = summary.with_columns(facet_value=pl.lit("") if facet_col is None else pl.col(facet_col))
     summary = _with_fill(_facet_enum(summary, "facet_value", facet_titles))
     first = summary.filter(pl.col("facet") == summary["facet"].cat.get_categories()[0]).sort("mean")["label"].to_list()
@@ -545,7 +533,7 @@ def panel_score_points(summary, xlab, ref=None, facet_col=None, facet_titles=Non
     return plot
 
 
-# ── S1: calibration of both models ────────────────────────────────────────
+# ── S1: calibration per model ────────────────────────────────────────────
 
 S1_CLASS_ORDER = ["All", "Missense / inframe", "LOFTEE HC", "Synonymous"]
 
@@ -554,7 +542,7 @@ def panels_s1(calibration_variants, trait_type, min_genes, min_variants, figure_
     """One calibration row (four class facets, `_calibration_panel` in the "facets" layout) per
     model of `calibration_variants` (as for `panel_1b`, with `model`), titled "<model>,
     <trait_type>"; PerLoF first. Returns {model: plot}."""
-    models = calibration_variants["model"].unique().sort().to_list()  # "PerLoF" sorts before "PerLoF+"
+    models = calibration_variants["model"].unique().sort().to_list()
     return {
         model: _calibration_panel(
             calibration_variants.filter(pl.col("model") == model), min_genes, min_variants, figure_size, "facets", S1_CLASS_ORDER
