@@ -51,3 +51,7 @@ utils/annotation/nmdetective/*.bed.gz
 # --- data bundles for local analyses (benchmarks/drugtarget/export_bundle.py) --
 /export/
 *.tsv
+# --- drug-target analysis: local bundle + downloaded data ---------------------
+benchmarks/export/
+benchmarks/drugtarget/data/
+benchmarks/drugtarget/.venv/
