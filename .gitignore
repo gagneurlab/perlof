@@ -9,7 +9,8 @@
 *.sample
 *.npy
 *.npz
-
+*.out
+*.err
 # --- training outputs -------------------------------------------------------
 *.ckpt
 wandb/
@@ -40,3 +41,13 @@ site/
 .vscode/
 .idea/
 .DS_Store
+
+# --- NMDetective predictions (downloaded, ~150 MB) --------------------------
+utils/annotation/nmdetective/*.bed.gz
+*.pdf
+*.png
+*.svg
+
+# --- data bundles for local analyses (benchmarks/drugtarget/export_bundle.py) --
+/export/
+*.tsv
