@@ -40,3 +40,8 @@ site/
 .vscode/
 .idea/
 .DS_Store
+
+# --- drug-target analysis: local bundle + downloaded data ---------------------
+benchmarks/export/
+benchmarks/drugtarget/data/
+benchmarks/drugtarget/.venv/
