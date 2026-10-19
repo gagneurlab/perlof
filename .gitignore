@@ -55,3 +55,6 @@ utils/annotation/nmdetective/*.bed.gz
 benchmarks/export/
 benchmarks/drugtarget/data/
 benchmarks/drugtarget/.venv/
+# --- PerLoF atlas figure: tables exported from the cluster -------------------------
+benchmarks/perlof_atlas/export/
+Claude outputs/*

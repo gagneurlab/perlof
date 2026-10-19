@@ -6,10 +6,12 @@ Colors and labels of the scores are those of configs/benchmarks.yaml, unchanged.
 """
 
 import copy
+import os
 import re
 from pathlib import Path
 
 import matplotlib as mpl
+import polars as pl
 import yaml
 from matplotlib import font_manager
 from plotnine import element_blank, element_line, element_rect, element_text, ggplot, labs, theme, theme_void
@@ -35,13 +37,21 @@ FONT_FAMILIES = ["Arial", "Helvetica", "DejaVu Sans"]
 _installed_fonts = {font.name for font in font_manager.fontManager.ttflist}
 FONT_FAMILY = next(family for family in FONT_FAMILIES if family in _installed_fonts)
 
-PERLOF = "p29_permask_balanced_hcz3_ens4"  # the one PerLoF model (PerLoF+ is dropped)
+PERLOF = "p29_permask_balanced_hcz3_ens4"  # the one PERLoF model (PERLoF+ is dropped)
 
 _variant_scores = yaml.safe_load((REPO / "configs" / "benchmarks.yaml").read_text())["variant_scores"]
 # score (column name) -> color / label, as in configs/benchmarks.yaml
 SCORE_COLORS = {score: settings["color"] for scores in _variant_scores.values() for score, settings in scores.items()}
 SCORE_LABELS = {score: settings["label"] for scores in _variant_scores.values() for score, settings in scores.items()}
 PERLOF_COLOR = SCORE_COLORS[PERLOF]
+PERLOF_LABEL = SCORE_LABELS[PERLOF]  # "PERLoF": how every figure writes the model's name
+
+
+def relabel(frame):
+    """`frame` with "PerLoF" written as PERLOF_LABEL in every string column: the tables exported before the
+    model was renamed in the figures (and their data keys, such as the LOFTEE x PerLoF cell names) carry the
+    old spelling. Apply it to every table a plotting notebook reads."""
+    return frame.with_columns(pl.col(pl.String).str.replace_all("PerLoF", PERLOF_LABEL, literal=True))
 
 # variant classes of the calibration panels, as in the calibration notebooks
 CLASS_COLORS = {"Missense / inframe": "#0072B2", "Synonymous": "#999999", "LOFTEE HC": "#D55E00", "All": "#000000"}
@@ -121,6 +131,9 @@ def assemble_figure(name, placements, width_mm, height_mm):
     For figures whose panels differ in size or are compositions themselves: plotnine.composition
     (0.15) aligns the axis titles of all plots of a figure with each other, which pulls such panels
     apart. The panels stay vector graphics; the png is rendered from the svg at 300 dpi."""
+    # cairosvg loads the cairo library at import; on macOS, Homebrew's lib dir is not searched by default
+    if Path("/opt/homebrew/lib").is_dir():
+        os.environ.setdefault("DYLD_FALLBACK_LIBRARY_PATH", "/opt/homebrew/lib")
     import cairosvg
 
     parts = []

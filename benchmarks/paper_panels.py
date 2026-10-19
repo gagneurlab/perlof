@@ -61,6 +61,7 @@ from calibration_plots import (
     coarse_bin_calibration_plot,
 )
 from paper_style import (
+    relabel,
     CLASS_COLORS,
     DOUBLE_COLUMN_MM,
     ONE_AND_HALF_COLUMN_MM,
@@ -89,7 +90,7 @@ def _with_fill(df, score_col="annotation"):
 
 
 ALL_CLASS = "All"
-CALIBRATION_SCORE_RANGE = (-0.1, 1.4)  # x axis of both calibration panels: PerLoF scores reach 1.38
+CALIBRATION_SCORE_RANGE = (-0.1, 1.4)  # x axis of both calibration panels: PERLoF scores reach 1.38
 FADED_CLASS_WEIGHT = 0.45  # share of its own color a class other than "All" keeps in the overlay layout
 
 
@@ -170,7 +171,7 @@ def _calibration_panel(calibration_variants, min_genes, min_variants, figure_siz
 
 
 def panel_1b(calibration_variants, min_genes=25, min_variants=50, figure_size=mm(SINGLE_COLUMN_MM, 75), layout="2x2"):
-    """Calibration on held-out genes, quantitative traits, AC > 1: observed effect by PerLoF score
+    """Calibration on held-out genes, quantitative traits, AC > 1: observed effect by PERLoF score
     in four bins per variant class, over the histogram of the scores (`_calibration_panel`)."""
     return _calibration_panel(calibration_variants, min_genes, min_variants, figure_size, layout)
 
@@ -187,7 +188,7 @@ VARIANCE_BASELINES = ["loftee_hc", AM_PLUS_LOFTEE]
 
 
 def variance_rows(variance, n_other=6):
-    """The scores of the main panel: PerLoF, the baselines, and the `n_other` other scores with
+    """The scores of the main panel: PERLoF, the baselines, and the `n_other` other scores with
     the largest share in any stratum."""
     fixed = [PERLOF, *VARIANCE_BASELINES]
     best_others = (
@@ -204,15 +205,16 @@ def variance_rows(variance, n_other=6):
 def panel_1c(variance, rows=None, variant_set=None, ncol=None, figure_size=mm(ONE_AND_HALF_COLUMN_MM, 70)):
     """Share of the detectable variance of singleton effects each score captures within gene-trait
     pairs, per stratum of `variance` (stratum, annotation, label, color, share, share_low,
-    share_high, V_detect, n_units). `rows`: the scores shown (default: `variance_rows`). PerLoF
+    share_high, V_detect, n_units). `rows`: the scores shown (default: `variance_rows`). PERLoF
     and the baselines are on top, above a line, the other scores below it; each group is
     sorted by its coding value, in the same order in every facet. `variant_set`: the variants the
     table is of (e.g. "SNVs"), named in the axis title. `ncol`: facets per row (default: all)."""
+    variance = relabel(variance)  # tables exported before the renaming say "PerLoF"
     rows = variance_rows(variance) if rows is None else rows
     shown = variance.filter(pl.col("annotation").is_in(rows))
     order_stratum = "coding" if "coding" in shown["stratum"].unique().to_list() else shown["stratum"][0]
     is_reference = pl.col("annotation").is_in([PERLOF, *VARIANCE_BASELINES])
-    # bottom to top: the other scores, then PerLoF and the baselines
+    # bottom to top: the other scores, then PERLoF and the baselines
     ordered = shown.filter(pl.col("stratum") == order_stratum).sort(is_reference, "share")
     label_order = [*[lab for lab in shown["label"].unique().sort().to_list() if lab not in ordered["label"].to_list()], *ordered["label"].to_list()]
     n_below_line = len(label_order) - ordered.filter(is_reference).height
@@ -246,26 +248,26 @@ def panel_1c(variance, rows=None, variant_set=None, ncol=None, figure_size=mm(ON
     )
 
 
-# ── Fig 1d: PerLoF refines LOFTEE ─────────────────────────────────────────
+# ── Fig 1d: PERLoF refines LOFTEE ─────────────────────────────────────────
 
 LOFTEE_CELL_LABELS = {
-    "HC, kept HC": "LOFTEE HC, PerLoF high",
-    "HC, demoted": "LOFTEE HC, PerLoF low",
-    "LC, rescued": "LOFTEE LC, PerLoF high",
-    "LC, kept LC": "LOFTEE LC, PerLoF low",
+    "HC, kept HC": "LOFTEE HC, PERLoF high",
+    "HC, demoted": "LOFTEE HC, PERLoF low",
+    "LC, rescued": "LOFTEE LC, PERLoF high",
+    "LC, kept LC": "LOFTEE LC, PERLoF low",
 }
 LOFTEE_OUTCOME_LABELS = {"effect": "Observed effect,\nβ̂ / β₁ (AC > 1)", "clinvar": "ClinVar\nfraction P/LP"}
 
 
-DISCORDANT_CELLS = ["HC, demoted", "LC, rescued"]  # PerLoF and LOFTEE disagree
+DISCORDANT_CELLS = ["HC, demoted", "LC, rescued"]  # PERLoF and LOFTEE disagree
 LC_BAND_COLOR = "#F0F0F0"  # background of the LOFTEE LC rows
 
 
 def panel_1d(cell_outcomes, figure_size=mm(SINGLE_COLUMN_MM, 55)):
-    """Observed effect and ClinVar fraction P/LP of the four cells of LOFTEE HC/LC x PerLoF
+    """Observed effect and ClinVar fraction P/LP of the four cells of LOFTEE HC/LC x PERLoF
     high/low: `cell_outcomes` (cell [key of LOFTEE_CELL_LABELS], outcome [effect, clinvar], value,
-    lo, hi, n_variants). The LOFTEE LC rows have a grey background, the two cells where PerLoF
-    disagrees with LOFTEE are in the PerLoF color, and the effect facet has a dashed line at 1."""
+    lo, hi, n_variants). The LOFTEE LC rows have a grey background, the two cells where PERLoF
+    disagrees with LOFTEE are in the PERLoF color, and the effect facet has a dashed line at 1."""
     outcomes = list(LOFTEE_OUTCOME_LABELS.values())
     cell_outcomes = cell_outcomes.with_columns(
         color=pl.when(pl.col("cell").cast(pl.String).is_in(DISCORDANT_CELLS)).then(pl.lit(PERLOF_COLOR)).otherwise(pl.lit("#000000")),
@@ -304,17 +306,18 @@ def panel_2a(benchmark_means, xlab="ClinVar coding (pLoF, missense, synonymous),
     """One point per score: ClinVar coding mean per-gene AUROC (x) vs. ProteinGym mean Spearman ρ
     (y) with both CIs, from `benchmark_means` (annotation, label, color, missense_only,
     clinvar_auroc, clinvar_low, clinvar_high, proteingym_rho, proteingym_low, proteingym_high).
-    PerLoF's label is set off from its marker with a leader line. `xlab`: the ClinVar stratum, for
+    PERLoF's label is set off from its marker with a leader line. `xlab`: the ClinVar stratum, for
     the same scatter on another one."""
+    benchmark_means = relabel(benchmark_means)  # tables exported before the renaming say "PerLoF"
     benchmark_means = _with_fill(benchmark_means)
     labels = benchmark_means
     auroc_range = benchmark_means["clinvar_high"].max() - benchmark_means["clinvar_low"].min()
+    if "label_left" not in labels.columns:  # the side of each label; a given label_left column overrides it
+        labels = labels.with_columns(label_left=pl.col("clinvar_auroc") > benchmark_means["clinvar_low"].min() + auroc_range / 2)
     labels = labels.with_columns(
-        label_left=pl.col("clinvar_auroc") > benchmark_means["clinvar_low"].min() + auroc_range / 2
-    ).with_columns(
         label_x=pl.when("label_left").then(pl.col("clinvar_low") - 0.035 * auroc_range).otherwise(pl.col("clinvar_high") + 0.035 * auroc_range)
     )
-    # the PerLoF label: further left and up, with a leader line to its marker
+    # the PERLoF label: further left and up, with a leader line to its marker
     rho_range = benchmark_means["proteingym_high"].max() - benchmark_means["proteingym_low"].min()
     perlof_label = labels.filter(pl.col("annotation") == PERLOF).with_columns(
         label_x=pl.col("clinvar_auroc") - 0.07 * auroc_range, label_y=pl.col("proteingym_rho") + 0.11 * rho_range
@@ -354,7 +357,7 @@ PI_SCORE_RANGE = (-0.1, 1.25)
 
 
 def _brca_histogram(variants, show_bin_edges, figure_size):
-    """Histogram (log₁₀(n + 1)) of the PerLoF scores of `variants` (score, series), LOFTEE HC and the
+    """Histogram (log₁₀(n + 1)) of the PERLoF scores of `variants` (score, series), LOFTEE HC and the
     other variants on top of each other."""
     histogram = (
         variants.with_columns(histogram_bin=(pl.col("score") / BRCA_HISTOGRAM_BIN_WIDTH).floor())
@@ -376,14 +379,14 @@ def _brca_histogram(variants, show_bin_edges, figure_size):
         + geom_rect(aes(xmin="xmin", xmax="xmax", ymin=0, ymax="log_count", fill="series"), alpha=0.6)
         + scale_fill_manual(values=BRCA_SERIES_COLORS, name="")
         + coord_cartesian(xlim=PI_SCORE_RANGE)
-        + labs(x="PerLoF score", y=COUNT_AXIS_TITLE)
+        + labs(x="PERLoF score", y=COUNT_AXIS_TITLE)
         + theme_paper(figure_size=(figure_size[0], figure_size[1] * 0.3), legend_position="bottom", legend_title=element_blank(),
                       axis_title_y=element_text(size=6), plot_margin_top=0, legend_key_size=6)
     )
 
 
 def panel_2c(fraction_by_bin, variants, show_bin_edges=True, figure_size=mm(SINGLE_COLUMN_MM, 75)):
-    """Fraction of pathogenic BRCA1/2 variants π by PerLoF score bin over the histogram of the
+    """Fraction of pathogenic BRCA1/2 variants π by PERLoF score bin over the histogram of the
     scores, in the layout of the calibration panels (a composition): `fraction_by_bin` (score, pi,
     lo, hi, sparse [drawn open, faded and not connected]) and `variants` (score, series [key of
     BRCA_SERIES_COLORS]). `show_bin_edges`: dotted lines at the four coarse bins."""
@@ -433,6 +436,7 @@ def panel_2d(auroc, figure_size=mm(SINGLE_COLUMN_MM, 70)):
     (stratum, score, label, color, value, ci_low, ci_high, n_pos, n_neg, mark [text next to the
     row, or null]); strata in their order in the table, scores sorted by their value in the first.
     A score can be missing from a stratum (e.g. LOFTEE HC among missense variants)."""
+    auroc = relabel(auroc)  # tables exported before the renaming say "PerLoF"
     strata = auroc["stratum"].unique(maintain_order=True).to_list()
     label_order = auroc.filter(pl.col("stratum") == strata[0]).sort("value")["label"].to_list()
     label_order = [*[lab for lab in auroc["label"].unique().sort().to_list() if lab not in label_order], *label_order]
@@ -473,6 +477,7 @@ def panel_2e(plddt_means, rows=STRUCTURE_ROWS, figure_size=mm(DOUBLE_COLUMN_MM, 
     `plddt_means` (benchmark [facet title], annotation, label, color, inside_mean, inside_ci_low,
     inside_ci_high, outside_mean, outside_ci_low, outside_ci_high). `rows`: the scores shown, sorted
     by their value outside structured regions in the first facet."""
+    plddt_means = relabel(plddt_means)  # tables exported before the renaming say "PerLoF"
     df = _facet_enum(plddt_means.filter(pl.col("annotation").is_in(rows)), "benchmark")
     first = df.filter(pl.col("facet") == df["facet"].cat.get_categories()[0]).sort("outside_mean")["label"].to_list()
     label_order = [*[lab for lab in df["label"].unique().sort().to_list() if lab not in first], *first]
@@ -511,6 +516,7 @@ def panel_score_points(summary, xlab, ref=None, facet_col=None, facet_titles=Non
     """One row per score with its value and CI: `summary` (annotation, label, color, mean, ci_low,
     ci_high, and `facet_col` if given). Scores are sorted by their value in the first facet, in the
     same order in every facet. `ref`: a dashed reference line."""
+    summary = relabel(summary)  # tables exported before the renaming say "PerLoF"
     summary = summary.with_columns(facet_value=pl.lit("") if facet_col is None else pl.col(facet_col))
     summary = _with_fill(_facet_enum(summary, "facet_value", facet_titles))
     first = summary.filter(pl.col("facet") == summary["facet"].cat.get_categories()[0]).sort("mean")["label"].to_list()
@@ -541,7 +547,7 @@ S1_CLASS_ORDER = ["All", "Missense / inframe", "LOFTEE HC", "Synonymous"]
 def panels_s1(calibration_variants, trait_type, min_genes, min_variants, figure_size=mm(DOUBLE_COLUMN_MM, 90)):
     """One calibration row (four class facets, `_calibration_panel` in the "facets" layout) per
     model of `calibration_variants` (as for `panel_1b`, with `model`), titled "<model>,
-    <trait_type>"; PerLoF first. Returns {model: plot}."""
+    <trait_type>"; PERLoF first. Returns {model: plot}."""
     models = calibration_variants["model"].unique().sort().to_list()
     return {
         model: _calibration_panel(
@@ -556,7 +562,7 @@ def panels_s1(calibration_variants, trait_type, min_genes, min_variants, figure_
 
 
 def panel_s2a(gene_slopes, slope_summary, figure_size=mm(SINGLE_COLUMN_MM, 80)):
-    """Per gene, the effect implied for a PerLoF score of 1 (γ, with its standard error) against the
+    """Per gene, the effect implied for a PERLoF score of 1 (γ, with its standard error) against the
     gene's pLoF effect β₁: `gene_slopes` (beta1, gamma, gamma_se). `slope_summary` (one row: mu,
     mu_lo, mu_hi, tau, tau_lo, tau_hi, n_genes): the mean slope μ (solid) and μ ± τ (dotted), next to
     the identity (dashed)."""
@@ -581,7 +587,7 @@ def panel_s2a(gene_slopes, slope_summary, figure_size=mm(SINGLE_COLUMN_MM, 80)):
         + scale_linetype_identity(guide=None)
         + annotate("text", x=-limit * 0.95, y=limit * 0.95, label=text, ha="left", va="top", size=5.5)
         + coord_cartesian(xlim=(-limit, limit), ylim=(-limit, limit))
-        + labs(x="Gene pLoF effect, β₁ (trait SD)", y="Effect at PerLoF score 1, γ (trait SD)")
+        + labs(x="Gene pLoF effect, β₁ (trait SD)", y="Effect at PERLoF score 1, γ (trait SD)")
         + theme_paper(figure_size=figure_size)
     )
 
@@ -629,12 +635,12 @@ def panel_s2c(ratio_by_pval_corrected, figure_size=mm(DOUBLE_COLUMN_MM, 62)):
     )
 
 
-# ── S3: where PerLoF and LOFTEE disagree ──────────────────────────────────
+# ── S3: where PERLoF and LOFTEE disagree ──────────────────────────────────
 
 DISCORDANT_COLORS = {"LC, rescued": "#0072B2", "HC, demoted": "#D55E00"}
 DISCORDANT_LABELS = {
-    "LC, rescued": "LOFTEE LC, PerLoF high vs. LOFTEE LC, PerLoF low",
-    "HC, demoted": "LOFTEE HC, PerLoF low vs. LOFTEE HC, PerLoF high",
+    "LC, rescued": "LOFTEE LC, PERLoF high vs. LOFTEE LC, PERLoF low",
+    "HC, demoted": "LOFTEE HC, PERLoF low vs. LOFTEE HC, PERLoF high",
 }
 
 
@@ -646,7 +652,7 @@ def _loftee_cells(df):
 
 
 def panel_s3a(cell_composition, figure_size=mm(DOUBLE_COLUMN_MM, 55)):
-    """Share of the variants of each LOFTEE x PerLoF cell with each consequence or annotation:
+    """Share of the variants of each LOFTEE x PERLoF cell with each consequence or annotation:
     `cell_composition` (cell, feature, share, n_variants), features in their order."""
     features = cell_composition["feature"].unique(maintain_order=True).to_list()
     cell_label = {
@@ -735,7 +741,7 @@ def panel_s3c(feature_effects, figure_size=mm(SINGLE_COLUMN_MM, 125)):
 
 
 def panel_s3d(splice_score_bins, figure_size=mm(SINGLE_COLUMN_MM, 65)):
-    """Observed effect of LOFTEE HC splice-site variants by PerLoF score quintile:
+    """Observed effect of LOFTEE HC splice-site variants by PERLoF score quintile:
     `splice_score_bins` (score, ratio, lo, hi)."""
     return (
         ggplot(splice_score_bins.sort("score"), aes("score", "ratio"))
@@ -744,7 +750,7 @@ def panel_s3d(splice_score_bins, figure_size=mm(SINGLE_COLUMN_MM, 65)):
         + geom_linerange(aes(ymin="lo", ymax="hi"), size=0.4, color=PERLOF_COLOR)
         + geom_line(size=0.5, color=PERLOF_COLOR)
         + geom_point(size=1.3, color=PERLOF_COLOR)
-        + labs(x="PerLoF score (quintile mean)", y="Observed effect, β̂ / β₁")
+        + labs(x="PERLoF score (quintile mean)", y="Observed effect, β̂ / β₁")
         + theme_paper(figure_size=figure_size)
     )
 
@@ -753,10 +759,11 @@ CALLED_COLORS = {"HC": CLASS_COLORS["LOFTEE HC"], "LC": CLASS_COLORS["Missense /
 
 
 def panel_s3e(cutoff_sweep, figure_size=mm(SINGLE_COLUMN_MM, 75)):
-    """Observed effect of the LoF variants PerLoF calls LC (the lowest-scoring share) and HC, over
-    the share called LC, with LOFTEE's own split as diamonds: `cutoff_sweep` (method [PerLoF,
+    """Observed effect of the LoF variants PERLoF calls LC (the lowest-scoring share) and HC, over
+    the share called LC, with LOFTEE's own split as diamonds: `cutoff_sweep` (method [PERLoF,
     LOFTEE], called [HC, LC], lc_share, ratio, lo, hi)."""
-    sweep, loftee = cutoff_sweep.filter(pl.col("method") == "PerLoF").sort("lc_share"), cutoff_sweep.filter(pl.col("method") == "LOFTEE")
+    cutoff_sweep = relabel(cutoff_sweep)  # tables exported before the renaming say "PerLoF"
+    sweep, loftee = cutoff_sweep.filter(pl.col("method") == "PERLoF").sort("lc_share"), cutoff_sweep.filter(pl.col("method") == "LOFTEE")
     return (
         ggplot(sweep, aes("lc_share", "ratio", color="called", shape="method"))
         + geom_hline(yintercept=1.0, linetype="dashed", color="grey", size=0.4)
@@ -766,20 +773,21 @@ def panel_s3e(cutoff_sweep, figure_size=mm(SINGLE_COLUMN_MM, 75)):
         + geom_point(size=1.3)
         + geom_linerange(aes(ymin="lo", ymax="hi"), data=loftee, size=0.4)
         + geom_point(data=loftee, size=1.6, fill="white", stroke=0.5)
-        + scale_shape_manual(values={"PerLoF": "o", "LOFTEE": "D"}, name="Split by")
+        + scale_shape_manual(values={"PERLoF": "o", "LOFTEE": "D"}, name="Split by")
         + scale_color_manual(values=CALLED_COLORS, name="Called")
         + guides(color=guide_legend(order=1), shape=guide_legend(order=2))
-        + labs(x="Share of LoF variants called LC\n(lowest PerLoF scores)", y="Observed effect, β̂ / β₁")
+        + labs(x="Share of LoF variants called LC\n(lowest PERLoF scores)", y="Observed effect, β̂ / β₁")
         + theme_paper(figure_size=figure_size, legend_position="bottom", legend_box="vertical", legend_key_size=7,
                       axis_title_x=element_text(linespacing=1.4))
     )
 
 
 def panel_s3f(lof_roc, figure_size=mm(SINGLE_COLUMN_MM, 80)):
-    """ROC of ClinVar P/LP vs. B/LB among LoF variants: `lof_roc` (series [PerLoF: the curve;
+    """ROC of ClinVar P/LP vs. B/LB among LoF variants: `lof_roc` (series [PERLoF: the curve;
     LOFTEE HC call: one point], fpr, tpr, auc)."""
-    curve, point = lof_roc.filter(pl.col("series") == "PerLoF"), lof_roc.filter(pl.col("series") != "PerLoF")
-    text = f"AUC\nPerLoF {curve['auc'][0]:.3f}\nLOFTEE HC call {point['auc'][0]:.3f}"
+    lof_roc = relabel(lof_roc)  # tables exported before the renaming say "PerLoF"
+    curve, point = lof_roc.filter(pl.col("series") == "PERLoF"), lof_roc.filter(pl.col("series") != "PERLoF")
+    text = f"AUC\nPERLoF {curve['auc'][0]:.3f}\nLOFTEE HC call {point['auc'][0]:.3f}"
     return (
         ggplot(curve, aes("fpr", "tpr"))
         + geom_abline(slope=1, intercept=0, linetype="dashed", color="grey", size=0.4)
@@ -826,6 +834,7 @@ def panel_s6(plddt_means, figure_size=mm(DOUBLE_COLUMN_MM, 95)):
     """Per score, its value inside (circle) and outside (triangle) structured protein regions,
     joined by a line, one facet per benchmark: `plddt_means` (benchmark [facet title], annotation,
     label, color, inside_mean, outside_mean). Scores sorted by their inside value in the first facet."""
+    plddt_means = relabel(plddt_means)  # tables exported before the renaming say "PerLoF"
     df = _with_fill(_facet_enum(plddt_means, "benchmark"))
     first = df.filter(pl.col("facet") == df["facet"].cat.get_categories()[0]).sort("inside_mean")["label"].to_list()
     label_order = [*[lab for lab in df["label"].unique().sort().to_list() if lab not in first], *first]
@@ -856,7 +865,7 @@ BRCA_HISTOGRAM_BIN_WIDTH = 0.05
 
 
 def panel_s7a(fraction_by_bin, variants, figure_size=mm(DOUBLE_COLUMN_MM, 130)):
-    """Fraction of pathogenic variants π by PerLoF score in four bins, per gene (columns) and study
+    """Fraction of pathogenic variants π by PERLoF score in four bins, per gene (columns) and study
     set (rows), over the histogram of the scores: `fraction_by_bin` (dataset, gene, series, score,
     pi, lo, hi) and `variants` (dataset, gene, series, score), both in the order of their datasets
     and genes."""
@@ -895,16 +904,17 @@ def panel_s7a(fraction_by_bin, variants, figure_size=mm(DOUBLE_COLUMN_MM, 130)):
         + scale_color_manual(values=BRCA_SERIES_COLORS, name="")
         + scale_fill_manual(values=BRCA_SERIES_COLORS, guide=None)
         + coord_cartesian(xlim=(-0.1, 1.2))
-        + labs(x="PerLoF score", y="Fraction of pathogenic variants, π  |  variants, log₁₀(n + 1)")
+        + labs(x="PERLoF score", y="Fraction of pathogenic variants, π  |  variants, log₁₀(n + 1)")
         + theme_paper(figure_size=figure_size, legend_position="bottom", legend_title=element_blank(), strip_text=element_text(size=6))
     )
 
 
 def panel_s7b(odds_ratios, figure_size=mm(DOUBLE_COLUMN_MM, 95)):
-    """Breast cancer odds ratio by PerLoF score bin (line) and of all LOFTEE HC variants (single
-    point), per gene and study set: `odds_ratios` (dataset, gene, series [PerLoF bin, LOFTEE HC
+    """Breast cancer odds ratio by PERLoF score bin (line) and of all LOFTEE HC variants (single
+    point), per gene and study set: `odds_ratios` (dataset, gene, series [PERLoF bin, LOFTEE HC
     (all)], score, odds_ratio, lo, hi)."""
-    series_colors = {"PerLoF bin": PERLOF_COLOR, "LOFTEE HC (all)": CLASS_COLORS["LOFTEE HC"]}
+    odds_ratios = relabel(odds_ratios)  # tables exported before the renaming say "PerLoF"
+    series_colors = {"PERLoF bin": PERLOF_COLOR, "LOFTEE HC (all)": CLASS_COLORS["LOFTEE HC"]}
     datasets = odds_ratios["dataset"].cast(pl.String).unique(maintain_order=True).to_list()
     genes = odds_ratios["gene"].cast(pl.String).unique(maintain_order=True).to_list()
     df = odds_ratios.with_columns(
@@ -915,13 +925,13 @@ def panel_s7b(odds_ratios, figure_size=mm(DOUBLE_COLUMN_MM, 95)):
         ggplot(df, aes("score", "odds_ratio", color="series"))
         + geom_hline(yintercept=1, color="grey", size=0.3)
         + geom_linerange(aes(ymin="lo", ymax="hi"), size=0.4)
-        + geom_line(data=df.filter(pl.col("series") == "PerLoF bin"), size=0.5)
+        + geom_line(data=df.filter(pl.col("series") == "PERLoF bin"), size=0.5)
         + geom_point(size=1.2)
         + facet_grid("dataset ~ gene")
         + scale_y_log10()
         + scale_color_manual(values=series_colors, name="")
         + coord_cartesian(xlim=(-0.05, 1.05))
-        + labs(x="PerLoF score (group mean)", y="Breast cancer odds ratio")
+        + labs(x="PERLoF score (group mean)", y="Breast cancer odds ratio")
         + theme_paper(figure_size=figure_size, legend_position="bottom", legend_title=element_blank(), strip_text=element_text(size=6))
     )
 
@@ -929,6 +939,7 @@ def panel_s7b(odds_ratios, figure_size=mm(DOUBLE_COLUMN_MM, 95)):
 def panel_s7d(roc_curves, figure_size=mm(DOUBLE_COLUMN_MM, 85)):
     """ROC curves on the case-control evidence labels, one facet per stratum: `roc_curves`
     (stratum, score, label, color, false_positive_rate, true_positive_rate), in curve order."""
+    roc_curves = relabel(roc_curves)  # tables exported before the renaming say "PerLoF"
     labels = roc_curves.select("label", "color").unique(maintain_order=True)
     df = _facet_enum(roc_curves.with_columns(pl.col("stratum").cast(pl.String)), "stratum").with_columns(
         pl.col("label").cast(pl.Enum(labels["label"].to_list()))

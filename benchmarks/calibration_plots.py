@@ -1,4 +1,4 @@
-"""Calibration of the PerLoF score against observed effects: the estimator and the plots shared by
+"""Calibration of the PERLoF score against observed effects: the estimator and the plots shared by
 plof_scaling_slimv2.ipynb (quantitative traits) and disease_calibration_genebass.ipynb (binary traits).
 
 Both notebooks hand over one row per evaluated variant with
@@ -8,7 +8,7 @@ Both notebooks hand over one row per evaluated variant with
                   e.g. under its consequence class and under "All")
     beta          the variant's effect, weight_beta = 1 / SE²
     beta1, v1     the pLoF anchor of its gene-trait pair and the anchor's sampling variance
-    <score_col>   the held-out PerLoF score
+    <score_col>   the held-out PERLoF score
 """
 
 import numpy as np
@@ -41,7 +41,7 @@ from plotnine import (
 )
 from plotnine.composition import Beside, Compose, Stack
 
-# the four bins of the PerLoF score: < 0.25, [0.25, 0.5), [0.5, 0.75), >= 0.75
+# the four bins of the PERLoF score: < 0.25, [0.25, 0.5), [0.5, 0.75), >= 0.75
 COARSE_BIN_EDGES = [0.25, 0.5, 0.75]
 COARSE_BIN_LABELS = ["< 0.25", "0.25 – 0.5", "0.5 – 0.75", "≥ 0.75"]
 
@@ -277,7 +277,7 @@ def calibration_with_counts(bins, variants, figure_size, sparse=None, score_col=
         + scale_color_identity(guide=None)
         + scale_fill_identity(guide=None)
         + coord_cartesian(xlim=SCORE_RANGE)
-        + labs(x="PerLoF score", y="")
+        + labs(x="PERLoF score", y="")
         + theme_pub(figure_size=figure_size)
     )
     if sparse is not None and sparse.height:
@@ -370,7 +370,7 @@ def calibration_grid(bins, variants, figure_size, sparse=None, score_col="heldou
             + facet_wrap("panel", ncol=ncol, drop=False)
             + scale_fill_identity(guide=None)
             + coord_cartesian(xlim=score_range, ylim=(0, text_height * 1.15))
-            + labs(x="PerLoF score" if last_row else "", y=COUNT_AXIS_TITLE)
+            + labs(x="PERLoF score" if last_row else "", y=COUNT_AXIS_TITLE)
             + theme(
                 figure_size=(width, height / n_rows * 0.3), strip_text=element_blank(), axis_title_y=element_text(size=axis_title_size),
                 plot_margin_top=0, **({} if last_row else {"axis_text_x": element_blank(), "axis_title_x": element_blank()}),
