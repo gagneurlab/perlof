@@ -20,5 +20,4 @@ annotation_dir: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotatio
 
 # DeepRVAT versions: score name -> crossfit experiment
 deeprvat_models:
-  rsgmnb_ckema_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_ckema_ens8
-  p16_rawema_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p16_rawema_ens8
+  p29_permask_balanced_hcz3_ens4: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p29_permask_balanced_hcz3_ens4
