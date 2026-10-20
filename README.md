@@ -1,6 +1,6 @@
-# perlof
+# PERLoF
 
-PERLoF scores a variant by the fraction of its gene's pLoF effect it has. The model
+PERLoF (Phenotypic Effect Relative to Loss-of-Function) scores a variant by the fraction of its gene's pLoF effect. The model
 (`PerLoFModel`) is monotone in the input variant scores and is trained from
 **single-variant summary statistics** (Genebass) instead of individual-level genotypes
 and phenotypes: per gene-trait pair, a variant's effect is modelled as PERLoF × the
