@@ -8,7 +8,7 @@ disease. Paths are set in `configs/zanti_brca.yaml`.
 ## Run order
 
 ```bash
-cd benchmarks/zanti_brca
+cd analysis/calibration/zanti_brca
 python zanti_variants.py      # Supplementary Data 4 -> data_dir, variant_metadata -> annotation_dir
 cd <annotation_dir>           # annotation pipeline, as for any other variant set
 snakemake --snakefile ~/deeprvat2_sumstats/utils/annotation/Snakefile \
@@ -18,10 +18,10 @@ snakemake --snakefile ~/deeprvat2_sumstats/utils/annotation/Snakefile \
 
 `zanti_variants.py` writes the run config without the `gene_filters` of
 `utils/annotation/annotation_config.yaml` and never overwrites one that is already there
-(`write_run_config` of `benchmarks/gpn_msa/prepare_variants.py`).
+(`write_run_config` of `analysis/benchmarks/gpn_msa/prepare_variants.py`).
 
 Then run `brca_calibration.ipynb`. PerLoF is scored inside the notebook with
-`score_variants` from `benchmarks/deeprvat_scoring.py`, cached in the experiment dir as
+`score_variants` from `analysis/_shared/deeprvat_scoring.py`, cached in the experiment dir as
 `benchmark_scores/zanti_brca.parquet`.
 
 ## What the sheet has

@@ -1,6 +1,7 @@
-"""Style of the paper figures: the theme, the sizes, the colors and labels of the scores, and
-where the panels' tables and the figures are written. Used by paper_panels.py, by the
-"Paper panels" section of the source notebooks and by paper_figures/paper_figures.ipynb.
+"""Style of the paper figures: the themes, the sizes, the colors and labels of the scores, the
+compositions with relative panel sizes, saving figures, and where the panels' tables and the
+figures are written. Used by paper_panels.py, calibration_plots.py, the figure notebooks and
+paper_figures/paper_figures.ipynb.
 
 Colors and labels of the scores are those of configs/benchmarks.yaml, unchanged.
 """
@@ -11,18 +12,27 @@ import re
 from pathlib import Path
 
 import matplotlib as mpl
+import numpy as np
 import polars as pl
 import yaml
 from matplotlib import font_manager
-from plotnine import element_blank, element_line, element_rect, element_text, ggplot, labs, theme, theme_void
-from plotnine.composition import Compose
-
-from calibration_plots import theme_pub
+from plotnine import (
+    element_blank,
+    element_line,
+    element_rect,
+    element_text,
+    ggplot,
+    labs,
+    theme,
+    theme_bw,
+    theme_void,
+)
+from plotnine.composition import Beside, Compose, Stack
 
 HERE = Path(__file__).resolve().parent
-REPO = HERE.parent
-DATA_DIR = HERE / "paper_figures" / "data"  # <panel_id>.parquet, written by the source notebooks
-OUTPUT_DIR = HERE / "paper_figures" / "output"  # <name>.{pdf,png,svg}
+REPO = HERE.parents[1]
+DATA_DIR = HERE.parent / "paper_figures" / "data"  # <panel_id>.parquet, written by the source notebooks
+OUTPUT_DIR = HERE.parent / "paper_figures" / "output"  # <name>.{pdf,png,svg}
 
 # figure sizes in mm
 SINGLE_COLUMN_MM = 89
@@ -55,6 +65,23 @@ def relabel(frame):
 
 # variant classes of the calibration panels, as in the calibration notebooks
 CLASS_COLORS = {"Missense / inframe": "#0072B2", "Synonymous": "#999999", "LOFTEE HC": "#D55E00", "All": "#000000"}
+
+
+def theme_pub(**kwargs):
+    """The base theme of all figures: 7 pt, light major grid, black border; `theme_paper` sets the paper's font."""
+    return theme_bw(base_size=7) + theme(
+        panel_grid_minor=element_blank(),
+        panel_grid_major=element_line(color="#EBEBEB", size=0.3),
+        panel_border=element_rect(color="black", size=0.4),
+        strip_background=element_blank(),
+        strip_text=element_text(size=7),
+        axis_ticks=element_line(color="black", size=0.3),
+        axis_text=element_text(color="black", size=6),
+        legend_key=element_blank(),
+        legend_title=element_text(size=6.5),
+        legend_text=element_text(size=6),
+        plot_title=element_text(size=9, weight="bold", ha="left"),
+    ) + theme(**kwargs)  # per-plot settings on top, so they can override the ones above
 
 
 def theme_paper(**kwargs):
@@ -105,17 +132,77 @@ def empty_panel(letter):
     )
 
 
-def save_figure(p, name, width_mm, height_mm):
+# plotnine 0.15 gives the panels of all items of a composition the same size. The two classes below
+# take relative panel sizes: they leave them on the composition's gridspec, and the resize step of
+# plotnine's layout (patched once, here) uses them instead of equal sizes. This relies on plotnine
+# internals (plotnine._mpl.layout_manager._layout_tree), so it is checked against the version.
+def _resize_with_ratios(equal_resize, plot_sizes, panel_sizes, set_ratios):
+    def resize(self):
+        ratios = getattr(self.gridspec, "panel_ratios", None)
+        if ratios is None:
+            return equal_resize(self)
+        plot_size, panel_size = np.array(getattr(self, plot_sizes)), np.array(getattr(self, panel_sizes))
+        new_plot_size = panel_size.sum() * np.array(ratios) / np.sum(ratios) + (plot_size - panel_size)
+        getattr(self.gridspec, set_ratios)(new_plot_size / new_plot_size.max())
+        self.resize_sub_compositions()
+
+    return resize
+
+
+def _patch_layout():
+    from plotnine._mpl.layout_manager import _layout_tree
+
+    if getattr(_layout_tree, "_takes_panel_ratios", False):
+        return
+    _layout_tree.ColumnsTree.resize = _resize_with_ratios(
+        _layout_tree.ColumnsTree.resize, "plot_widths", "panel_widths", "set_width_ratios"
+    )
+    _layout_tree.RowsTree.resize = _resize_with_ratios(
+        _layout_tree.RowsTree.resize, "plot_heights", "panel_heights", "set_height_ratios"
+    )
+    _layout_tree._takes_panel_ratios = True
+
+
+_patch_layout()
+
+
+class BesideRatio(Beside):
+    """`Beside` whose items' panels have the relative widths `widths`."""
+
+    def __init__(self, items, widths):
+        super().__init__(items)
+        self.widths = list(widths)
+
+    def _create_gridspec(self, figure, nest_into):
+        super()._create_gridspec(figure, nest_into)
+        self.gridspec.panel_ratios = self.widths
+
+
+class StackRatio(Stack):
+    """`Stack` whose items' panels have the relative heights `heights`."""
+
+    def __init__(self, items, heights):
+        super().__init__(items)
+        self.heights = list(heights)
+
+    def _create_gridspec(self, figure, nest_into):
+        super()._create_gridspec(figure, nest_into)
+        self.gridspec.panel_ratios = self.heights
+
+
+def save_figure(p, name, width_mm, height_mm, fig_dir=None):
     """Writes a plot, or a figure composed of several (plotnine.composition), to
-    OUTPUT_DIR/<name>.{pdf,png,svg}; png at 300 dpi, text kept as text in pdf and svg."""
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    <fig_dir>/<name>.{pdf,png,svg} (fig_dir: OUTPUT_DIR if not given); png at 300 dpi, text kept
+    as text in pdf and svg."""
+    fig_dir = OUTPUT_DIR if fig_dir is None else Path(fig_dir)
+    fig_dir.mkdir(parents=True, exist_ok=True)
     sized = p + theme(figure_size=mm(width_mm, height_mm))  # a composed figure takes its size from the theme
     with mpl.rc_context({"pdf.fonttype": 42, "svg.fonttype": "none"}):
         for ext in ["pdf", "png", "svg"]:
             if isinstance(p, Compose):
-                sized.save(OUTPUT_DIR / f"{name}.{ext}", dpi=300)
+                sized.save(fig_dir / f"{name}.{ext}", dpi=300)
             else:
-                sized.save(OUTPUT_DIR / f"{name}.{ext}", dpi=300, verbose=False)
+                sized.save(fig_dir / f"{name}.{ext}", dpi=300, verbose=False)
     return p
 
 

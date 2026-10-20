@@ -29,8 +29,8 @@ variants of each gene.
 DeepRVAT versions are scored with ``sumstats_crossfit.py --apply``
 (`deeprvat_scoring.score_variants`): each (id, region) by a model that has not seen it.
 
-    python benchmarks/deeprvat_benchmarks.py --out-dir figures/deeprvat_benchmarks
-    python benchmarks/deeprvat_benchmarks.py --models deeprvat=<exp_dir> --benchmarks clinvar --no-rerun
+    python analysis/_shared/deeprvat_benchmarks.py --out-dir figures/deeprvat_benchmarks
+    python analysis/_shared/deeprvat_benchmarks.py --models deeprvat=<exp_dir> --benchmarks clinvar --no-rerun
 """
 
 import argparse
@@ -71,7 +71,7 @@ from plotnine.composition import Beside, Stack, plot_spacer
 from scipy import stats
 
 HERE = Path(__file__).resolve().parent
-REPO = HERE.parent
+REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 from deeprvat_scoring import score_variants  # noqa: E402
 
@@ -84,7 +84,7 @@ from deeprvat2_sumstats.vep_benchmarks import (  # noqa: E402
 )
 
 DEFAULT_CONFIG = REPO / "configs" / "deeprvat_benchmarks.yaml"
-PAPER_FIG_DIR = REPO / "paper_figures" / "benchmarks"  # where the notebooks save their svgs
+PAPER_FIG_DIR = REPO / "analysis" / "paper_figures" / "benchmarks"  # where the notebooks save their svgs
 SCORE_DIR = "benchmark_scores"  # score_variants output, in each experiment dir
 
 BENCHMARKS = [
@@ -691,7 +691,7 @@ def plddt_summary(per_unit, ci_width=1.96):
 
 
 # Variance explained: ukbbgym genebass/analysis/noise_ceiling/noise_ceiling_one_region.ipynb
-# (benchmarks/ukbbgym_variance_explained.ipynb), with the noise estimated per trait.
+# (analysis/benchmarks/ukbbgym/ukbbgym_variance_explained.ipynb), with the noise estimated per trait.
 
 
 def trait_noise(cfg):

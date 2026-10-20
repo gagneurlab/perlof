@@ -39,7 +39,7 @@ mean effect.
 ## Training the PerLoF model
 
 `configs/genebass_sumstats.yaml` is the PerLoF model, `p29_permask_balanced_hcz3` of
-`notebooks/perlof_search` (`HANDOVER_ROUND29.md`): a `PerLoFModel`
+`analysis/model_search` (`HANDOVER_ROUND29.md`): a `PerLoFModel`
 (`deeprvat2_sumstats.models.perlof`) trained on the AC 1 variants of gene-trait pairs (one
 trait per burden mask per gene, `sumstats.traits_per_gene: per_mask`), with a small
 unconstrained part beside the monotone core (`free_skip`), anchors learned after a 100-epoch
@@ -52,7 +52,7 @@ predecessor, `GatedMonoModel`, is `configs/genebass_sumstats_gated_mono.yaml`. T
 ensemble, the mean of 4 cross-fitted runs of this config that differ only in their seed:
 
 ```bash
-notebooks/sumstats_ensemble.sh /path/to/experiments/perlof 4
+scripts/sumstats_ensemble.sh /path/to/experiments/perlof 4
 ```
 
 This writes `seed0/ .. seed3/` (the config with `repeat: rep0 .. rep3`), submits one GPU job
@@ -63,13 +63,13 @@ are done the experiment dir scores variants like any crossfit experiment, each v
 the models that have not seen its gene:
 
 ```bash
-python notebooks/sumstats_crossfit.py --apply VARIANTS.parquet --exp-dir /path/to/experiments/perlof \
+python scripts/sumstats_crossfit.py --apply VARIANTS.parquet --exp-dir /path/to/experiments/perlof \
     --config /path/to/experiments/perlof/config.yaml --output OUT.parquet
 ```
 
 A single run (one seed) is `sumstats_crossfit.sbatch`, or `sumstats_crossfit_packed.sbatch`
 from a dir holding its `config.yaml`. Single runs differ between seeds on non-coding variants;
-ensembles of 4 or more do not (`notebooks/perlof_search/ROUND9.md`).
+ensembles of 4 or more do not (`analysis/model_search/ROUND9.md`).
 
 ## Running a DeepSet training
 

@@ -12,7 +12,7 @@ from pathlib import Path
 import polars as pl
 import yaml
 
-CROSSFIT = Path(__file__).resolve().parent.parent / "notebooks" / "sumstats_crossfit.py"
+CROSSFIT = Path(__file__).resolve().parents[2] / "scripts" / "sumstats_crossfit.py"
 
 
 def missing_inputs(exp_dir, variant_file):

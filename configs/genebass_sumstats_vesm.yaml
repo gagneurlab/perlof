@@ -2,7 +2,7 @@
 # +vesm3b (VESM_3B, MIT licence) and its NA flag. Free to use: no licence-restricted scores.
 # + cactus241_phylop (Zoonomia Cactus 241-way phyloP) and phastcons470 (phastCons 470-way), UCSC
 # tracks, free to use (cite Zoonomia / Hiller lab), and their NA flags.
-# Seeds: experiments dirs add `repeat: rep<k>` (notebooks/perlof_search/submit_vesm.sh).
+# Seeds: experiments dirs add `repeat: rep<k>` (analysis/model_search/submit_vesm.sh).
 annotation_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/genebass/vep_annotations_processed_cadd_fill_na.parquet
 base_seed: 1000
 compile_model: false

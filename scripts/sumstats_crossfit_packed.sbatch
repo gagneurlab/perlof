@@ -2,7 +2,7 @@
 # One crossfit experiment on one GPU: its 6 models (fold0-4, full) train in parallel, then
 # --score runs in the same job. The experiment dir holds config.yaml; submit with it as the
 # working directory and the repo as the argument (sumstats_ensemble.sh does):
-#   sbatch --chdir=EXP_DIR <repo>/notebooks/sumstats_crossfit_packed.sbatch <repo>
+#   sbatch --chdir=EXP_DIR <repo>/scripts/sumstats_crossfit_packed.sbatch <repo>
 # PYTHON: the interpreter (default: the repo's .venv-portable or .venv, a sibling deeprvat2_sumstats/.venv-portable, else `python`).
 #SBATCH --job-name=crossfit_packed
 #SBATCH --output=slurm_logs/%x_%j.out
@@ -15,7 +15,7 @@
 #SBATCH --time=12:00:00
 set -euo pipefail
 REPO=${1:?give the repo dir}
-SCRIPT=$REPO/notebooks/sumstats_crossfit.py
+SCRIPT=$REPO/scripts/sumstats_crossfit.py
 export PYTHONPATH=$REPO/src${PYTHONPATH:+:$PYTHONPATH}
 if [[ -z "${PYTHON:-}" ]]; then
     PYTHON=python

@@ -1,4 +1,4 @@
-# Genebass summary-statistic training run, read by notebooks/implement_sumstat_training.ipynb.
+# Genebass summary-statistic training run, read by analysis/training_sweeps/implement_sumstat_training.ipynb.
 # Only keys the notebook's code path (prepare_data_sumstats, run_trainer_sweep_local /
 # train_once, DeepSet) actually reads.
 
@@ -41,7 +41,7 @@ annotation_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotati
 # different model.
 standardize_annotations: true
 
-# The annotation sweep's `all_minimal` set (notebooks/sumstats_sweep.py): `all` minus
+# The annotation sweep's `all_minimal` set (analysis/training_sweeps/sumstats_sweep.py): `all` minus
 # AlphaGenome (avi, splicing) and CADD, in the sweep's column order. An explicit list
 # is used verbatim, so the NA flags are listed too; `loftee2_is_na` is shared by both
 # LOFTEE2 calls.

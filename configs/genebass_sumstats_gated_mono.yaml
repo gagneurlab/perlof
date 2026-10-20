@@ -1,4 +1,4 @@
-# GatedMonoModel (`rsgmnb_ckema` of notebooks/perlof_search), the predecessor of the PerLoF model in
+# GatedMonoModel (`rsgmnb_ckema` of analysis/model_search), the predecessor of the PerLoF model in
 # configs/genebass_sumstats.yaml: the same architecture with the scores clamped from -0.5 instead
 # of 0. The ensemble rsgmnb_ckema_ens8 was trained with this config.
 

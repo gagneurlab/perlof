@@ -1,10 +1,10 @@
 #!/bin/bash
 # All possible SNVs in the GENCODE 47 protein-coding gene exons (all transcripts, incl. UTRs) +-100 bp (build_exonic_variants.py).
 # Download the GTF first (README.md), then:
-#   sbatch ~/projects/perlof_main/utils/annotate_exonic_variants/build_exonic_variants.sbatch
+#   sbatch ~/projects/perlof/utils/precompute_exonic_scores/build_exonic_variants.sbatch
 #
 #SBATCH --job-name=exonic_snvs
-#SBATCH --chdir=~/projects/perlof_main/utils/annotate_exonic_variants
+#SBATCH --chdir=~/projects/perlof/utils/precompute_exonic_scores
 #SBATCH --output=${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/slurm_exonic_snvs_%j.out
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4

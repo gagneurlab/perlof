@@ -6,7 +6,7 @@
 
 Files that are already there are skipped. Standard library only.
 
-    python download.py [--config ../../configs/gpn_msa_benchmarks.yaml]
+    python download.py [--config ../../../configs/gpn_msa_benchmarks.yaml]
 """
 
 import argparse
@@ -50,7 +50,7 @@ def main():
     parser.add_argument(
         "--config",
         type=Path,
-        default=Path(__file__).parents[2] / "configs" / "gpn_msa_benchmarks.yaml",
+        default=Path(__file__).parents[3] / "configs" / "gpn_msa_benchmarks.yaml",
     )
     args = parser.parse_args()
     config = yaml.safe_load(args.config.read_text())

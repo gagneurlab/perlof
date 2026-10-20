@@ -48,13 +48,18 @@ utils/annotation/nmdetective/*.bed.gz
 *.png
 *.svg
 
-# --- data bundles for local analyses (benchmarks/drugtarget/export_bundle.py) --
+# --- data bundles for local analyses (analysis/drug_targets/export_bundle.py) --
 /export/
 *.tsv
 # --- drug-target analysis: local bundle + downloaded data ---------------------
-benchmarks/export/
-benchmarks/drugtarget/data/
-benchmarks/drugtarget/.venv/
+analysis/export/
+analysis/drug_targets/data/
+analysis/drug_targets/.venv/
 # --- PerLoF atlas figure: tables exported from the cluster -------------------------
-benchmarks/perlof_atlas/export/
+analysis/perlof_atlas/export/
 Claude outputs/*
+# --- local-only analysis (kept on disk, not tracked) -------------------------
+analysis/model_search/
+analysis/training_sweeps/
+analysis/extra_features/
+analysis/paper_figures/

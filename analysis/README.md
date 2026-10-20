@@ -1,0 +1,29 @@
+# Analyses
+
+The analyses and paper figures of PERLoF. The model itself is in `src/`, the train / apply
+commands in `scripts/`, and the data-preparation pipelines in `utils/`.
+
+| folder | what |
+|---|---|
+| `_shared/` | modules the notebooks import: paper style and saving, calibration estimator, benchmark suite |
+| `benchmarks/` | PERLoF and DeepRVAT against other scores: UKBBGym, ProteinGym, ClinVar, OMIM, COSMIC, TraitGym, GPN-MSA sets |
+| `calibration/` | is PERLoF the fraction of the gene's pLoF effect? Quantitative traits, Genebass disease, BRCA1/2 |
+| `gene_constraint/` | do the scores depend on the gene's constraint (s_het)? |
+| `rare_disease/` | Solve-RD: ranking the causal gene of rare-disease probands |
+| `drug_targets/` | PERLoF on drug-target genes (GCK, PCSK9) |
+| `perlof_atlas/` | PERLoF on every possible coding SNV |
+| `score_monotonicity/` | how PERLoF responds when one input score is varied |
+
+Local only (in `.gitignore`, not tracked): `model_search/`, `training_sweeps/`,
+`extra_features/` and `paper_figures/` (`data/`: the panel tables the notebooks write,
+`output/`: saved figures, `paper_figures.ipynb`: composes the paper figures).
+
+## Conventions
+
+* Run every notebook from its own folder: paths are relative to it, and the notebooks put
+  `_shared/` on `sys.path` themselves.
+* `*_data.ipynb` runs on the cluster (it reads `${PERLOF_DATA}/project`) and writes small tables;
+  `*_figure.ipynb` reads only those tables, so it runs anywhere. Run the data notebook first,
+  or copy its export (the `rsync` line at the top of each figure notebook).
+* Tables are parquet and never committed (`.gitignore`: they derive from UK Biobank data).
+* Figures: `paper_style.save_figure` writes pdf, png (300 dpi) and svg.

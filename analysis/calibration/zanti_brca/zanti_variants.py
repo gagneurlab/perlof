@@ -15,7 +15,7 @@ Then, from <annotation_dir>:
         --workflow-profile ~/snakemake_profile/profiles/prod/ \\
         --configfile annotation_config.yaml
 
-    python zanti_variants.py [--config ../../configs/zanti_brca.yaml]
+    python zanti_variants.py [--config ../../../configs/zanti_brca.yaml]
 """
 
 import argparse
@@ -28,8 +28,8 @@ import yaml
 
 from deeprvat2_sumstats.vep_benchmarks import COORDS, variant_id
 
-REPO = Path(__file__).parents[2]
-sys.path.insert(0, str(REPO / "benchmarks" / "gpn_msa"))
+REPO = Path(__file__).parents[3]
+sys.path.insert(0, str(REPO / "analysis" / "benchmarks" / "gpn_msa"))
 from prepare_variants import write_run_config  # noqa: E402
 
 logging.basicConfig(

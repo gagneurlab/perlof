@@ -18,8 +18,6 @@ from plotnine import (
     aes,
     coord_cartesian,
     element_blank,
-    element_line,
-    element_rect,
     element_text,
     facet_grid,
     facet_wrap,
@@ -37,9 +35,9 @@ from plotnine import (
     scale_color_identity,
     scale_fill_identity,
     theme,
-    theme_bw,
 )
-from plotnine.composition import Beside, Compose, Stack
+
+from paper_style import StackRatio, theme_pub
 
 # the four bins of the PERLoF score: < 0.25, [0.25, 0.5), [0.5, 0.75), >= 0.75
 COARSE_BIN_EDGES = [0.25, 0.5, 0.75]
@@ -52,91 +50,6 @@ ROWS = pl.Enum([EFFECT_ROW, COUNT_ROW])
 HISTOGRAM_BIN_WIDTH = 0.05
 EFFECT_RANGE = (-0.1, 1.2)  # intervals are cut off at these values
 SCORE_RANGE = (-0.1, 1.2)  # x axis: a few scores are below 0 or above 1
-
-
-def theme_pub(**kwargs):
-    return theme_bw(base_size=7) + theme(
-        panel_grid_minor=element_blank(),
-        panel_grid_major=element_line(color="#EBEBEB", size=0.3),
-        panel_border=element_rect(color="black", size=0.4),
-        strip_background=element_blank(),
-        strip_text=element_text(size=7),
-        axis_ticks=element_line(color="black", size=0.3),
-        axis_text=element_text(color="black", size=6),
-        legend_key=element_blank(),
-        legend_title=element_text(size=6.5),
-        legend_text=element_text(size=6),
-        plot_title=element_text(size=9, weight="bold", ha="left"),
-    ) + theme(**kwargs)  # per-plot settings on top, so they can override the ones above
-
-
-# plotnine 0.15 gives the panels of all items of a composition the same size. The two classes below
-# take relative panel sizes: they leave them on the composition's gridspec, and the resize step of
-# plotnine's layout (patched once, here) uses them instead of equal sizes. This relies on plotnine
-# internals (plotnine._mpl.layout_manager._layout_tree), so it is checked against the version.
-def _resize_with_ratios(equal_resize, plot_sizes, panel_sizes, set_ratios):
-    def resize(self):
-        ratios = getattr(self.gridspec, "panel_ratios", None)
-        if ratios is None:
-            return equal_resize(self)
-        plot_size, panel_size = np.array(getattr(self, plot_sizes)), np.array(getattr(self, panel_sizes))
-        new_plot_size = panel_size.sum() * np.array(ratios) / np.sum(ratios) + (plot_size - panel_size)
-        getattr(self.gridspec, set_ratios)(new_plot_size / new_plot_size.max())
-        self.resize_sub_compositions()
-
-    return resize
-
-
-def _patch_layout():
-    from plotnine._mpl.layout_manager import _layout_tree
-
-    if getattr(_layout_tree, "_takes_panel_ratios", False):
-        return
-    _layout_tree.ColumnsTree.resize = _resize_with_ratios(
-        _layout_tree.ColumnsTree.resize, "plot_widths", "panel_widths", "set_width_ratios"
-    )
-    _layout_tree.RowsTree.resize = _resize_with_ratios(
-        _layout_tree.RowsTree.resize, "plot_heights", "panel_heights", "set_height_ratios"
-    )
-    _layout_tree._takes_panel_ratios = True
-
-
-_patch_layout()
-
-
-class BesideRatio(Beside):
-    """`Beside` whose items' panels have the relative widths `widths`."""
-
-    def __init__(self, items, widths):
-        super().__init__(items)
-        self.widths = list(widths)
-
-    def _create_gridspec(self, figure, nest_into):
-        super()._create_gridspec(figure, nest_into)
-        self.gridspec.panel_ratios = self.widths
-
-
-class StackRatio(Stack):
-    """`Stack` whose items' panels have the relative heights `heights`."""
-
-    def __init__(self, items, heights):
-        super().__init__(items)
-        self.heights = list(heights)
-
-    def _create_gridspec(self, figure, nest_into):
-        super()._create_gridspec(figure, nest_into)
-        self.gridspec.panel_ratios = self.heights
-
-
-def save_panel(p, name, width_mm, height_mm, fig_dir):
-    """Saves a plot, or a figure composed of several (plotnine.composition), as pdf and png."""
-    for ext in ["pdf", "png"]:
-        if isinstance(p, Compose):
-            # a composed figure takes its size from the theme, in inches
-            (p + theme(figure_size=(width_mm / 25.4, height_mm / 25.4))).save(fig_dir / f"{name}.{ext}", dpi=300)
-        else:
-            p.save(fig_dir / f"{name}.{ext}", width=width_mm, height=height_mm, units="mm", dpi=300, verbose=False)
-    return p
 
 
 def pooled_ratio(df, by, n_boot=1000, seed=0, score_col="heldout_score"):

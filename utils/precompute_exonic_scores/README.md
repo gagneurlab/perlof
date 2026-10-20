@@ -66,7 +66,7 @@ another transcript are annotated against that one, as intronic or UTR.
 ## Run
 
 ```bash
-sbatch ~/projects/perlof_main/utils/annotate_exonic_variants/build_exonic_variants.sbatch
+sbatch ~/projects/perlof/utils/precompute_exonic_scores/build_exonic_variants.sbatch
 ```
 
 `test_chrom22.sbatch` builds chr22 only, as a test.

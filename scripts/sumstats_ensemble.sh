@@ -2,14 +2,14 @@
 # Train the PerLoF ensemble: N cross-fitted runs of one config that differ only in their seed,
 # and the ensemble experiment whose score is their mean.
 #
-#   notebooks/sumstats_ensemble.sh EXP_DIR [N_SEEDS=4] [CONFIG=configs/genebass_sumstats.yaml]
+#   scripts/sumstats_ensemble.sh EXP_DIR [N_SEEDS=4] [CONFIG=configs/genebass_sumstats.yaml]
 #
 # Writes EXP_DIR/seed<k>/config.yaml (the config with `repeat: rep<k>`, i.e. seed base_seed + k)
 # and submits one GPU job per seed (sumstats_crossfit_packed.sbatch: 6 models, then --score).
 # Writes EXP_DIR/config.yaml, the config plus `ensemble_of: [the seed dirs]`. Once the jobs are
 # done, EXP_DIR scores variants like any crossfit experiment:
 #
-#   python notebooks/sumstats_crossfit.py --apply VARIANTS.parquet --exp-dir EXP_DIR \
+#   python scripts/sumstats_crossfit.py --apply VARIANTS.parquet --exp-dir EXP_DIR \
 #       --config EXP_DIR/config.yaml --output OUT.parquet
 #
 # A seed dir that already has a crossfit/ is not submitted again. DRY_RUN=1 prints the sbatch
@@ -56,7 +56,7 @@ for k in $(seq 0 $((N - 1))); do
     if [[ -d $m/crossfit ]]; then
         echo "$m: has a crossfit, not submitted"
     else
-        ${DRY_RUN:+echo} sbatch --chdir="$m" --export=ALL "$REPO/notebooks/sumstats_crossfit_packed.sbatch" "$REPO"
+        ${DRY_RUN:+echo} sbatch --chdir="$m" --export=ALL "$REPO/scripts/sumstats_crossfit_packed.sbatch" "$REPO"
     fi
 done
 echo "ensemble: $EXP_DIR (config.yaml; scores once the $N seed jobs are done)"

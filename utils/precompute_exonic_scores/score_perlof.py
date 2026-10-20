@@ -1,6 +1,6 @@
 """Fast PERLoF / PERLoF+ ensemble scoring of a large annotation parquet.
 
-This does the same as `notebooks/sumstats_crossfit.py --apply` with an ensemble
+This does the same as `scripts/sumstats_crossfit.py --apply` with an ensemble
 experiment dir, but:
 
 * the routing (which of fold0..fold4 / full scores a row) is computed once for the
@@ -17,7 +17,7 @@ Output: id, region, score (Float32 mean of the members), model, is_training_row,
 in_training_gene, id_in_training_data, in the input's row order, the columns of
 `apply_ensemble`'s output.
 
-    python utils/annotate_exonic_variants/score_perlof.py \\
+    python utils/precompute_exonic_scores/score_perlof.py \\
         --exp-dir ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p16_rawema_ens4 \\
         --input ANNOTATION.parquet --output SCORES.parquet --workers 4
 """

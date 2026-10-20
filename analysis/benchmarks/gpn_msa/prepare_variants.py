@@ -12,7 +12,7 @@ Then, from <annotation_dir>:
         --workflow-profile ~/snakemake_profile/profiles/prod/ \\
         --configfile annotation_config.yaml
 
-    python prepare_variants.py [--config ../../configs/gpn_msa_benchmarks.yaml]
+    python prepare_variants.py [--config ../../../configs/gpn_msa_benchmarks.yaml]
 """
 
 import argparse
@@ -29,7 +29,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-REPO = Path(__file__).parents[2]
+REPO = Path(__file__).parents[3]
 
 
 def write_run_config(annotation_dir):

@@ -2,12 +2,12 @@
 inframe and synonymous rows (variant x protein-coding gene), with the columns the PERLoF /
 PERLoF+ models and the gene-constraint analysis need.
 
-The class is the first match, as in notebooks/gene_constraint_bias.ipynb and
-plof_scaling_slim.ipynb, except that LOFTEE LC is kept as its own class:
+The class is the first match, as in analysis/gene_constraint/gene_constraint_bias.ipynb and
+the former plof_scaling_slim.ipynb, except that LOFTEE LC is kept as its own class:
 LOFTEE HC > LOFTEE LC > other PTV (stop gained / frameshift / splice site, not LOFTEE:
 dropped) > missense / inframe > splice region (dropped) > synonymous.
 
-    python utils/annotate_exonic_variants/coding_subset.py --input ANNOTATION.parquet \\
+    python utils/precompute_exonic_scores/coding_subset.py --input ANNOTATION.parquet \\
         --output CODING.parquet --config EXP/config.yaml [--config EXP2/config.yaml ...]
 """
 

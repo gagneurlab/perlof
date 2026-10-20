@@ -55,7 +55,6 @@ from mizani.breaks import breaks_extended
 from calibration_plots import (
     COARSE_BIN_EDGES,
     COUNT_AXIS_TITLE,
-    StackRatio,
     calibration_with_counts,
     coarse_bin_calibration,
     coarse_bin_calibration_plot,
@@ -69,6 +68,7 @@ from paper_style import (
     PERLOF_COLOR,
     SCORE_COLORS,
     SINGLE_COLUMN_MM,
+    StackRatio,
     mm,
     theme_paper,
 )

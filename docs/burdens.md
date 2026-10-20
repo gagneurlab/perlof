@@ -37,7 +37,7 @@ scores = cmd_vep(
 ## Benchmarks
 
 The comparisons against the WES-trained model live in
-`notebooks/compare_to_wes_models.ipynb`:
+`analysis/training_sweeps/compare_to_wes_models.ipynb`:
 
 * variant-score correlation, coding vs non-coding variants;
 * gene-burden correlation;

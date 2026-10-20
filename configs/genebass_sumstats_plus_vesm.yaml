@@ -4,7 +4,7 @@
 # +vesm (VESM++), +vesm3b (VESM_3B), +vesm3 (VESM3) and their NA flags. VESM++ / VESM3 are
 # non-commercial (ESM3-Open).
 # + cactus241_phylop (Cactus 241-way phyloP) and phastcons470 (phastCons 470-way) and their NA flags.
-# Seeds: experiments dirs add `repeat: rep<k>` (notebooks/perlof_search/submit_vesm.sh).
+# Seeds: experiments dirs add `repeat: rep<k>` (analysis/model_search/submit_vesm.sh).
 sumstats:
   target_col: mean_pheno_value
   se_col: SE

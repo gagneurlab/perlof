@@ -1,14 +1,14 @@
 """Step A2 of the PerLoF drug-target analysis: the data bundle for the final model.
 
 Model: p29_permask_balanced_hcz3_ens4 (PerLoF). Nothing is scored: the p29 scores are those
-`utils/annotate_exonic_variants/score_perlof.py` computed for the coding SNVs
+`utils/precompute_exonic_scores/score_perlof.py` computed for the coding SNVs
 (`coding_subset.py`), and ProteinGym and ClinVar get theirs by joining onto them. The
-quantitative and binary tables follow benchmarks/plof_scaling_effect_calibration.ipynb (the
+quantitative and binary tables follow analysis/calibration/plof_scaling_effect_calibration.ipynb (the
 sumstats and annotation of its cell 5, trait_sd of cell 12, the binary rows of cell 11);
 the anchors are computed locally. Writes export/drugtarget_bundle_p29/ (repo root);
-see benchmarks/drugtarget/perlof_drugtarget_A2_remote_export.md.
+see analysis/drug_targets/perlof_drugtarget_A2_remote_export.md.
 
-    python benchmarks/drugtarget/export_bundle_p29.py --check \\
+    python analysis/drug_targets/export_bundle_p29.py --check \\
         --coding-scores SCORES.parquet --coding-annotation CODING.parquet \\
         --binary-sumstats .../genebass_binary_variant_effects_drugtarget.parquet \\
         --binary-gene-results .../genebass_binary_gene_trait_pairs_drugtarget.parquet
@@ -43,7 +43,7 @@ NOTEBOOK_SCORES = EXP_DIR / "variant_scores_ens4.parquet"
 # plof_scaling_effect_calibration.ipynb, cell 5
 ANNOTATION_FILE = "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/genebass_more_vars/vep_annotations_processed_cadd_fill_na.parquet"
 SUMSTATS_FILE = "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/genebass/genebass_variant_effects_genebass_more_genes_pairs_processed.parquet"
-CALIBRATION_NOTEBOOK = BENCHMARKS / "plof_scaling_effect_calibration.ipynb"
+CALIBRATION_NOTEBOOK = BENCHMARKS / "calibration" / "plof_scaling_effect_calibration.ipynb"
 BENCHMARK_CONFIG = REPO / "configs" / "deeprvat_benchmarks.yaml"  # paths.proteingym, paths.clinvar, clinvar labels
 
 FOCUS_GENES = {
@@ -96,7 +96,7 @@ def coding_annotation(path):
     present = set(lf.collect_schema().names())
     if "cls" in present:
         return lf
-    sys.path.insert(0, str(REPO / "utils" / "annotate_exonic_variants"))
+    sys.path.insert(0, str(REPO / "utils" / "precompute_exonic_scores"))
     import coding_subset  # noqa: E402
 
     return lf.with_columns(coding_subset.consequence_class(present).alias("cls")).filter(
@@ -456,7 +456,7 @@ def main():
     (OUT_DIR / "MANIFEST.md").write_text("\n".join(lines))
     total = sum(p.stat().st_size for p in OUT_DIR.rglob("*") if p.is_file())
     print(f"\nbundle: {OUT_DIR}, {total / 1e6:.1f} MB")
-    print(f"rsync -avP {socket.getfqdn()}:{OUT_DIR}/ <local repo>/benchmarks/export/drugtarget_bundle_p29/")
+    print(f"rsync -avP {socket.getfqdn()}:{OUT_DIR}/ <local repo>/analysis/export/drugtarget_bundle_p29/")
 
 
 if __name__ == "__main__":

@@ -24,14 +24,14 @@ GPN-Star; not for the two sets with millions of variants (GPN-MSA OMIM, gnomAD).
 promoter subsets of GPN-Star 2h are the variants within 500 bp of a TSS.
 
 Not implemented: GPN-MSA 2a (an illustration), GPN-Star 2d (ProteinGym, see
-`benchmarks/proteingym_correlations.ipynb`), 2f (HGMD, not public), 2j (DeepRVAT with
+`analysis/benchmarks/proteingym_correlations.ipynb`), 2f (HGMD, not public), 2j (DeepRVAT with
 GPN-Star annotations), Fig. 3 (S-LDSC) and 4d (correlation with mutation rate and
 Gnocchi constraint).
 
 ## Run order
 
 ```bash
-cd benchmarks/gpn_msa
+cd analysis/benchmarks/gpn_msa
 python download.py            # Hugging Face sets, DepMap, gnomAD constraint -> data_dir
 python prepare_variants.py    # union of all benchmark variants (12.0M) -> annotation_dir
 cd <annotation_dir>           # annotation pipeline, as for any other variant set
@@ -45,7 +45,7 @@ snakemake --snakefile ~/deeprvat2_sumstats/utils/annotation/Snakefile \
 overwrites a run config that is already there.
 
 Then run `fig2.ipynb`. DeepRVAT is scored inside the notebook with `score_variants` from
-`benchmarks/deeprvat_scoring.py`, and its scores are cached in each experiment dir.
+`analysis/_shared/deeprvat_scoring.py`, and its scores are cached in each experiment dir.
 `INCLUDE_DEEPRVAT = False` runs the notebook without it.
 
 **DepMap (GPN-MSA 2h)** is implemented but off by default (`RUN_DEPMAP = False`),

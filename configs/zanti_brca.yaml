@@ -1,14 +1,14 @@
 # BRCA1 / BRCA2 breast cancer case-control evidence (Zanti et al., Nat. Commun. 2025,
 # doi:10.1038/s41467-025-59979-6): disease calibration of the PerLoF score.
-# Run order: benchmarks/zanti_brca/README.md
+# Run order: analysis/calibration/zanti_brca/README.md
 
 # The paper's Supplementary Data workbook (all eight sheets); relative paths are resolved
 # against the repo
-supplement_xlsx: benchmarks/41467_2025_59979_MOESM4_ESM.xlsx
+supplement_xlsx: analysis/calibration/zanti_brca/41467_2025_59979_MOESM4_ESM.xlsx
 # the sheet with every observed variant (11,207)
 supplement_sheet: Supplementary Data 4
 
-# the parsed per-variant table (benchmarks/zanti_brca/zanti_variants.py)
+# the parsed per-variant table (analysis/calibration/zanti_brca/zanti_variants.py)
 data_dir: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/zanti_brca
 
 # ids are chrom:pos:ref:alt with this prefix on chrom, as the annotation pipeline writes them

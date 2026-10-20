@@ -1,11 +1,11 @@
-# DeepRVAT benchmark suite: benchmarks/deeprvat_benchmarks.py and deeprvat_benchmarks.ipynb.
+# DeepRVAT benchmark suite: analysis/_shared/deeprvat_benchmarks.py and deeprvat_benchmarks.ipynb.
 # Labels, colors and directions of all scores: configs/benchmarks.yaml (scores_config).
 
 scores_config: configs/benchmarks.yaml
 
 # DeepRVAT versions to benchmark: score name (labels/colors from scores_config, if listed
 # there) -> crossfit experiment. Each is scored on every benchmark variant set with
-# `sumstats_crossfit.py --apply` (benchmarks/deeprvat_scoring.py), into
+# `sumstats_crossfit.py --apply` (analysis/_shared/deeprvat_scoring.py), into
 # <exp_dir>/benchmark_scores/<variant set>.parquet.
 deeprvat_models:
   p29_permask_balanced_hcz3_ens4: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p29_permask_balanced_hcz3_ens4
@@ -30,7 +30,7 @@ deeprvat_models:
   # the same model trained on AC <= 1 (the perlof data)
   # perlof_v5_nopolyphen_cv: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_v5_nopolyphen_cv
   # gated_mono_ref_ac1: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/gated_mono_ref_ac1_cv
-  # perlof search (notebooks/perlof_search): range-scaled scores + skip + gated_mono's
+  # perlof search (analysis/model_search): range-scaled scores + skip + gated_mono's
   # regularization, missing scores masked, esmc / plddt NA flags, no BLOSUM62; seed repeats rep0-2
   # rsgmnb: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_r0
   # rsgmnb: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_ckema_r0
@@ -57,9 +57,9 @@ paths:
   # noise of the variance-explained benchmark
   genebass_unassociated: ${PERLOF_DATA}/project/ukbbgym/data/genebass_unassociated.parquet
   clinvar: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/clinvar_annotated.parquet
-  # songlab Hugging Face sets (benchmarks/gpn_msa/download.py); OMIM = songlab/omim
+  # songlab Hugging Face sets (analysis/benchmarks/gpn_msa/download.py); OMIM = songlab/omim
   gpn_msa_data_dir: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/gpn_msa
-  # annotation of the union of the songlab sets (benchmarks/gpn_msa/prepare_variants.py)
+  # annotation of the union of the songlab sets (analysis/benchmarks/gpn_msa/prepare_variants.py)
   gpn_star_anno: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/benchmark_vars_gpn_star/vep_annotations_processed_cadd_fill_na.parquet
   # frequent COSMIC variants (positives of the COSMIC benchmarks); gnomAD common = the MAF > 5%
   # variants of songlab/gnomad_balanced (in gpn_msa_data_dir), annotated in gpn_star_anno

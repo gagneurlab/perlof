@@ -15,7 +15,7 @@ groups: `exon_splice` (exons +/- 2 bp) and `intron` (the rest).
 Then run the annotation pipeline from <depmap.annotation_dir> as in prepare_variants.py.
 `--dry-run` only counts the SNVs of each region mode (needs just the GTF).
 
-    python depmap_variants.py [--config ../../configs/gpn_msa_benchmarks.yaml] [--dry-run]
+    python depmap_variants.py [--config ../../../configs/gpn_msa_benchmarks.yaml] [--dry-run]
 """
 
 import argparse
@@ -42,7 +42,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-REPO = Path(__file__).parents[2]
+REPO = Path(__file__).parents[3]
 REGIONS = ["all", "exon_splice", "cds_splice"]
 
 

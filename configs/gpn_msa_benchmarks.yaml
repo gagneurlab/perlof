@@ -1,15 +1,15 @@
 # GPN-MSA (Benegas et al., Nat. Biotechnol. 2025) Fig. 2 and GPN-Star (Ye, Benegas et al.,
 # Nature 2026) Figs. 2 and 4 benchmarks.
-# Run order: benchmarks/gpn_msa/README.md
+# Run order: analysis/benchmarks/gpn_msa/README.md
 
-# Hugging Face variant sets, DepMap and gnomAD constraint (benchmarks/gpn_msa/download.py)
+# Hugging Face variant sets, DepMap and gnomAD constraint (analysis/benchmarks/gpn_msa/download.py)
 data_dir: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/gpn_msa
 
 # ids are chrom:pos:ref:alt with this prefix on chrom, as the annotation pipeline writes them
 chrom_prefix: chr
 
 # Annotation pipeline run on the union of all benchmark variant sets
-# (benchmarks/gpn_msa/prepare_variants.py writes variant_metadata.parquet and the run config)
+# (analysis/benchmarks/gpn_msa/prepare_variants.py writes variant_metadata.parquet and the run config)
 annotation_dir: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/benchmark_vars_gpn_star
 
 # # DeepRVAT versions: score column (as in configs/benchmarks.yaml) -> crossfit experiment
@@ -25,7 +25,7 @@ deeprvat_models:
   deeprvat_elastic_net: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/sumstats_cadd_features/linear_crossfit_deeprvat_features
 
 depmap:
-  # every possible SNV of the labelled DepMap genes (benchmarks/gpn_msa/depmap_variants.py)
+  # every possible SNV of the labelled DepMap genes (analysis/benchmarks/gpn_msa/depmap_variants.py)
   annotation_dir: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/depmap_snvs
   # which SNVs of each gene's canonical transcript to enumerate (counts for the 4,734
   # labelled genes, from `depmap_variants.py --dry-run` on GENCODE v40):

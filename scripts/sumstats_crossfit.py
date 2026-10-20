@@ -75,7 +75,7 @@ from deeprvat2_sumstats.train_wes_hyperopt import (
     save_standardize_dict,
 )
 
-REPO_DIR = Path(__file__).resolve().parent.parent  # notebooks/ lives in the repo root
+REPO_DIR = Path(__file__).resolve().parent.parent  # scripts/ lives in the repo root
 EXP_DIR = Path(
     "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/sumstats_run_2_sig_single_trait"
 )
