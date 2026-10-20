@@ -7,7 +7,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from deeprvat2_sumstats.sumstats_data import (
+from perlof.sumstats_data import (
     assign_gene_folds,
     drop_heldout,
     load_sumstats_table,
@@ -19,7 +19,7 @@ from conftest import ANNOTATIONS
 
 def _crossfit():
     spec = importlib.util.spec_from_file_location(
-        "sumstats_crossfit", Path(__file__).parents[1] / "notebooks" / "sumstats_crossfit.py"
+        "sumstats_crossfit", Path(__file__).parents[1] / "scripts" / "sumstats_crossfit.py"
     )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

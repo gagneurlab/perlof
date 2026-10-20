@@ -1,6 +1,6 @@
 """PerLoFModel (its defaults: p29_permask_balanced_hcz3, configs/genebass_sumstats.yaml; the
 earlier releases' monotone skip and fixed anchors) and the training fixes that go with it:
-delayed early stopping, the EMA of |W|, the data cache's key."""
+delayed early stopping, the EMA of |W|."""
 
 import inspect
 
@@ -12,23 +12,23 @@ import pytorch_lightning as lt
 import torch
 import yaml
 
-from deeprvat2_sumstats.models import PerLoFModel
-from deeprvat2_sumstats.models.perlof import FIXED_OPTIONS, PRE_OPTION_VALUES
-from deeprvat2_sumstats.sumstats_data import prepare_data_sumstats
-from deeprvat2_sumstats.train_wes_hyperopt import (
+from perlof.models import PerLoFModel
+from perlof.models.perlof import FIXED_OPTIONS, PRE_OPTION_VALUES
+from perlof.sumstats_data import prepare_data_sumstats
+from perlof.train import (
     DelayedEarlyStopping,
     WeightEMA,
-    data_fingerprint,
     train_once,
 )
 
 from conftest import ANNOTATIONS
-from test_gated_mono import GM_CONFIG, MONO, X_ANNOTATIONS, _annotations
+from conftest import MODEL_CONFIG as PERLOF_FIXTURE
+from test_training import MODEL_OPTIONS, X_ANNOTATIONS, _annotations
 
 STATS = {"am_pathogenicity": [-2.0, 2.0], "cadd_raw": [-1.0, 3.0], "gpn_score": [-2.5, 1.5]}
 # the earlier releases' model (p16_rawema): the monotone skip, fixed anchors, no anchor penalty
 PL_CONFIG = {
-    **{k: v for k, v in GM_CONFIG.items() if k != "model_class"},
+    **MODEL_OPTIONS,
     "score_transform_stats": STATS,
     "score_clamp": [0.0, 1.5],
     **PRE_OPTION_VALUES,
@@ -208,29 +208,11 @@ def test_delayed_early_stopping_forgets_the_peak_before_start_epoch():
     assert es.stopped_epoch == 6 and float(es.best_score) == 3.0
 
 
-def test_data_fingerprint(sumstats_config):
-    base = data_fingerprint(sumstats_config, 0.3)
-    assert base != data_fingerprint(sumstats_config, 0.2)
-    changed = {**sumstats_config, "sumstats": {**sumstats_config["sumstats"], "min_plof_variants": 5}}
-    assert base != data_fingerprint(changed, 0.3)
-    # the model, the trainer and the seed do not change the batches
-    same = {**sumstats_config, "model": {"type": "perlof"}, "repeat": "rep3", "training": {}}
-    assert base == data_fingerprint(same, 0.3)
-
-
-PERLOF_FIXTURE = {
-    "model_class": "perlof", "consequence_columns": ["loftee_"], "score_columns": ["am_pathogenicity", "cadd_raw"],
-    "context_columns": [], "score_hidden": [8], "ctx_hidden": [8, 8], "head_hidden": [8, 8],
-    "optimizer": {"lr": 0.001, "weight_decay": 0.01},
-    "metrics": {"objective": "avg_correlation", "objective_mode": "max"},
-}
-
-
 @pytest.mark.parametrize("with_val", [False, True])
 def test_fixed_epochs_keeps_the_weights_at_the_end(sumstats_config, tmp_path, with_val):
     """training.fixed_epochs: exactly that many epochs, no selection, the (EMA) weights at
     the end as best_model.ckpt; also without validation genes, all of them training."""
-    from deeprvat2_sumstats.sumstats_data import load_sumstats_table, make_batches_sumstats, split_train_val_genes
+    from perlof.sumstats_data import load_sumstats_table, make_batches_sumstats, split_train_val_genes
 
     df, _ = load_sumstats_table(sumstats_config, ANNOTATIONS)
     genes = split_train_val_genes(df, sumstats_config, 0.3)
@@ -257,7 +239,7 @@ def test_fixed_epochs_keeps_the_weights_at_the_end(sumstats_config, tmp_path, wi
 
 
 def test_no_validation_batch_needs_fixed_epochs(sumstats_config, tmp_path):
-    from deeprvat2_sumstats.sumstats_data import load_sumstats_table, make_batches_sumstats
+    from perlof.sumstats_data import load_sumstats_table, make_batches_sumstats
 
     df, _ = load_sumstats_table(sumstats_config, ANNOTATIONS)
     genes = {"train": sorted(df["gene_id"].unique().to_list()), "val": []}
@@ -274,7 +256,7 @@ def test_no_validation_batch_needs_fixed_epochs(sumstats_config, tmp_path):
 def test_unit_weights(sumstats_config):
     """sumstats.unit_weights: w_k = 1 for every variant, the anchor the plain mean of the pLoF
     effects; off by default (inverse-variance weights)."""
-    from deeprvat2_sumstats.sumstats_data import load_sumstats_table
+    from perlof.sumstats_data import load_sumstats_table
 
     ivw, _ = load_sumstats_table(sumstats_config, ANNOTATIONS)
     assert ivw["w"].n_unique() > 1

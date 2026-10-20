@@ -11,22 +11,12 @@ import pytest
 
 ANNOTATIONS = ["am_pathogenicity", "loftee_hc", "cadd_raw"]
 
+# a small PerLoFModel over the fixture's two scores
 MODEL_CONFIG = {
-    "activation": "LeakyReLU",
-    "dropout": 0.0,
-    "metrics": {
-        "all": {"MAE": {}, "MSE": {}},
-        "loss": "MSE",
-        "objective": "avg_abs_correlation",
-        "objective_mode": "max",
-    },
-    "optimizer": {"config": {"lr": 0.001}, "type": "AdamW"},
-    "phi_hidden_dim": 4,
-    "phi_layers": 2,
-    "pool": "sum",
-    "use_batchnorm": False,
-    "use_sigmoid": False,
-    "use_skip_connection": False,
+    "model_class": "perlof", "consequence_columns": ["loftee_"], "score_columns": ["am_pathogenicity", "cadd_raw"],
+    "context_columns": [], "score_hidden": [8], "ctx_hidden": [8, 8], "head_hidden": [8, 8],
+    "optimizer": {"lr": 0.001, "weight_decay": 0.01},
+    "metrics": {"objective": "avg_correlation", "objective_mode": "max"},
 }
 
 
@@ -96,8 +86,7 @@ def sumstats_config(tmp_path):
         },
         "model": {
             "config": copy.deepcopy(MODEL_CONFIG),
-            "kwargs": {"phi_only": True},
-            "type": "DeepSet",
+            "type": "perlof",
         },
         "training": {
             "pl_trainer": {

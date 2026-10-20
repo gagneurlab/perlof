@@ -1,4 +1,4 @@
-# The PerLoF model: PerLoFModel (deeprvat2_sumstats.models.perlof) trained on the Genebass summary
+# The PerLoF model: PerLoFModel (perlof.models.perlof) trained on the Genebass summary
 # statistics of AC 1 variants. This is the default config of scripts/sumstats_crossfit.py and
 # scripts/sumstats_ensemble.sh: `p29_permask_balanced_hcz3` of analysis/model_search (round 29,
 # analysis/model_search/HANDOVER_ROUND29.md), whose 4-seed ensemble is
@@ -7,9 +7,8 @@
 # The score is an ensemble: the mean of cross-fitted runs of this config that differ only in their
 # seed (scripts/sumstats_ensemble.sh; see docs/training.md).
 # The earlier releases are p16_rawema (configs/genebass_sumstats_vesm.yaml; PERLoF) and p19_feat
-# (configs/genebass_sumstats_plus_vesm.yaml; PERLoF+). Their predecessor, GatedMonoModel with a clamp
-# of the scores from -0.5 (`rsgmnb_ckema`), is configs/genebass_sumstats_gated_mono.yaml; the DeepSet
-# config configs/genebass_sumstats_deepset.yaml.
+# (configs/genebass_sumstats_plus_vesm.yaml; PERLoF+). Their predecessors (GatedMonoModel,
+# `rsgmnb_ckema`, and the DeepSet) and their configs are in the git history.
 
 # Seed of the run: base_seed + N for `repeat: repN`. sumstats_ensemble.sh writes one config per
 # seed (rep0, rep1, ...) from this file.
@@ -79,7 +78,7 @@ rare_variant_annotations:
 - vesm3b
 - vesm3b_is_na
 
-# PerLoFModel (deeprvat2_sumstats.models.perlof): the scores enter monotonically, range-scaled onto
+# PerLoFModel (perlof.models.perlof): the scores enter monotonically, range-scaled onto
 # [0, 1] and clamped to score_clamp ([0, .inf]: the top open), a missing score at 0 (the benign end);
 # each is scaled by a context gate. Plus a small unconstrained part (free_skip, shrunk by its l2
 # penalty), anchors learned from the pLoF anchor after beta1_warmup_epochs, and the pooled LOFTEE HC

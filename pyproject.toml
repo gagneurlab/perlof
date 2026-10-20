@@ -3,9 +3,9 @@ build-backend = "hatchling.build"
 requires = [ "hatchling" ]
 
 [project]
-name = "deeprvat2-sumstats"
+name = "perlof"
 version = "0.1.0"
-description = "DeepRVAT2 gene impairment model trained from single-variant summary statistics"
+description = "PERLoF: the fraction of a gene's pLoF effect a variant has, trained from single-variant summary statistics"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.11,<3.14"
@@ -27,15 +27,14 @@ dependencies = [
 ]
 # sorted-nearest 0.0.41 ships no wheels (sdist only) and fails to build without Python headers
 optional-dependencies.annotation = [ "pybigwig", "pyfaidx", "pyranges<1", "snakemake==9.5.1", "snakemake-executor-plugin-slurm", "sorted-nearest==0.0.39" ]
-optional-dependencies.bgen = [ "bgen==1.8.1" ]
 optional-dependencies.dev = [ "huggingface-hub>=2.2", "pre-commit", "pytest" ]
 optional-dependencies.docs = [ "mkdocs<2", "mkdocs-material", "mkdocstrings[python]" ]
 optional-dependencies.genebass = [ "hail>=0.2.130", "ipykernel" ]
 optional-dependencies.notebooks = [ "ipykernel", "plotnine", "statsmodels" ]
-scripts.deeprvat2-sumstats-burdens = "deeprvat2_sumstats.run_burdens:main"
+scripts.perlof-score = "perlof.scoring:main"
 
 [tool.hatch.build.targets.wheel]
-packages = [ "src/deeprvat2_sumstats" ]
+packages = [ "src/perlof" ]
 
 [tool.ruff]
 line-length = 88

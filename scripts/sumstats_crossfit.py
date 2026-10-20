@@ -13,7 +13,7 @@ p-value rank within each trait, the K-fold version of the notebook's train/val s
   training variants are the "has seen it" check against the held-out ones.
 
 Everything else (config, data prep, `run_trainer_sweep_local` / `train_once`) is the
-notebook's. Scores are computed with `run_burdens.cmd_vep`, which reads each model's
+notebook's. Scores are computed with `perlof.scoring.cmd_vep`, which reads each model's
 annotation list and scaling factors from its checkpoint.
 
     mkdir -p slurm_logs
@@ -61,8 +61,8 @@ import polars as pl
 import torch
 import yaml
 
-from deeprvat2_sumstats.run_burdens import cmd_vep
-from deeprvat2_sumstats.sumstats_data import (
+from perlof.scoring import cmd_vep
+from perlof.sumstats_data import (
     assign_gene_folds,
     drop_heldout,
     load_sumstats_table,
@@ -70,7 +70,7 @@ from deeprvat2_sumstats.sumstats_data import (
     make_calibration_batch,
     split_train_val_genes,
 )
-from deeprvat2_sumstats.train_wes_hyperopt import (
+from perlof.train import (
     run_trainer_sweep_local,
     save_standardize_dict,
 )

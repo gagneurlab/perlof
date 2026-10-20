@@ -1,52 +1,55 @@
-# deeprvat2_sumstats
+# perlof
 
-Train the DeepRVAT2 gene impairment model from **single-variant summary statistics**
-(e.g. Genebass) instead of individual-level genotypes and phenotypes, then compute
-burdens with it and benchmark it against the individual-level (WES-trained) model.
-
-The per-variant objective reuses the stock `DeepSet` model and training loop: the data
-preparation lays out one pseudo-sample per variant such that the standard masked MSE
-*is* the inverse-variance-weighted summary-statistic loss. See
+PERLoF scores a variant by the fraction of its gene's pLoF effect it has. The model
+(`PerLoFModel`) is monotone in the input variant scores and is trained from
+**single-variant summary statistics** (Genebass) instead of individual-level genotypes
+and phenotypes: per gene-trait pair, a variant's effect is modelled as PERLoF × the
+gene's pLoF effect, with the inverse-variance-weighted summary-statistic loss. See
 [docs/method.md](docs/method.md) and [docs/training.md](docs/training.md).
 
 ## Layout
 
 ```
-src/deeprvat2_sumstats/
-  model.py               DeepSet / DeepSetAggPhiOnly        (from deeprvat2)
-  sumstats_data.py       summary-statistic data prep         (from implement_sumstat_training.ipynb)
-  train_wes_hyperopt.py  training loop, wandb sweeps          (from deeprvat2_analysis hpopt_1_5)
-  wes_data_loader.py     gene split, annotation scaling, WES data prep
-  run_burdens.py         variant scoring, burdens, BGEN, allele counts (CLI)
-configs/                 run configs
+src/perlof/
+  models/                PerLoFModel (perlof.py), the shared base class and annotation classes
+  sumstats_data.py       summary-statistic data prep: tables, gene splits, batches, scaling
+  train.py               training loop (train_once), wandb sweeps
+  scoring.py             scoring variants with a trained model (CLI: perlof-score)
+  vep_benchmarks.py      benchmark metrics used by analysis/
+scripts/                 crossfit training and scoring (sumstats_crossfit.py), seed ensembles
+configs/                 run configs (genebass_sumstats.yaml: the current model)
+analysis/                analyses and paper figures, see analysis/README.md
+utils/                   data preparation: annotation pipeline, Genebass extraction, precomputed scores
 docs/                    mkdocs site
 tests/                   synthetic-data tests (no real data)
 ```
 
-`model.py`, `train_wes_hyperopt.py`, `wes_data_loader.py` and `run_burdens.py` were
-extracted with their git history from
+`sumstats_data.py`, `train.py` and `scoring.py` started as files of
 [deeprvat2](https://github.com/ShubhankarLondhe/deeprvat2) and
-[deeprvat2_analysis](https://github.com/HolEv/deeprvat2_analysis):
-`git log --follow <file>` shows where each came from.
+[deeprvat2_analysis](https://github.com/HolEv/deeprvat2_analysis), extracted with their
+git history: `git log --follow <file>` shows where each came from.
 
 ## Install
 
 ```bash
 mamba env create -f environment.yaml
-mamba activate deeprvat2_sumstats
+mamba activate perlof
 pip install -e ".[dev,docs]"
 pre-commit install
 ```
 
 ## Use
 
-```python
-from deeprvat2_sumstats.sumstats_data import prepare_data_sumstats
-from deeprvat2_sumstats.train_wes_hyperopt import run_trainer_sweep_local
+```bash
+# train the cross-fitted models of one seed and score their held-out variants
+python scripts/sumstats_crossfit.py --help
+# an ensemble over seeds
+scripts/sumstats_ensemble.sh EXP_DIR 4
+# score variants with a trained model
+perlof-score --help
 ```
 
-Full example in [docs/training.md](docs/training.md). Burdens and association-test
-inputs: `deeprvat2-sumstats-burdens --help`, see [docs/burdens.md](docs/burdens.md).
+Full example in [docs/training.md](docs/training.md).
 
 ## Development
 

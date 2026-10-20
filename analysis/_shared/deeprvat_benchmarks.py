@@ -75,7 +75,7 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 from deeprvat_scoring import score_variants  # noqa: E402
 
-from deeprvat2_sumstats.vep_benchmarks import (  # noqa: E402
+from perlof.vep_benchmarks import (  # noqa: E402
     COORDS,
     collapse_regions,
     evaluate,

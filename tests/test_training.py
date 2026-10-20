@@ -1,16 +1,17 @@
-"""GatedMonoModel through `train_once` with the training options of the PerLoF reference
-(gene batches, weight EMA, delayed checkpoint, snapshots), and its gate penalty."""
+"""Training through `train_once` with the training options of the PerLoF reference (gene
+batches, weight EMA, delayed checkpoint, snapshots, the calibration criterion), and the
+data preparation it trains on."""
 
 import polars as pl
 import pytest
 import torch
 
-from deeprvat2_sumstats.models import GatedMonoModel
-from deeprvat2_sumstats.sumstats_data import prepare_data_sumstats
-from deeprvat2_sumstats.train_wes_hyperopt import WeightEMA, train_once
-from deeprvat2_sumstats.wes_data_loader import standardize_batches
+from perlof.models import PerLoFModel
+from perlof.models.perlof import PRE_OPTION_VALUES
+from perlof.sumstats_data import prepare_data_sumstats, standardize_batches
+from perlof.train import WeightEMA, train_once
 
-from conftest import ANNOTATIONS
+from conftest import ANNOTATIONS, MODEL_CONFIG
 
 X_ANNOTATIONS = [
     "am_pathogenicity",
@@ -25,8 +26,7 @@ X_ANNOTATIONS = [
     "loftee_hc",
 ]
 MONO = ["am_pathogenicity", "cadd_raw", "gpn_score"]
-GM_CONFIG = {
-    "model_class": "gated_mono",
+MODEL_OPTIONS = {
     "consequence_columns": ["consequence_", "loftee_"],
     "score_columns": MONO,
     "context_columns": ["relative_cds_position"],
@@ -39,24 +39,6 @@ GM_CONFIG = {
     "optimizer": {"lr": 0.001, "weight_decay": 0.01},
     "metrics": {"objective": "avg_correlation", "objective_mode": "max"},
 }
-# the fixture's two scores
-FIXTURE_CONFIG = {
-    **GM_CONFIG,
-    "consequence_columns": ["loftee_"],
-    "score_columns": ["am_pathogenicity", "cadd_raw"],
-    "context_columns": [],
-    "score_signs": None,
-    "score_transformation": "range",
-    "mask_missing_scores": True,
-    "score_skip": True,
-}
-
-
-def _model(seed=0, **overrides):
-    torch.manual_seed(seed)
-    return GatedMonoModel(annotations=X_ANNOTATIONS, n_genes=5, **{**GM_CONFIG, **overrides}).eval()
-
-
 def _annotations(V=300, seed=0):
     """Random scores and NA flags; each variant missense, stop_gained or synonymous."""
     g = torch.Generator().manual_seed(seed)
@@ -74,7 +56,7 @@ def _annotations(V=300, seed=0):
 def _train(config, tmp_path, name, **model_overrides):
     batch_dict, betas, standardize_dict, *_ = prepare_data_sumstats(config, ANNOTATIONS)
     config["run_name"] = name
-    config["model"] = {"type": "gated_mono", "config": {**FIXTURE_CONFIG, **model_overrides}}
+    config["model"] = {"type": "perlof", "config": {**MODEL_CONFIG, **model_overrides}}
     train_once(
         config=config, batch_dict_all=batch_dict, betas=betas, anno_cols_all=ANNOTATIONS,
         log_dir=tmp_path / "logs", feature_groups=None, feature_group_sets=None, arch_presets=None,
@@ -91,11 +73,11 @@ def test_reference_training_options(sumstats_config, tmp_path):
     sumstats_config["training"]["checkpoint"] = {"start_epoch": 2, "snapshot_every": 2}
     model_dir = _train(sumstats_config, tmp_path, "ref")
     ckpt = torch.load(model_dir / "best_model.ckpt", weights_only=False)
-    assert ckpt["epoch"] >= 2 and ckpt["hyper_parameters"]["model_class"] == "gated_mono"
+    assert ckpt["epoch"] >= 2 and ckpt["hyper_parameters"]["model_class"] == "perlof"
     # every 2nd epoch from start_epoch on (Lightning counts epochs from 0, saves at 1, 3, 5)
     snapshots = sorted(p.name for p in (model_dir / "snapshots").iterdir())
     assert snapshots == ["epoch0003.ckpt", "epoch0005.ckpt"]
-    snap = GatedMonoModel.load_from_checkpoint(model_dir / "snapshots" / snapshots[0], weights_only=False)
+    snap = PerLoFModel.load_from_checkpoint(model_dir / "snapshots" / snapshots[0], weights_only=False)
     assert snap.hparams.annotation_standardize_dict is not None
     # the snapshots are of the averaged weights, which differ between epochs
     other = torch.load(model_dir / "snapshots" / snapshots[1], weights_only=False)["state_dict"]
@@ -153,61 +135,10 @@ def test_standardize_ignores_flagged_fill_values():
     assert not torch.allclose(plain["train"]["annotations"][:4, 0], observed["train"]["annotations"][:, 0])
 
 
-def test_gate_penalty_off_by_default():
-    model = _model()
-    assert model.hparams.gate_l1 == 0.0
-    _, penalties, _ = model._score(_annotations())
-    assert "gate_l1" not in penalties
-    # the same weights and the same φ as a model built with the option
-    torch.testing.assert_close(model.score_variants(_annotations()), _model(gate_l1=0.5).score_variants(_annotations()))
-
-
-def test_gate_penalty_covers_the_classes_and_scores():
-    x = _annotations()
-    model = _model(gate_l1=0.5, gate_l1_classes=["synonymous"], gate_l1_scores=["gpn_"])
-    with torch.no_grad():  # a gate that differs between variants and scores
-        model.gate.weight.normal_()
-    phi, penalties, extras = model._score(x)
-    weight, value = penalties["gate_l1"]
-    synonymous = x[:, X_ANNOTATIONS.index("consequence_synonymous_variant")] == 1
-    observed = x[:, X_ANNOTATIONS.index("gpn_score_is_na")] == 0
-    expected = extras["gate"][synonymous & observed, MONO.index("gpn_score")].mean()
-    assert weight == 0.5 and float(value) == pytest.approx(float(expected), rel=1e-5)
-    # every variant, every score: the mean gate over the observed pairs
-    _, penalties, extras = _model(gate_l1=0.5)._score(x)
-    assert float(penalties["gate_l1"][1]) == pytest.approx(float(extras["gate"][extras["observed"]].mean()), rel=1e-5)
-    # no covered variant: 0, and the gradient reaches the gate only
-    none = x[~synonymous]
-    assert float(model._score(none)[1]["gate_l1"][1]) == 0.0
-    value.backward()
-    assert model.gate.weight.grad.abs().sum() > 0 and model.head.out.weight.grad is None
-
-
-@pytest.mark.parametrize(
-    "overrides, match",
-    [
-        ({"gate_l1": -1.0}, "gate_l1 must be a number >= 0"),
-        ({"gate_l1": 0.1, "score_gate": False}, "gate_l1 needs score_gate"),
-        ({"gate_l1_classes": ["nonsense"]}, "gate_l1_classes .* unknown"),
-        ({"gate_l1_scores": ["blosum"]}, "gate_l1_scores .* select no monotone score"),
-    ],
-)
-def test_gate_penalty_invalid(overrides, match):
-    with pytest.raises(ValueError, match=match):
-        _model(**overrides)
-
-
-def test_train_once_with_gate_penalty(sumstats_config, tmp_path):
-    model_dir = _train(sumstats_config, tmp_path, "gate", gate_l1=0.1, gate_l1_scores=["cadd_raw"])
-    ckpt = torch.load(model_dir / "best_model.ckpt", weights_only=False)
-    assert ckpt["hyper_parameters"]["gate_l1"] == 0.1
-    assert GatedMonoModel.load_from_checkpoint(model_dir / "best_model.ckpt", weights_only=False).gate_l1_score_mask.tolist() == [False, True]
-
-
 def test_calibration_criterion():
     """Two groups, 25 genes with one variant each in bin 0.2-0.3 and (group 0 only) 5 genes
     in bin 0.7-0.8, which has too few genes to count."""
-    from deeprvat2_sumstats.models.base import calibration_criterion
+    from perlof.models.base import calibration_criterion
 
     n = 30
     phi = torch.cat([torch.full((25,), 0.25), torch.full((5,), 0.75)])
@@ -238,7 +169,7 @@ def _calibration_file(config, tmp_path):
 
 def test_checkpoint_on_the_calibration_criterion(sumstats_config, tmp_path):
     """With a calibration batch the model logs val_calib_crit, and the checkpoint can monitor it."""
-    from deeprvat2_sumstats.sumstats_data import make_calibration_batch
+    from perlof.sumstats_data import make_calibration_batch
 
     batch_dict, betas, standardize_dict, *_ = prepare_data_sumstats(sumstats_config, ANNOTATIONS)
     genes = [*batch_dict["train"]["genes"], *batch_dict["val"]["genes"]]
@@ -247,8 +178,8 @@ def test_checkpoint_on_the_calibration_criterion(sumstats_config, tmp_path):
     )
     assert batch_dict["calib"]["groups"].shape[1] == 4 and batch_dict["calib"]["annotations"].shape[1] == len(ANNOTATIONS)
     sumstats_config["run_name"] = "calib"
-    sumstats_config["model"] = {"type": "gated_mono", "config": {
-        **FIXTURE_CONFIG, "metrics": {"objective": "calib_crit", "objective_mode": "min"}}}
+    sumstats_config["model"] = {"type": "perlof", "config": {
+        **MODEL_CONFIG, "metrics": {"objective": "calib_crit", "objective_mode": "min"}}}
     sumstats_config["training"]["pl_trainer"].update(max_epochs=3, min_epochs=3)
     train_once(
         config=sumstats_config, batch_dict_all=batch_dict, betas=betas, anno_cols_all=ANNOTATIONS,
@@ -269,7 +200,7 @@ def test_calibration_objective_needs_the_batch(sumstats_config, tmp_path):
 def test_anchor_variance_correction(sumstats_config):
     """sumstats.anchor_variance_correction: the loss is the MSE minus the mean of
     min(v1, cap·β1²)·φ² over the variants that are not the anchor's own; off by default."""
-    from deeprvat2_sumstats.models.base import ANCHOR_VAR_CAP
+    from perlof.models.base import ANCHOR_VAR_CAP
 
     plain, *_ = prepare_data_sumstats(sumstats_config, ANNOTATIONS)
     assert "beta1_var" not in plain["train"]
@@ -277,10 +208,11 @@ def test_anchor_variance_correction(sumstats_config):
     batch_dict, betas, *_ = prepare_data_sumstats(sumstats_config, ANNOTATIONS)
     batch = batch_dict["train"]
     assert "beta1_var" not in batch_dict["val"] and batch["anchor_row"].sum() > 0
-    make = lambda: (torch.manual_seed(0), GatedMonoModel(  # noqa: E731
+    torch.manual_seed(0)
+    model = PerLoFModel(
         annotations=ANNOTATIONS, n_genes=len(batch["genes"]), betas=betas, sign_batch=batch,
-        **{k: v for k, v in FIXTURE_CONFIG.items() if k != "score_skip"}, score_skip=True).eval())[1]
-    model = make()
+        **{k: v for k, v in MODEL_CONFIG.items() if k != "model_class"}, **PRE_OPTION_VALUES,
+    ).eval()
     model.log = lambda *a, **k: None
     with torch.no_grad():
         model.skip.weight.fill_(0.5)  # a φ that is not ≈ 0
@@ -298,7 +230,7 @@ def test_anchor_variance_correction(sumstats_config):
 def test_train_variant_threshold(sumstats_config):
     """The extended table: the same genes, anchors and reference rows, plus the rows up to
     train_variant_threshold, flagged."""
-    from deeprvat2_sumstats.sumstats_data import load_sumstats_table
+    from perlof.sumstats_data import load_sumstats_table
 
     sumstats_config["sumstats"]["variant_threshold"] = 1
     ref, _ = load_sumstats_table(sumstats_config, ANNOTATIONS)
@@ -310,3 +242,22 @@ def test_train_variant_threshold(sumstats_config):
     assert ext.height > ref.height and set(ext["gene_id"]) == set(ref["gene_id"])
     assert ext.filter(pl.col("is_reference")).drop("is_reference").sort(key).equals(ref.sort(key))
     assert (ext.filter(~pl.col("is_reference"))["AC_proxy"] == 2).all() and not ext.filter(~pl.col("is_reference"))["anchor_row"].any()
+
+
+def test_batches(sumstats_config):
+    batch_dict, betas, standardize_dict, variant_df, scales = prepare_data_sumstats(
+        sumstats_config, ANNOTATIONS, seed_gene_val_frac=0.3
+    )
+    train, val = batch_dict["train"], batch_dict["val"]
+    assert not set(train["genes"]) & set(val["genes"])
+    assert betas.shape[0] == train["n_genes"]
+    # float w_k / W_j mask on train sums to one per gene; boolean mask on val
+    assert train["phenotype_mask"].dtype == torch.float32
+    assert torch.isclose(
+        train["phenotype_mask"].sum(), torch.tensor(float(train["n_genes"]))
+    )
+    assert val["phenotype_mask"].dtype == torch.bool
+    # one trait per gene
+    assert (
+        variant_df.select("gene_id", "phenotype").unique()["gene_id"].is_unique().all()
+    )

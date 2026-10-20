@@ -1,16 +1,165 @@
 import logging
 from pathlib import Path
 
+import numpy as np
 import polars as pl
 import torch
 
-from deeprvat2_sumstats.wes_data_loader import (
-    _split_seed_genes,
-    smart_standardize,
-    standardize_batches,
-)
-
 logger = logging.getLogger(__name__)
+
+
+# --------------------------------------------------------------------------
+# annotation scaling, gene splits and single-batch loaders (from the former
+# wes_data_loader.py, the individual-level WES path this training started from)
+# --------------------------------------------------------------------------
+def smart_standardize(annos_np, anno_cols, standardize_dict=None):
+    """Standardize only continuous features, leave binary/categorical alone.
+
+    Copied from ``wgs_training/train_data_loader.py``. Binary columns (values in
+    {0, 1}) keep their meaning; everything else is scaled by median and IQR, which
+    are robust to the spiky, heavy-tailed annotation distributions. Pass the dict
+    fitted on train when transforming val, so validation genes never inform it.
+    """
+    # Identify binary features (only take values 0, 1, or NaN)
+    if standardize_dict is None:
+        binary_features = []
+        standardize_dict = {}
+        for i, col_name in enumerate(anno_cols):
+            unique_vals = np.unique(annos_np[:, i][~np.isnan(annos_np[:, i])])
+            if len(unique_vals) <= 2 and set(unique_vals).issubset({0, 1}):
+                binary_features.append(i)
+            else:
+                col = annos_np[:, i]
+                mask = ~np.isnan(col)
+                if mask.sum() > 0:
+                    median = np.median(col[mask])
+                    iqr = np.percentile(col[mask], 75) - np.percentile(col[mask], 25)
+                    standardize_dict[col_name] = {
+                        "col": i,
+                        "median": median,
+                        "iqr": iqr,
+                    }
+
+    annos_standardized = annos_np.copy()
+
+    for _, stats in standardize_dict.items():
+        i = stats["col"]
+        median = stats["median"]
+        iqr = stats["iqr"]
+        col = annos_np[:, i]
+        if iqr > 1e-6:
+            annos_standardized[:, i] = (col - median) / iqr
+        else:
+            annos_standardized[:, i] = col - median
+
+    return annos_standardized, standardize_dict
+
+
+def _nan_where_flagged(annos_np, anno_cols, na_suffix):
+    """Copy of the annotations with every value whose `<column>_is_na` flag is set
+    replaced by NaN, so that the fill values do not enter the fitted factors."""
+    out = annos_np.astype(np.float64, copy=True)
+    index = {a: i for i, a in enumerate(anno_cols)}
+    for name, i in index.items():
+        base = name[: -len(na_suffix)]
+        if name.endswith(na_suffix) and base in index:
+            out[annos_np[:, i] == 1, index[base]] = np.nan
+    return out
+
+
+def standardize_batches(batch_dict, anno_cols, na_suffix=None):
+    """Fit smart_standardize on the train batch, apply it to train and val.
+
+    With `na_suffix` (e.g. "_is_na"), a value whose flag `<column><na_suffix>` is set
+    is a fill value, not a measurement, and is left out of the fit (it is still
+    transformed, the model masks it).
+    """
+    train_np = batch_dict["train"]["annotations"].numpy()
+    fit_np = train_np if na_suffix is None else _nan_where_flagged(train_np, anno_cols, na_suffix)
+    _, standardize_dict = smart_standardize(fit_np, anno_cols)
+    train_annos, _ = smart_standardize(train_np, anno_cols, standardize_dict=standardize_dict)
+    batch_dict["train"]["annotations"] = torch.tensor(
+        train_annos, dtype=torch.float32
+    )
+    val_annos, _ = smart_standardize(
+        batch_dict["val"]["annotations"].numpy(),
+        anno_cols,
+        standardize_dict=standardize_dict,
+    )
+    batch_dict["val"]["annotations"] = torch.tensor(val_annos, dtype=torch.float32)
+    logger.info(
+        "Standardized %d of %d annotations (the rest are binary)",
+        len(standardize_dict),
+        len(anno_cols),
+    )
+    return batch_dict, standardize_dict
+
+
+def slice_batch_annotations(batch, col_indices):
+    """Select a subset of annotation columns (notebook cell 32's am_plof_idx idiom).
+
+    Shallow copy: only ``annotations`` is replaced, everything else is shared with
+    the cached batch, so this costs one tensor per trial instead of a deep copy.
+    """
+    new_batch = dict(batch)
+    new_batch["annotations"] = batch["annotations"][:, col_indices]
+    return new_batch
+
+
+class OneBatchDataset(torch.utils.data.Dataset):
+    """Verbatim from train_wes.ipynb (cell 42)."""
+
+    def __init__(self, batch):
+        self.batch = batch
+
+    def __len__(self):
+        return 1  # only one batch
+
+    def __getitem__(self, idx):
+        return self.batch  # always return the same batch
+
+
+def make_single_batch_dataloaders(batch_dict):
+    """Verbatim from train_wes.ipynb (cell 42)."""
+    data_loaders = {}
+    for key in ["train", "val"]:
+        batch = batch_dict[key]
+        ds = OneBatchDataset(batch)
+        dl = torch.utils.data.DataLoader(
+            ds,
+            batch_size=None,  # IMPORTANT: dataset directly returns a dict
+            shuffle=False,
+        )
+        data_loaders[key] = dl
+    return data_loaders["train"], data_loaders["val"]
+
+
+def _split_seed_genes(present_seed_df, seed_gene_val_frac):
+    """Notebook cell 18: even split along the p-value rank, per phenotype."""
+    genes_to_sample = (
+        present_seed_df.group_by("phenotype")
+        .agg(pl.len().alias("count"))
+        .with_columns((pl.col("count") * seed_gene_val_frac).round().alias("n_genes"))
+    )
+    genes_to_sample = dict(
+        zip(genes_to_sample["phenotype"], genes_to_sample["n_genes"].cast(int))
+    )
+
+    val_genes = []
+    train_genes = []
+    for key in genes_to_sample.keys():
+        sub_df = present_seed_df.filter(pl.col("phenotype") == key)
+        L = len(sub_df)
+        boolean_vector = np.zeros(L, dtype=bool)
+        if genes_to_sample[key] > 0:
+            true_indices = np.round(
+                np.linspace(0, L - 1, genes_to_sample[key])
+            ).astype(int)
+            boolean_vector[true_indices] = True
+        val_genes.extend(sub_df.filter(boolean_vector)["gene_id"].to_list())
+        train_genes.extend(sub_df.filter(~boolean_vector)["gene_id"].to_list())
+    return {"train": train_genes, "val": val_genes}
+
 
 
 def _trait_scale(df, enabled):
@@ -34,7 +183,7 @@ def _trait_scale(df, enabled):
 def train_mask(weight, gene_idx, n_genes, normalize_per_gene=True):
     """[V, G] float mask of the train batch, one non-zero per variant.
 
-    `DeepSet.training_step` computes `sum(mask * err^2) / sum(mask)`, so the mask is
+    `SumStatModelBase.training_step` computes `sum(mask * err^2) / sum(mask)`, so the mask is
     the loss weighting:
 
     * normalize_per_gene (the tex objective): `w_k / W_j`, W_j = sum of the gene's
@@ -59,18 +208,17 @@ def train_mask(weight, gene_idx, n_genes, normalize_per_gene=True):
 def make_batch_sumstats(
     df, genes, anno_cols, weighted_mask, normalize_per_gene=True, anchor_variance=False
 ):
-    """One full batch in the layout the stock `DeepSet` expects: one pseudo-sample per
+    """One full batch in the layout `SumStatModelBase` trains on: one pseudo-sample per
     variant.
 
-    Mirrors `wes_data_loader.make_batch`, with sample -> variant. `phenotypes` and
+    Mirrors the former WES loader's `make_batch`, with sample -> variant. `phenotypes` and
     `phenotype_mask` are one-hot in the gene axis, so both are [V, G] but hold only V
-    non-zeros -- that density is the price of not writing a custom training step
-    (~0.5 GiB per [V, G] tensor on the train split, plus as much again for the pooling
-    buffers inside `DeepSetAggPhiOnly.forward`).
+    non-zeros -- the layout of the individual-level training this started from
+    (~0.5 GiB per [V, G] tensor on the train split).
 
     `weighted_mask` selects which of the two mask roles this batch plays:
 
-    * True (train): float mask holding `w_k / W_j`, which turns `DeepSet.training_step`'s
+    * True (train): float mask holding `w_k / W_j`, which turns `SumStatModelBase.training_step`'s
       `masked.sum() / mask.sum()` into exactly the tex objective; `w_k` alone with
       `normalize_per_gene=False` (see `train_mask`).
     * False (val): boolean mask, because `on_validation_epoch_end` indexes with it.
@@ -126,8 +274,7 @@ def make_batch_sumstats(
         "n_variants": n_variants,
         # Compact per-variant copies. The model never looks at these -- they are for the
         # diagnostics and the objective check below, which would otherwise have to dig
-        # them back out of the one-hot matrices. NB: do not add a key called `gene_idx`,
-        # which `DeepSet._select_gene_params` would read as a gene-batch subset.
+        # them back out of the one-hot matrices.
         ## NOT ACTUALLY USED IN TRAINING, just for diagnostics and the objective check below.
         "target": target,
         "weight": weight,

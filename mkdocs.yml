@@ -1,4 +1,4 @@
-site_name: DeepRVAT2 sumstats
+site_name: PERLoF
 repo_url: https://github.com/HolEv/deeprvat2_sumstats
 
 theme:
@@ -12,7 +12,6 @@ nav:
   - Method: method.md
   - Data: data.md
   - Training: training.md
-  - Burdens & benchmarking: burdens.md
   - API: api.md
 
 markdown_extensions:

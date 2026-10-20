@@ -1,7 +1,7 @@
 """`PerLoFModel`: φ monotone in the variant scores, each score scaled by a context gate.
 
 The defaults are the current PERLoF model, `p29_permask_balanced_hcz3` of
-notebooks/perlof_search (configs/genebass_sumstats.yaml): the monotone core plus a free
+analysis/model_search (configs/genebass_sumstats.yaml): the monotone core plus a free
 part (`free_skip`), anchors learned from the pLoF anchor after a warm-up (`beta1_free`,
 `beta1_warmup_epochs`), the pooled anchor penalty and a range-scaled score clamped to
 [0, ∞). With `free_skip: null`, `beta1_free: false`, `anchor_penalty: null` and
@@ -90,12 +90,12 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from deeprvat2_sumstats.models.annotation_classes import (
+from perlof.models.annotation_classes import (
     mask_scores,
     partition_annotations,
     score_na_flags,
 )
-from deeprvat2_sumstats.models.base import SumStatModelBase
+from perlof.models.base import SumStatModelBase
 
 logger = logging.getLogger(__name__)
 
@@ -374,9 +374,9 @@ class PerLoFModel(SumStatModelBase):
         anchor_penalty: None, or {"weight": λ, "mode": "pooled", "column": the anchor flag (default loftee_hc, the config's sumstats.plof_col)}: the penalty pulling the mean φ of the anchor variants to 1, added to the loss in training (`train_anchor_penalty`).
         optimizer: AdamW settings: "lr", "weight_decay", and the schedule: the lr is multiplied by "lr_decay" every "lr_decay_every" steps (no warmup).
         metrics: {"objective": ..., "objective_mode": ...}, read by `train_once`.
-        annotation_standardize_dict: the annotation scaling the model was trained with, stored so that `run_burdens vep` can apply the same one.
+        annotation_standardize_dict: the annotation scaling the model was trained with, stored so that `perlof.scoring` can apply the same one.
         val_top_k: k of the avg_top{k}_* validation metrics.
-        model_class: the registry name, stored so `run_burdens vep` picks this class.
+        model_class: the registry name, stored so `perlof.scoring` picks this class.
         fixed_options: the options of `FIXED_OPTIONS`, only with their one value (older checkpoints and configs name them).
         """
         super().__init__()

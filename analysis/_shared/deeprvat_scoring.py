@@ -49,7 +49,7 @@ def score_variants(exp_dir, variant_file, output, rerun=False):
                  "--exp-dir", str(exp_dir), "--config", f"{exp_dir}/config.yaml", "--output", str(output)],
                 capture_output=True, text=True,
                 # our own checkpoints; torch >= 2.6 would otherwise refuse the numpy scalars in them.
-                # PYTHONPATH: the script needs this repo's deeprvat2_sumstats, whatever copy
+                # PYTHONPATH: the script needs this repo's perlof, whatever copy
                 # of the package the calling environment has installed
                 env={**os.environ, "TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD": "1",
                      "PYTHONPATH": os.pathsep.join(filter(None, [str(CROSSFIT.parent.parent / "src"), os.environ.get("PYTHONPATH")]))},

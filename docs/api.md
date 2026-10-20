@@ -1,21 +1,19 @@
 # API
 
-## Model
+## Models
 
-::: deeprvat2_sumstats.model
+::: perlof.models
+
+::: perlof.models.perlof
 
 ## Summary-statistic data preparation
 
-::: deeprvat2_sumstats.sumstats_data
+::: perlof.sumstats_data
 
 ## Training loop
 
-::: deeprvat2_sumstats.train_wes_hyperopt
+::: perlof.train
 
-## WES data loader
+## Scoring
 
-::: deeprvat2_sumstats.wes_data_loader
-
-## Burdens
-
-::: deeprvat2_sumstats.run_burdens
+::: perlof.scoring

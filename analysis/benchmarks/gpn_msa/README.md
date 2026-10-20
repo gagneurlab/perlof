@@ -4,7 +4,7 @@ The human variant effect benchmarks of GPN-MSA (Benegas et al., *Nat. Biotechnol
 Fig. 2) and GPN-Star (Ye, Benegas et al., *Nature* 2026, Figs. 2 and 4) for DeepRVAT and
 the scores in `configs/benchmarks.yaml`. Paths are set in
 `configs/gpn_msa_benchmarks.yaml`, and the metrics live in
-`src/deeprvat2_sumstats/vep_benchmarks.py` (tests: `tests/test_vep_benchmarks.py`).
+`src/perlof/vep_benchmarks.py` (tests: `tests/test_vep_benchmarks.py`).
 
 | paper panel | positives vs. negatives | metric |
 |---|---|---|

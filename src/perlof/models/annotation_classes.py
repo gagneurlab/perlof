@@ -2,7 +2,7 @@
 variant scores and m their NA flags (`partition_annotations`), and the masking
 s̃ = (1 − m) ⊙ s (`mask_scores`; m aligned to the scores by `score_na_flags`). The
 scores are standardised on the training variants before any of this (in the data
-prep, and in `run_burdens vep` with the factors stored in the checkpoint). Shared by every model in `deeprvat2_sumstats.models`.
+prep, and in `perlof.scoring` with the factors stored in the checkpoint). Shared by every model in `perlof.models`.
 """
 
 from typing import Union

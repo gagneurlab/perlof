@@ -38,11 +38,11 @@ import torch
 import torch.multiprocessing as mp
 
 REPO_DIR = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO_DIR / "notebooks"))
+sys.path.insert(0, str(REPO_DIR / "scripts"))
 
 import sumstats_crossfit as sc  # noqa: E402
-import deeprvat2_sumstats.models as deeprvat_models  # noqa: E402
-from deeprvat2_sumstats.sumstats_data import assign_gene_folds  # noqa: E402
+import perlof.models as deeprvat_models  # noqa: E402
+from perlof.sumstats_data import assign_gene_folds  # noqa: E402
 
 logger = logging.getLogger("score_perlof")
 logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(levelname)s:%(name)s: %(message)s")
@@ -79,7 +79,7 @@ def load_scorer(ckpt, anno_cols, device):
             if stats["iqr"] > 1e-6:
                 mult[i] = 1.0 / stats["iqr"]
     model_type = hp.get("model_class")
-    model = deeprvat_models.load_model(model_type, str(ckpt), config=hp).eval().to(device)
+    model = deeprvat_models.load_model(model_type, str(ckpt)).eval().to(device)
     as_t = lambda a: torch.tensor(a, dtype=torch.float32, device=device)  # noqa: E731
     return model, as_t(shift), as_t(mult)
 

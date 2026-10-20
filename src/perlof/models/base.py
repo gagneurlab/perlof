@@ -145,7 +145,7 @@ class SumStatModelBase(_GeneMetricsMixin, lt.LightningModule):
     def needs_gene_features(cls, config: dict) -> bool:
         """Whether a model built from `config` (constructor kwargs, or a checkpoint's
         hparams) reads the gene features q_j, i.e. whether `train_once` has to attach
-        them to the batches and `run_burdens vep` has to look them up by gene id."""
+        them to the batches and `perlof.scoring` has to look them up by gene id."""
         return config.get("gene_term", "none") != "none"
 
     # --- to implement ----------------------------------------------------------

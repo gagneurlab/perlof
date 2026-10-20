@@ -23,7 +23,7 @@ if [[ -z "${PYTHON:-}" ]]; then
         if [[ -x "$p" ]]; then PYTHON=$p; break; fi
     done
 fi
-if ! "$PYTHON" -c "import polars, torch, pytorch_lightning, deeprvat2_sumstats" 2>/dev/null; then
+if ! "$PYTHON" -c "import polars, torch, pytorch_lightning, perlof" 2>/dev/null; then
     echo "$PYTHON cannot import the packages on $(hostname); set PYTHON" >&2
     exit 1
 fi

@@ -26,7 +26,7 @@ import numpy as np
 import polars as pl
 import yaml
 
-from deeprvat2_sumstats.vep_benchmarks import (
+from perlof.vep_benchmarks import (
     depmap_gene_table,
     depmap_n_dependent,
     enumerate_snvs,

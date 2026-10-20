@@ -26,7 +26,7 @@ from pathlib import Path
 import polars as pl
 import yaml
 
-from deeprvat2_sumstats.vep_benchmarks import COORDS, variant_id
+from perlof.vep_benchmarks import COORDS, variant_id
 
 REPO = Path(__file__).parents[3]
 sys.path.insert(0, str(REPO / "analysis" / "benchmarks" / "gpn_msa"))

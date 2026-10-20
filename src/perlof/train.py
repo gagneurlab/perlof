@@ -1,27 +1,15 @@
-"""Hyperopt runner for DeepRVAT 1.5 (local WES models).
+"""Training of the summary-statistic models: `train_once` trains one model on the
+batches of `sumstats_data.prepare_data_sumstats` / `make_batches_sumstats` (the crossfit
+runs of `scripts/sumstats_crossfit.py` call it once per fold), with
 
-Searches over annotation sets and model architectures at the same time. The
-training loop is the one from ``wes_training/train_wes.ipynb`` (single full batch,
-``models_anngeno``, betas from the seed genes, phi_only); this script only adds
-
-  * the data being prepared *once* per process over the annotation superset, with
-    each trial slicing its annotation columns out of the cached batch,
-  * feature groups / named feature sets resolved per trial,
-  * architecture presets resolved per trial,
-  * wandb sweep plumbing (dotted keys such as ``model.config.phi_layers`` override
-    the corresponding config entry).
-
-Typical use::
-
-    wandb sweep --project deeprvat_1_5_hpopt --entity deeprvat2 sweep_stage_a_annotations.yaml
-    sbatch run_hpopt.sbatch          # after setting SWEEP_ID
+  * the feature selection of a trial (feature groups / named feature sets, NA flags),
+  * architecture presets and wandb sweep overrides (dotted keys such as
+    ``model.config.score_hidden`` override the corresponding config entry),
+  * gene mini-batches, a delayed checkpoint and early stopping, weight EMA and snapshots.
 """
 
-import argparse
 import copy
 import gc
-import hashlib
-import json
 import logging
 import os
 import pickle
@@ -30,20 +18,16 @@ import sys
 from pathlib import Path
 
 import torch
-import yaml
 import pytorch_lightning as lt
 from pytorch_lightning.callbacks import Callback, EarlyStopping, ModelCheckpoint
 from pytorch_lightning.loggers import WandbLogger
 import wandb
 
-import deeprvat2_sumstats.model as deeprvat_models
-from deeprvat2_sumstats.sumstats_data import make_gene_batch_dataloader
-from deeprvat2_sumstats.wes_data_loader import (
-    available_annotation_columns,
+import perlof.models as perlof_models
+from perlof.sumstats_data import (
+    make_gene_batch_dataloader,
     make_single_batch_dataloaders,
-    prepare_data_wes,
     slice_batch_annotations,
-    strip_batch_for_cache,
 )
 
 logging.basicConfig(
@@ -77,13 +61,6 @@ def deep_update_dict(base, updates):
         else:
             base[key] = value
     return base
-
-
-def load_yaml_file(path):
-    if not path:
-        return None
-    with open(path, "rb") as f:
-        return yaml.safe_load(f)
 
 
 class BestScoreToSummary(Callback):
@@ -266,71 +243,6 @@ def with_na_flags(features, available):
     return out
 
 
-def prune_groups(groups, available, allow_missing):
-    """Drop group features that the annotation parquet does not have.
-
-    The group definitions span two annotation vintages (e.g. ``is_plof`` and the
-    ``consequence_stop_*`` terms of the older WES set), so which columns exist is a
-    property of the data, not of the sweep. With ``allow_missing_features: false``
-    a missing column is an error; otherwise it is dropped loudly and recorded.
-    """
-    pruned = {}
-    dropped = {}
-    for name, features in groups.items():
-        pruned[name] = [f for f in features if f in available]
-        missing = [f for f in features if f not in available]
-        if missing:
-            dropped[name] = missing
-    if dropped:
-        message = f"Features missing from the annotation parquet: {dropped}"
-        if not allow_missing:
-            raise ValueError(
-                message + " -- fix the group definitions or set allow_missing_features"
-            )
-        logger.warning(message)
-    empty = [name for name, features in pruned.items() if not features]
-    if empty:
-        logger.warning("Feature groups are empty after pruning: %s", empty)
-    return pruned, dropped
-
-
-def build_superset(config, groups):
-    """Annotation superset to cache: every feature of every group, plus NA flags.
-
-    Intersected with the annotation parquet's schema, so problems with the feature
-    definitions surface here instead of hours into the sweep, and NA flags that do
-    not exist are simply skipped.
-    """
-    available = set(available_annotation_columns(config))
-
-    if config.get("rare_variant_annotations_all"):
-        # An explicit list is taken literally -- it names the columns the model is
-        # trained on, NA flags included or not. Adding twins here would silently
-        # widen the model past what the config (and anything reading it later, such
-        # as the burden computation) believes it has.
-        candidates = list(config["rare_variant_annotations_all"])
-        missing = [f for f in candidates if f not in available]
-        if missing:
-            raise ValueError(
-                f"rare_variant_annotations_all lists missing columns: {missing}"
-            )
-        return candidates, groups, {}
-
-    if not groups:
-        raise ValueError(
-            "Neither rare_variant_annotations_all nor feature_groups_file is set"
-        )
-    groups, dropped = prune_groups(
-        groups, available, config.get("allow_missing_features", False)
-    )
-    candidates = []
-    for features in groups.values():
-        for feature in features:
-            if feature not in candidates:
-                candidates.append(feature)
-    return with_na_flags(candidates, available), groups, dropped
-
-
 def resolve_feature_selection(config, anno_cols_all, groups, sets):
     """Feature list for one trial, from ``feature_group_set`` / ``feature_groups``.
 
@@ -421,7 +333,7 @@ def flatten_dict(nested, prefix="", sep="."):
 
 
 def model_type_of(config) -> str:
-    """The model a config trains: `model.type` (a name in `deeprvat2_sumstats.models`'
+    """The model a config trains: `model.type` (a name in `perlof.models`'
     `MODEL_REGISTRY`), else `model.config.model_class`."""
     return config["model"].get("type") or config["model"]["config"]["model_class"]
 
@@ -439,16 +351,12 @@ def arch_run_label(config, overrides):
     overridden = flatten_dict(overrides.get("model", {}))
     if preset:
         label = preset
-    elif "phi_hidden_dim" in model_cfg:
-        label = f"dim{model_cfg['phi_hidden_dim']}_l{model_cfg['phi_layers']}"
-    else:  # not a DeepSet
+    else:
         label = model_type_of(config)
 
     tokens = []
     for key in sorted(overridden):
         leaf = key.split(".")[-1]
-        if not preset and leaf in ("phi_hidden_dim", "phi_layers"):
-            continue  # already spelled out in the label
         value = overridden[key]
         if isinstance(value, float):
             value = f"{value:g}"
@@ -467,7 +375,7 @@ def repeat_seed(config, default=None):
 
 
 # --------------------------------------------------------------------------
-# training -- mirrors train_wes.ipynb cells 41-49
+# training
 # --------------------------------------------------------------------------
 def subset_standardize_dict(standardize_dict, selected_annos):
     """Restrict the fitted factors to a trial's features, reindexed to its columns.
@@ -533,7 +441,7 @@ def train_once(
     }
 
     model_cfg = this_config["model"]["config"]
-    # DeepSet's; None for the other models
+    # logged to the wandb summary as before (None for PerLoFModel)
     phi_dim = model_cfg.get("phi_hidden_dim")
     phi_layers = model_cfg.get("phi_layers")
     # Naming: an explicit `run_name` always wins. Otherwise a single training run is
@@ -560,9 +468,8 @@ def train_once(
 
     # --- model (cell 48) ---
     model_kwargs = copy.deepcopy(this_config["model"].get("kwargs", {}))
-    model_kwargs.setdefault("phi_only", True)
     trial_standardize_dict = subset_standardize_dict(standardize_dict, selected_annos)
-    model = deeprvat_models.build_model(
+    model = perlof_models.build_model(
         model_type_of(this_config),
         model_cfg,
         annotations=selected_annos,
@@ -660,7 +567,7 @@ def train_once(
                 "seed": seed,
                 "n_train_genes": len(batch_dict["train"]["genes"]),
                 "n_val_genes": len(batch_dict["val"]["genes"]),
-                # rows of the batch: variants for the sumstats data, samples for WES
+                # rows of the batch: variants
                 "n_train_variants": batch_dict["train"].get("n_variants"),
                 "n_val_variants": batch_dict["val"].get("n_variants"),
                 "dropped_features": this_config.get("dropped_features", {}),
@@ -741,75 +648,8 @@ def run_trainer_sweep_local(config, log_dir, **kwargs):
         train_once(config=config, log_dir=log_dir, this_run=parent_run, **kwargs)
 
 
-# --------------------------------------------------------------------------
-# config keys that do not change the prepared batches
-NOT_DATA_KEYS = ("model", "training", "compile_model", "repeat", "base_seed", "data_cache_file", "run_name")
-
-
-def data_fingerprint(config, seed_gene_val_frac) -> str:
-    """Hash of everything in the config that the prepared batches depend on (the data
-    files, the filters, the annotations, the scaling) and of the validation fraction."""
-    data = {k: v for k, v in config.items() if k not in NOT_DATA_KEYS}
-    text = json.dumps({"config": data, "seed_gene_val_frac": seed_gene_val_frac}, sort_keys=True, default=str)
-    return hashlib.sha256(text.encode()).hexdigest()
-
-
-def load_or_prepare_data(config, anno_cols_all, seed_gene_val_frac, cache_file):
-    standardize = config.get("standardize_annotations", False)
-    fingerprint = data_fingerprint(config, seed_gene_val_frac)
-
-    if cache_file is not None and Path(cache_file).exists():
-        logger.info("Loading prepared batches from %s", cache_file)
-        cached = torch.load(cache_file, map_location="cpu", weights_only=False)
-        if cached["anno_cols"] != anno_cols_all:
-            raise ValueError(
-                "Cached annotation superset differs from the configured one; "
-                f"delete {cache_file} and re-run the preparation step"
-            )
-        # the cache holds the *scaled* annotations, so this flag is not cosmetic
-        if cached.get("standardized", False) != standardize:
-            raise ValueError(
-                f"Cache at {cache_file} was built with standardize_annotations="
-                f"{cached.get('standardized', False)}, config says {standardize}; "
-                "delete it and re-run the preparation step"
-            )
-        if "fingerprint" not in cached:
-            logger.warning(
-                "Cache at %s was written without a fingerprint: it can not be checked against "
-                "the config's data settings and --seed-gene-val-frac", cache_file,
-            )
-        elif cached["fingerprint"] != fingerprint:
-            raise ValueError(
-                f"Cache at {cache_file} was built with other data settings (the config outside "
-                f"{list(NOT_DATA_KEYS)}, or --seed-gene-val-frac); delete it and re-run the preparation step"
-            )
-        return cached["batch_dict"], cached["betas"], cached.get("standardize_dict")
-
-    logger.info("Preparing batches over %d annotations", len(anno_cols_all))
-    batch_dict, betas, standardize_dict = prepare_data_wes(
-        config, anno_cols_all, seed_gene_val_frac=seed_gene_val_frac
-    )
-    if cache_file is not None:
-        tmp_file = Path(f"{cache_file}.tmp{os.getpid()}")
-        tmp_file.parent.mkdir(parents=True, exist_ok=True)
-        torch.save(
-            {
-                "batch_dict": strip_batch_for_cache(batch_dict),
-                "betas": betas,
-                "anno_cols": anno_cols_all,
-                "standardized": standardize,
-                "standardize_dict": standardize_dict,
-                "fingerprint": fingerprint,
-            },
-            tmp_file,
-        )
-        tmp_file.replace(cache_file)  # atomic, so parallel agents cannot read a partial file
-        logger.info("Wrote prepared batches to %s", cache_file)
-    return batch_dict, betas, standardize_dict
-
-
 def save_standardize_dict(standardize_dict, log_dir):
-    """Burdens have to be computed with the same scaling, so keep it next to the logs."""
+    """Scores have to be computed with the same scaling, so keep it next to the logs."""
     if not standardize_dict:
         return None
     path = Path(log_dir) / "anno_standardizing_factors.pkl"
@@ -817,100 +657,3 @@ def save_standardize_dict(standardize_dict, log_dir):
         pickle.dump(standardize_dict, f)
     logger.info("Wrote standardization factors to %s", path)
     return str(path)
-
-
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--config", default="model_config_sweep.yaml")
-    parser.add_argument("--sweep-id", default=None, help="entity/project/sweep_id")
-    parser.add_argument("--count", type=int, default=10)
-    parser.add_argument("--seed-gene-val-frac", type=float, default=0.3)
-    parser.add_argument("--log-dir", default="logs")
-    parser.add_argument(
-        "--run-name",
-        default=None,
-        help="wandb run name; default is the working directory's name for a single "
-        "run, and the grid point for sweep trials",
-    )
-    parser.add_argument(
-        "--checkpoint-dir",
-        default=None,
-        help="where best_model.ckpt goes; default is the working directory for a "
-        "single run, and <log-dir>/<run_name> for sweep trials",
-    )
-    parser.add_argument(
-        "--data-cache",
-        default=None,
-        help="torch file with the prepared batches; written if missing",
-    )
-    parser.add_argument(
-        "--prepare-only",
-        action="store_true",
-        help="only build (and cache) the batches, then exit",
-    )
-    args = parser.parse_args()
-
-    with open(args.config, "rb") as f:
-        config = yaml.safe_load(f)
-    if args.run_name:
-        config["run_name"] = args.run_name
-
-    log_dir = Path(args.log_dir)
-    os.makedirs(log_dir, exist_ok=True)
-
-    feature_groups = None
-    feature_group_sets = None
-    arch_presets = None
-    if config.get("feature_groups_file"):
-        data = load_yaml_file(config["feature_groups_file"])
-        feature_groups = data.get("groups", data)
-    if config.get("feature_group_sets_file"):
-        data = load_yaml_file(config["feature_group_sets_file"])
-        feature_group_sets = data.get("sets", data)
-    if config.get("arch_presets_file"):
-        data = load_yaml_file(config["arch_presets_file"])
-        arch_presets = data.get("presets", data)
-
-    anno_cols_all, feature_groups, dropped_features = build_superset(
-        config, feature_groups
-    )
-    config["dropped_features"] = dropped_features
-    logger.info(
-        "Annotation superset (%d columns): %s", len(anno_cols_all), anno_cols_all
-    )
-
-    cache_file = args.data_cache or config.get("data_cache_file")
-    batch_dict, betas, standardize_dict = load_or_prepare_data(
-        config, anno_cols_all, args.seed_gene_val_frac, cache_file
-    )
-    save_standardize_dict(standardize_dict, log_dir)
-    if args.prepare_only:
-        logger.info("--prepare-only given, done")
-        return
-
-    trial_kwargs = dict(
-        batch_dict_all=batch_dict,
-        betas=betas,
-        anno_cols_all=anno_cols_all,
-        standardize_dict=standardize_dict,
-        feature_groups=feature_groups,
-        feature_group_sets=feature_group_sets,
-        arch_presets=arch_presets,
-        checkpoint_dir=args.checkpoint_dir or config.get("checkpoint_dir"),
-        sweep_mode=args.sweep_id is not None,
-    )
-
-    if args.sweep_id is None:
-        logger.info("No --sweep-id given: running a single trial from the config")
-        run_trainer_sweep_local(config, log_dir, **trial_kwargs)
-        return
-
-    wandb.agent(
-        args.sweep_id,
-        lambda: run_trainer_sweep_local(config, log_dir, **trial_kwargs),
-        count=args.count,
-    )
-
-
-if __name__ == "__main__":
-    main()

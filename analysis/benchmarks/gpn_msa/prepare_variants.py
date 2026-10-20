@@ -22,7 +22,7 @@ from pathlib import Path
 import polars as pl
 import yaml
 
-from deeprvat2_sumstats.vep_benchmarks import BENCHMARKS, load_benchmark
+from perlof.vep_benchmarks import BENCHMARKS, load_benchmark
 
 logging.basicConfig(
     format="[%(asctime)s] %(levelname)s: %(message)s", level=logging.INFO
