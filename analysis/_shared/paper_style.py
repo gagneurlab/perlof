@@ -57,11 +57,16 @@ PERLOF_COLOR = SCORE_COLORS[PERLOF]
 PERLOF_LABEL = SCORE_LABELS[PERLOF]  # "PERLoF": how every figure writes the model's name
 
 
+OLD_PERLOF_SPELLING = "PerLoF"  # how tables exported before the renaming write the model
+
+
 def relabel(frame):
-    """`frame` with "PerLoF" written as PERLOF_LABEL in every string column: the tables exported before the
-    model was renamed in the figures (and their data keys, such as the LOFTEE x PerLoF cell names) carry the
-    old spelling. Apply it to every table a plotting notebook reads."""
-    return frame.with_columns(pl.col(pl.String).str.replace_all("PerLoF", PERLOF_LABEL, literal=True))
+    """`frame` with "PerLoF" written as PERLOF_LABEL in every string column and every column name: the tables
+    exported before the model was renamed (and their data keys, such as the LOFTEE x PerLoF cell names, or a
+    "PerLoF" score column) carry the old spelling. Apply it to every table a notebook reads from an earlier
+    export."""
+    frame = frame.rename(lambda name: name.replace(OLD_PERLOF_SPELLING, PERLOF_LABEL))
+    return frame.with_columns(pl.col(pl.String).str.replace_all(OLD_PERLOF_SPELLING, PERLOF_LABEL, literal=True))
 
 # variant classes of the calibration panels, as in the calibration notebooks
 CLASS_COLORS = {"Missense / inframe": "#0072B2", "Synonymous": "#999999", "LOFTEE HC": "#D55E00", "All": "#000000"}

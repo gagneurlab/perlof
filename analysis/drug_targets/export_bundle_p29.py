@@ -1,6 +1,6 @@
-"""Step A2 of the PerLoF drug-target analysis: the data bundle for the final model.
+"""Step A2 of the PERLoF drug-target analysis: the data bundle for the final model.
 
-Model: p29_permask_balanced_hcz3_ens4 (PerLoF). Nothing is scored: the p29 scores are those
+Model: p29_permask_balanced_hcz3_ens4 (PERLoF). Nothing is scored: the p29 scores are those
 `utils/precompute_exonic_scores/score_perlof.py` computed for the coding SNVs
 (`coding_subset.py`), and ProteinGym and ClinVar get theirs by joining onto them. The
 quantitative and binary tables follow analysis/calibration/plof_scaling_effect_calibration.ipynb (the
@@ -37,7 +37,7 @@ OUT_DIR = REPO / "export" / "drugtarget_bundle_p29"
 
 MODEL = "p29_permask_balanced_hcz3_ens4"
 EXP_DIR = Path("${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search") / MODEL
-SCORE_COL = "PerLoF"  # the score column, as MAIN_MODEL of the notebook
+SCORE_COL = "PERLoF"  # the score column, as MAIN_MODEL of the notebook
 # what the notebook reads (cell 3): the consistency check compares the coding scores with it
 NOTEBOOK_SCORES = EXP_DIR / "variant_scores_ens4.parquet"
 # plof_scaling_effect_calibration.ipynb, cell 5
@@ -116,7 +116,7 @@ def coding_snvs(args):
 
 
 def all_coding_scores(args):
-    """(id, region, PerLoF, scored_by, in_training_gene) of every scored SNV, without the annotation:
+    """(id, region, PERLoF, scored_by, in_training_gene) of every scored SNV, without the annotation:
     ProteinGym (missense SNVs) and the per-gene routing need nothing else."""
     return pl.scan_parquet(args.coding_scores).select(
         "id", "region", pl.col("score").alias(SCORE_COL), pl.col("model").cast(pl.String).alias("scored_by"),
@@ -439,7 +439,7 @@ def main():
         "routing_genes.parquet": f"{args.coding_scores} + {EXP_DIR}/crossfit/training_variant_scores.parquet",
     }
     lines = [
-        "# PerLoF drug-target bundle (p29)", "",
+        "# PERLoF drug-target bundle (p29)", "",
         f"- date: {datetime.datetime.now().isoformat(timespec='seconds')}, host: {socket.getfqdn()}",
         f"- repo commit: {commit}",
         f"- model: `{MODEL}` ({EXP_DIR}); score column `{SCORE_COL}`; `scored_by` fold<k> = held out, full = not a training gene",

@@ -1,5 +1,5 @@
 # BRCA1 / BRCA2 breast cancer case-control evidence (Zanti et al., Nat. Commun. 2025,
-# doi:10.1038/s41467-025-59979-6): disease calibration of the PerLoF score.
+# doi:10.1038/s41467-025-59979-6): disease calibration of the PERLoF score.
 # Run order: analysis/calibration/zanti_brca/README.md
 
 # The paper's Supplementary Data workbook (all eight sheets); relative paths are resolved

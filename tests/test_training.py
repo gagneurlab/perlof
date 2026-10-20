@@ -1,4 +1,4 @@
-"""Training through `train_once` with the training options of the PerLoF reference (gene
+"""Training through `train_once` with the training options of the PERLoF reference (gene
 batches, weight EMA, delayed checkpoint, snapshots, the calibration criterion), and the
 data preparation it trains on."""
 

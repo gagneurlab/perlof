@@ -1,4 +1,4 @@
-# The PerLoF model: PerlofModel (perlof.models.perlof) trained on the Genebass summary
+# The PERLoF model: PerlofModel (perlof.models.perlof) trained on the Genebass summary
 # statistics of AC 1 variants. This is the default config of scripts/sumstats_crossfit.py and
 # scripts/sumstats_ensemble.sh: `p29_permask_balanced_hcz3` of analysis/model_search (round 29,
 # analysis/model_search/HANDOVER_ROUND29.md), whose 4-seed ensemble is

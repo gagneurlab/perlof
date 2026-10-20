@@ -1,8 +1,8 @@
-# PerLoF calibration on disease: BRCA1 / BRCA2 and breast cancer
+# PERLoF calibration on disease: BRCA1 / BRCA2 and breast cancer
 
 Breast cancer case-control evidence for 11,207 BRCA1 / BRCA2 variants from Zanti et al.,
 *Nat. Commun.* 2025 (doi:10.1038/s41467-025-59979-6; 96,691 cases and 302,116 controls
-from BRIDGES, CARRIERS and UK Biobank), to test whether the PerLoF score is calibrated on a
+from BRIDGES, CARRIERS and UK Biobank), to test whether the PERLoF score is calibrated on a
 disease. Paths are set in `configs/zanti_brca.yaml`.
 
 ## Run order
@@ -20,7 +20,7 @@ snakemake --snakefile ~/deeprvat2_sumstats/utils/annotation/Snakefile \
 `utils/annotation/annotation_config.yaml` and never overwrites one that is already there
 (`write_run_config` of `analysis/benchmarks/gpn_msa/prepare_variants.py`).
 
-Then run `brca_calibration.ipynb`. PerLoF is scored inside the notebook with
+Then run `brca_calibration.ipynb`. PERLoF is scored inside the notebook with
 `score_variants` from `analysis/_shared/deeprvat_scoring.py`, cached in the experiment dir as
 `benchmark_scores/zanti_brca.parquet`.
 
@@ -40,10 +40,10 @@ One variant is a copy number variant without sequence alleles and is dropped.
 ## Analyses
 
 - **Fraction of pathogenic variants** (main): per group of variants, the π that maximises
-  Π (π · LR + 1 − π), against the group's mean PerLoF score. Uses every variant.
+  Π (π · LR + 1 − π), against the group's mean PERLoF score. Uses every variant.
 - **Odds ratios** (secondary): inverse-variance pooled log odds ratio per group, on variants
   with at least 10 carriers. Carrier-weighted, so common variants dominate: BRCA2
   p.Lys3326Ter has about 80% of the weight of the BRCA2 protein-truncating variants.
 
 Both are shown for all three studies and for BRIDGES + CARRIERS only (without UK Biobank,
-the cohort of the PerLoF training summary statistics).
+the cohort of the PERLoF training summary statistics).

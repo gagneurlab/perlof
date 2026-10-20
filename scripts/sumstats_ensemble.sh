@@ -1,5 +1,5 @@
 #!/bin/bash
-# Train the PerLoF ensemble: N cross-fitted runs of one config that differ only in their seed,
+# Train the PERLoF ensemble: N cross-fitted runs of one config that differ only in their seed,
 # and the ensemble experiment whose score is their mean.
 #
 #   scripts/sumstats_ensemble.sh EXP_DIR [N_SEEDS=4] [CONFIG=configs/genebass_sumstats.yaml]

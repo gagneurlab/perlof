@@ -31,9 +31,9 @@ and $\varphi(\mathbf{x}_k)$.
 $\beta_{0,j} = 0$ does. Within-gene correlation is intercept-invariant, so model selection is
 unaffected, but a learned offset does absorb part of the gene's mean effect.
 
-## Training the PerLoF model
+## Training the PERLoF model
 
-`configs/genebass_sumstats.yaml` is the PerLoF model, `p29_permask_balanced_hcz3` of
+`configs/genebass_sumstats.yaml` is the PERLoF model, `p29_permask_balanced_hcz3` of
 `analysis/model_search` (`HANDOVER_ROUND29.md`): a `PerlofModel`
 (`perlof.models.perlof`) trained on the AC 1 variants of gene-trait pairs (one
 trait per burden mask per gene, `sumstats.traits_per_gene: per_mask`), with a small
