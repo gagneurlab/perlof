@@ -139,7 +139,7 @@ model:
     na_suffix: _is_na
     score_signs: null
     # the earlier releases' model (p16_rawema / p19_feat): the monotone skip, fixed anchors, no anchor
-    # penalty (PerLoFModel's defaults are now p29_permask_balanced_hcz3's, configs/genebass_sumstats.yaml)
+    # penalty (PerlofModel's defaults are now p29_permask_balanced_hcz3's, configs/genebass_sumstats.yaml)
     free_skip: null
     beta1_free: false
     anchor_penalty: null

@@ -1,4 +1,4 @@
-# The PerLoF model: PerLoFModel (perlof.models.perlof) trained on the Genebass summary
+# The PerLoF model: PerlofModel (perlof.models.perlof) trained on the Genebass summary
 # statistics of AC 1 variants. This is the default config of scripts/sumstats_crossfit.py and
 # scripts/sumstats_ensemble.sh: `p29_permask_balanced_hcz3` of analysis/model_search (round 29,
 # analysis/model_search/HANDOVER_ROUND29.md), whose 4-seed ensemble is
@@ -78,11 +78,11 @@ rare_variant_annotations:
 - vesm3b
 - vesm3b_is_na
 
-# PerLoFModel (perlof.models.perlof): the scores enter monotonically, range-scaled onto
+# PerlofModel (perlof.models.perlof): the scores enter monotonically, range-scaled onto
 # [0, 1] and clamped to score_clamp ([0, .inf]: the top open), a missing score at 0 (the benign end);
 # each is scaled by a context gate. Plus a small unconstrained part (free_skip, shrunk by its l2
 # penalty), anchors learned from the pLoF anchor after beta1_warmup_epochs, and the pooled LOFTEE HC
-# anchor penalty that fixes the scale of the score. These are also PerLoFModel's defaults.
+# anchor penalty that fixes the scale of the score. These are also PerlofModel's defaults.
 model:
   config:
     model_class: perlof

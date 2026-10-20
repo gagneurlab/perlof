@@ -441,7 +441,7 @@ def train_once(
     }
 
     model_cfg = this_config["model"]["config"]
-    # logged to the wandb summary as before (None for PerLoFModel)
+    # logged to the wandb summary as before (None for PerlofModel)
     phi_dim = model_cfg.get("phi_hidden_dim")
     phi_layers = model_cfg.get("phi_layers")
     # Naming: an explicit `run_name` always wins. Otherwise a single training run is

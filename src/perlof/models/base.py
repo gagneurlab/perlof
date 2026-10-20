@@ -9,7 +9,7 @@ predicts it as
 with β1_j the gene's pLoF anchor (so φ is in pLoF-equivalent units) and b_j a
 learned per-gene bias. β1_j is fixed at the mean effect of the gene's pLoF variants, or,
 with `beta1_free`, a learned parameter that starts there (a model that offers it then
-needs a penalty that fixes the scale of φ, e.g. `PerLoFModel`'s `anchor_penalty`). Models differ only in how they compute φ_k from the variant's
+needs a penalty that fixes the scale of φ, e.g. `PerlofModel`'s `anchor_penalty`). Models differ only in how they compute φ_k from the variant's
 annotations: a subclass of `SumStatModelBase` implements `_score`, and the base does
 the rest (loss, pooling to genes, validation metrics, optimizer).
 

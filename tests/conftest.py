@@ -11,7 +11,7 @@ import pytest
 
 ANNOTATIONS = ["am_pathogenicity", "loftee_hc", "cadd_raw"]
 
-# a small PerLoFModel over the fixture's two scores
+# a small PerlofModel over the fixture's two scores
 MODEL_CONFIG = {
     "model_class": "perlof", "consequence_columns": ["loftee_"], "score_columns": ["am_pathogenicity", "cadd_raw"],
     "context_columns": [], "score_hidden": [8], "ctx_hidden": [8, 8], "head_hidden": [8, 8],

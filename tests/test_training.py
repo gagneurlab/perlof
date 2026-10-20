@@ -6,7 +6,7 @@ import polars as pl
 import pytest
 import torch
 
-from perlof.models import PerLoFModel
+from perlof.models import PerlofModel
 from perlof.models.perlof import PRE_OPTION_VALUES
 from perlof.sumstats_data import prepare_data_sumstats, standardize_batches
 from perlof.train import WeightEMA, train_once
@@ -77,7 +77,7 @@ def test_reference_training_options(sumstats_config, tmp_path):
     # every 2nd epoch from start_epoch on (Lightning counts epochs from 0, saves at 1, 3, 5)
     snapshots = sorted(p.name for p in (model_dir / "snapshots").iterdir())
     assert snapshots == ["epoch0003.ckpt", "epoch0005.ckpt"]
-    snap = PerLoFModel.load_from_checkpoint(model_dir / "snapshots" / snapshots[0], weights_only=False)
+    snap = PerlofModel.load_from_checkpoint(model_dir / "snapshots" / snapshots[0], weights_only=False)
     assert snap.hparams.annotation_standardize_dict is not None
     # the snapshots are of the averaged weights, which differ between epochs
     other = torch.load(model_dir / "snapshots" / snapshots[1], weights_only=False)["state_dict"]
@@ -209,7 +209,7 @@ def test_anchor_variance_correction(sumstats_config):
     batch = batch_dict["train"]
     assert "beta1_var" not in batch_dict["val"] and batch["anchor_row"].sum() > 0
     torch.manual_seed(0)
-    model = PerLoFModel(
+    model = PerlofModel(
         annotations=ANNOTATIONS, n_genes=len(batch["genes"]), betas=betas, sign_batch=batch,
         **{k: v for k, v in MODEL_CONFIG.items() if k != "model_class"}, **PRE_OPTION_VALUES,
     ).eval()

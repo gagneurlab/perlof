@@ -6,7 +6,7 @@ $\mathcal{L}_{\text{SumStat}}$ (see [Method](method.md)).
 
 | Piece | Module |
 |---|---|
-| `PerLoFModel`, `SumStatModelBase`, `build_model`, `load_model` | `perlof.models` |
+| `PerlofModel`, `SumStatModelBase`, `build_model`, `load_model` | `perlof.models` |
 | `prepare_data_sumstats`, `make_batch_sumstats`, `standardize_batches`, gene splits, dataloaders | `perlof.sumstats_data` |
 | `train_once`, `run_trainer_sweep_local`, feature/arch selection | `perlof.train` |
 | `cmd_vep` (scoring with a trained model) | `perlof.scoring` |
@@ -34,12 +34,12 @@ unaffected, but a learned offset does absorb part of the gene's mean effect.
 ## Training the PerLoF model
 
 `configs/genebass_sumstats.yaml` is the PerLoF model, `p29_permask_balanced_hcz3` of
-`analysis/model_search` (`HANDOVER_ROUND29.md`): a `PerLoFModel`
+`analysis/model_search` (`HANDOVER_ROUND29.md`): a `PerlofModel`
 (`perlof.models.perlof`) trained on the AC 1 variants of gene-trait pairs (one
 trait per burden mask per gene, `sumstats.traits_per_gene: per_mask`), with a small
 unconstrained part beside the monotone core (`free_skip`), anchors learned after a 100-epoch
 warm-up with the pooled LOFTEE HC anchor penalty, weight EMA and no checkpoint before epoch
-200. These are also `PerLoFModel`'s defaults. The earlier releases, `p16_rawema` (PERLoF) and
+200. These are also `PerlofModel`'s defaults. The earlier releases, `p16_rawema` (PERLoF) and
 `p19_feat` (PERLoF+), set `free_skip: null`, `beta1_free: false`, `anchor_penalty: null` and
 `score_clamp: [0, 1.5]` (`configs/genebass_sumstats_vesm.yaml`,
 `configs/genebass_sumstats_plus_vesm.yaml`); their checkpoints load as they were trained. The

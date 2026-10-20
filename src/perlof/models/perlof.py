@@ -1,4 +1,4 @@
-"""`PerLoFModel`: φ monotone in the variant scores, each score scaled by a context gate.
+"""`PerlofModel`: φ monotone in the variant scores, each score scaled by a context gate.
 
 The defaults are the current PERLoF model, `p29_permask_balanced_hcz3` of
 analysis/model_search (configs/genebass_sumstats.yaml): the monotone core plus a free
@@ -302,18 +302,18 @@ def _check_fixed_options(given: dict):
     """The options of `FIXED_OPTIONS` a checkpoint or config names must have their one value."""
     unknown = sorted(set(given) - set(FIXED_OPTIONS))
     if unknown:
-        raise TypeError(f"PerLoFModel got unknown options {unknown}")
+        raise TypeError(f"PerlofModel got unknown options {unknown}")
     for name, value in given.items():
         fixed = FIXED_OPTIONS[name]
         same = list(value) == fixed if isinstance(fixed, list) else value == fixed
         if not same:
             raise ValueError(
                 f"{name}: {value!r} is an option of an earlier perlof_search round that is no longer "
-                f"supported; PerLoFModel has {name}: {fixed!r}"
+                f"supported; PerlofModel has {name}: {fixed!r}"
             )
 
 
-class PerLoFModel(SumStatModelBase):
+class PerlofModel(SumStatModelBase):
     model_class_name = "perlof"
 
     def __init__(
@@ -382,7 +382,7 @@ class PerLoFModel(SumStatModelBase):
         super().__init__()
         _check_fixed_options(fixed_options)
         # everything but the anchors and the training batch goes into the checkpoint,
-        # so `PerLoFModel.load_from_checkpoint(path)` needs no other arguments
+        # so `PerlofModel.load_from_checkpoint(path)` needs no other arguments
         self.save_hyperparameters(ignore=["betas", "sign_batch"])
         score_hidden = _int_list("score_hidden", score_hidden)
         ctx_hidden = _int_list("ctx_hidden", ctx_hidden, non_empty=True)
@@ -540,7 +540,7 @@ class PerLoFModel(SumStatModelBase):
         if score_signs is None:
             if sign_batch is None:
                 raise ValueError(
-                    "PerLoFModel needs score_signs or sign_batch (the training batch) "
+                    "PerlofModel needs score_signs or sign_batch (the training batch) "
                     "for the direction of the monotone scores"
                 )
             annotations = sign_batch["annotations"]
@@ -569,7 +569,7 @@ class PerLoFModel(SumStatModelBase):
                 raise ValueError(f"score_transform_stats must give [lo, hi] for each monotone score {mono}")
             return {n: [float(v) for v in given[n]] for n in mono}
         if sign_batch is None:
-            raise ValueError("PerLoFModel needs score_transform_stats or sign_batch (the training batch)")
+            raise ValueError("PerlofModel needs score_transform_stats or sign_batch (the training batch)")
         annotations = sign_batch["annotations"]
         s = annotations[:, self.s_idx][:, self.mono_pos].double()
         observed = self.mono_observed(annotations)

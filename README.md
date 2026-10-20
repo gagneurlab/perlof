@@ -1,7 +1,7 @@
 # PERLoF
 
 PERLoF (Phenotypic Effect Relative to Loss-of-Function) scores a variant by the fraction of its gene's pLoF effect. The model
-(`PerLoFModel`) is monotone in the input variant scores and is trained from
+(`PerlofModel`) is monotone in the input variant scores and is trained from
 **single-variant summary statistics** (Genebass) instead of individual-level genotypes
 and phenotypes: per gene-trait pair, a variant's effect is modelled as PERLoF × the
 gene's pLoF effect, with the inverse-variance-weighted summary-statistic loss. See
@@ -11,7 +11,7 @@ gene's pLoF effect, with the inverse-variance-weighted summary-statistic loss. S
 
 ```
 src/perlof/
-  models/                PerLoFModel (perlof.py), the shared base class and annotation classes
+  models/                PerlofModel (perlof.py), the shared base class and annotation classes
   sumstats_data.py       summary-statistic data prep: tables, gene splits, batches, scaling
   train.py               training loop (train_once), wandb sweeps
   scoring.py             scoring variants with a trained model (CLI: perlof-score)

@@ -12,12 +12,12 @@ from typing import Optional
 import torch
 
 from perlof.models.base import SumStatModelBase
-from perlof.models.perlof import PerLoFModel
+from perlof.models.perlof import PerlofModel
 
 logger = logging.getLogger(__name__)
 
 MODEL_REGISTRY = {
-    "perlof": PerLoFModel,
+    "perlof": PerlofModel,
 }
 
 
@@ -86,7 +86,7 @@ def score_variants(model, annotations: torch.Tensor) -> torch.Tensor:
 
 __all__ = [
     "MODEL_REGISTRY",
-    "PerLoFModel",
+    "PerlofModel",
     "SumStatModelBase",
     "build_model",
     "get_model_class",
