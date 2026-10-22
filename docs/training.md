@@ -1,83 +1,106 @@
 # Training
 
-`prepare_data_sumstats` builds batches in which one pseudo-sample is one **variant**,
-laid out so that the masked MSE of `SumStatModelBase.training_step` is exactly
-$\mathcal{L}_{\text{SumStat}}$ (see [Method](method.md)).
+The released PERLoF model is `p29_permask_balanced_hcz3` of the model search: a `PerlofModel`
+trained on the AC 1 variants of 264 gene-trait units of 246 genes, cross-fitted over 5 gene folds,
+and the mean of 4 such runs that differ only in their seed. Two files describe it:
+
+* `configs/training_table.yaml` says how the training data is made (see [Data](data.md));
+  `scripts/build_training_table.py` builds it into one parquet file, the training table.
+* `configs/genebass_sumstats.yaml` is the run config: the seed, the path of the training table,
+  `model` (the arguments of `PerlofModel`, the only place they are set) and `training`.
 
 | Piece | Module |
 |---|---|
-| `PerlofModel`, `SumStatModelBase`, `build_model`, `load_model` | `perlof.models` |
-| `prepare_data_sumstats`, `make_batch_sumstats`, `standardize_batches`, gene splits, dataloaders | `perlof.sumstats_data` |
-| `train_once`, `run_trainer_sweep_local`, feature/arch selection | `perlof.train` |
-| `cmd_vep` (scoring with a trained model) | `perlof.scoring` |
+| `PerlofModel`, `SumStatModelBase`, `load_model`, `score_variants` | `perlof.models` |
+| `load_training_table`, `split_train_val`, `drop_heldout`, `make_batches`, `smart_standardize` | `perlof.sumstats_data` |
+| `train_once`, `WeightEMA`, `DelayedModelCheckpoint`, `DelayedEarlyStopping` | `perlof.train` |
+| `cmd_vep` (CLI `perlof-score`) | `perlof.scoring` |
+| fold models, held-out scores, routing and `--apply` | `scripts/sumstats_crossfit.py` |
 
 ## How the objective is encoded
 
-With $S = V$ pseudo-samples and $G$ genes:
+`make_batches` lays out a batch with one row per **variant**, so that the masked MSE of
+`SumStatModelBase.training_step` is exactly $\mathcal{L}_{\text{SumStat}}$ (see
+[Method](method.md)). With $V$ variants and $U$ units:
 
-* `variant_sample_idx = arange(V)`, `variant_gene_idx` = the variant's gene, so
-  `all_scores[k, j]` $= \varphi(\mathbf{x}_k)$ if $j = g(k)$ and 0 elsewhere;
-* `phenotypes[k, g(k)]` $= \hat\beta_k$, zero elsewhere;
-* `betas` = the calibration anchors $\beta_{1,j}$, so $\hat y = \varphi\,\beta_1 + b_j$;
-* train `phenotype_mask[k, g(k)]` $= w_k / W_j$ (float). `training_step` divides the
-  masked squared error by `phenotype_mask.sum()`, which is then exactly $G$.
+* `variant_sample_idx = arange(V)` and `variant_gene_idx` = the variant's unit, so the
+  scores scattered to `[V, U]` hold $\varphi(\mathbf{x}_k)$ in the variant's unit column;
+* `phenotypes[k, j(k)]` $= \hat\beta_k$, zero elsewhere;
+* `beta1` holds the units' pLoF anchors $\beta_{1,j}$, so $\hat y_k = \beta_{1,j}\,\varphi_k$;
+* the train `phenotype_mask[k, j(k)]` $= w_k / W_j$ (float). `training_step` divides the masked
+  squared error by `phenotype_mask.sum()`, which is then $U$: every unit counts equally,
+  whatever its number of variants.
 
-The val batch gets a **boolean** mask, because `on_validation_epoch_end` indexes with
-it. `val_avg_abs_correlation` is then the per-gene correlation between $\hat\beta_k$
-and $\varphi(\mathbf{x}_k)$.
+The val batch gets a **boolean** mask, which `on_validation_epoch_end` indexes with.
+`val_avg_correlation`, the checkpoint and early-stopping metric, is the mean over the val units
+of Pearson $r(\hat\beta_k \operatorname{sign}\beta_{1,j},\ \varphi_k)$.
 
-**One possible deviation from the method:** the per-gene offset $b_j$ is learned
-(`gene_bias: free` or `shrunk`) unless `gene_bias: zero` fixes it at 0, as the method's
-$\beta_{0,j} = 0$ does. Within-gene correlation is intercept-invariant, so model selection is
-unaffected, but a learned offset does absorb part of the gene's mean effect.
+## The model and its training
 
-## Training the PERLoF model
+`model` in `configs/genebass_sumstats.yaml`: the scores enter monotonically, range-scaled onto
+[0, 1] and clamped to `score_clamp` ([0, .inf]), a missing score at 0 (the benign end), each
+scaled by a context gate; a small unconstrained part beside the monotone core (`free_skip`,
+shrunk by its l2 penalty); anchors learned from the pLoF anchor after a 100-epoch warm-up
+(`beta1_free`, `beta1_warmup_epochs`), with the penalty that pulls the mean score of the LOFTEE HC
+variants to 1 (`anchor_penalty`), which fixes the scale of the score. The module docstring of
+`perlof.models.perlof` gives the equations.
 
-`configs/genebass_sumstats.yaml` is the PERLoF model, `p29_permask_balanced_hcz3` of
-`analysis/model_search` (`HANDOVER_ROUND29.md`): a `PerlofModel`
-(`perlof.models.perlof`) trained on the AC 1 variants of gene-trait pairs (one
-trait per burden mask per gene, `sumstats.traits_per_gene: per_mask`), with a small
-unconstrained part beside the monotone core (`free_skip`), anchors learned after a 100-epoch
-warm-up with the pooled LOFTEE HC anchor penalty, weight EMA and no checkpoint before epoch
-200. These are also `PerlofModel`'s defaults. The earlier releases, `p16_rawema` (PERLoF) and
-`p19_feat` (PERLoF+), set `free_skip: null`, `beta1_free: false`, `anchor_penalty: null` and
-`score_clamp: [0, 1.5]` (`configs/genebass_sumstats_vesm.yaml`,
-`configs/genebass_sumstats_plus_vesm.yaml`); their checkpoints load as they were trained. The
-score is an ensemble, the mean of 4 cross-fitted runs of this config that differ only in their seed:
+`training`: mini-batches of 16 units, a weight EMA (`ema_decay`) that validation and the
+checkpoint use, no checkpoint and no early stopping before epoch 200. Validation logs
+`val_avg_correlation`, `val_free_rms` (the size of the free part) and `val_beta1_rel_change`
+(how far the anchors moved). The metrics go to `<model dir>/logs/metrics.csv`; with a
+`training.wandb` block (`project`, `entity`) they go to wandb instead.
+
+## Cross-fitting
+
+The training table assigns every gene to one of 5 folds (`fold`). `scripts/sumstats_crossfit.py`
+trains, for each fold k, a model on the genes outside it (`fold0` … `fold4`), and a `full` model on
+all genes; each splits its genes into train and val units (`split_train_val`). Rows of other genes
+that share a variant id with fold k are dropped from `fold<k>`'s data.
+
+```bash
+python scripts/sumstats_crossfit.py --exp-dir EXP --train fold0    # ... fold4, full (or 0..5)
+python scripts/sumstats_crossfit.py --exp-dir EXP --score           # once all six are trained
+```
+
+`--score` writes the held-out score of every training variant (`training_variant_scores.parquet`,
+from the fold model that has not seen its gene), the score of every model on every training
+variant, and the per-unit correlations. `--config` defaults to `configs/genebass_sumstats.yaml`.
+
+## The ensemble
 
 ```bash
 scripts/sumstats_ensemble.sh /path/to/experiments/perlof 4
 ```
 
-This writes `seed0/ .. seed3/` (the config with `repeat: rep0 .. rep3`), submits one GPU job
-per seed (`sumstats_crossfit_packed.sbatch`: the 5 fold models and the full model in parallel,
-then the held-out scores) and writes the ensemble's `config.yaml`, which lists the seed dirs
-under `ensemble_of`. `DRY_RUN=1` prints the `sbatch` calls instead of submitting. Once the jobs
-are done the experiment dir scores variants like any crossfit experiment, each variant with
-the models that have not seen its gene:
+writes `seed0/ .. seed3/config.yaml` (the config with `seed` + k), submits one GPU job per seed
+(`scripts/sumstats_crossfit_packed.sbatch`: the six models in parallel, then `--score`) and writes
+the ensemble's `config.yaml`, which lists the seed dirs under `ensemble_of`. `DRY_RUN=1` prints the
+`sbatch` calls instead of submitting. Single runs differ between seeds on non-coding variants;
+ensembles of 4 or more do not.
+
+## Scoring variants
 
 ```bash
 python scripts/sumstats_crossfit.py --apply VARIANTS.parquet --exp-dir /path/to/experiments/perlof \
     --config /path/to/experiments/perlof/config.yaml --output OUT.parquet
 ```
 
-A single run (one seed) is `sumstats_crossfit.sbatch`, or `sumstats_crossfit_packed.sbatch`
-from a dir holding its `config.yaml`. Single runs differ between seeds on non-coding variants;
-ensembles of 4 or more do not (`analysis/model_search/ROUND9.md`).
+`VARIANTS.parquet` needs `id`, `region` and the 58 raw (unscaled) annotation columns. Each variant
+is scored by a model that has not seen it: a variant of a training gene by the fold model that held
+out that gene, a variant of another gene whose id is a training variant by a fold model that held
+out that id, everything else by the `full` model (column `model`). With `ensemble_of` the score is
+the mean over the seeds. `--apply` reads only the experiment dir: the checkpoints and
+`training_variant_scores.parquet`.
 
-The checkpoint lands in `<model dir>/best_model.ckpt`. Its hparams carry the model class,
-the annotation list and the fitted annotation scaling, so it can be scored without the config:
+One model alone scores with `perlof-score`. A checkpoint (`<model dir>/best_model.ckpt`) carries
+the model class, the annotation list and the annotation scaling fitted on its training variants,
+so `load_model(path)` needs nothing else:
 
 ```bash
 perlof-score --annotation-file annotations.parquet --model-dir <model dir> \
     --model-name perlof --output scores.parquet
 ```
 
-`train_once(..., this_run=None)` trains without wandb; `run_trainer_sweep_local` logs to wandb
-(`training.config.wandb_project` / `wandb_entity`).
-
-## Untrained floor
-
-The (unfitted) sum of AlphaMissense and LOFTEE-HC, correlated with the target within
-each gene, is the floor a trained model has to clear. On the current data prep it is
-`avg_abs_correlation` 0.081 (train) / 0.113 (val).
+Only checkpoints of p29 (and of models built on its architecture, `analysis/model_objectives`)
+load; those of the earlier releases `p16_rawema` (PERLoF) and `p19_feat` (PERLoF+) no longer do.

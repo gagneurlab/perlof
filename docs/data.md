@@ -1,60 +1,68 @@
 # Data
 
-Training uses the Genebass extract `ukbbgym_genebass_all_20260824.parquet`: one row
-per (variant, trait), with the single-variant effect estimate, its standard error, and
-the variant annotations the model reads. Its path is set by `anngeno_file` +
-`annotation_file` in the config.
+Training reads one file, the **training table**: one row per (variant, gene-trait unit).
+`scripts/build_training_table.py` builds it from three Genebass-derived inputs, following the
+recipe `configs/training_table.yaml`, which is also the record of how it was made:
+
+```bash
+python scripts/build_training_table.py --output training_table.parquet
+```
+
+`training_table` in `configs/genebass_sumstats.yaml` points at the result. The released table has
+98,686 rows: 89,344 variants in 264 units of 246 genes over 69 traits.
 
 !!! warning "Data stays out of the repository"
     `.gitignore` excludes `*.parquet`, checkpoints and wandb logs, and the `nbstripout`
     pre-commit hook strips notebook outputs. Keep it that way: the outputs can contain
     UK Biobank data.
 
-## Columns used
+## Inputs
 
-| Column | Role |
+| Recipe key | Content | Columns read |
+|---|---|---|
+| `sumstats_file` | Genebass single-variant results, one row per (variant, trait) | `id`, `region`, `phenocode`, `mean_pheno_value` ($\hat\beta$), `SE`, `AC_proxy`, `Pvalue_Burden` |
+| `annotation_file` | the variant annotations, one row per (variant, gene) | `id`, `region`, the 58 `annotations` |
+| `mask_pairs_file` | Genebass gene-trait burden results per mask | `region`, `phenocode`, `annotation` (the mask), `Pvalue_Burden` |
+
+## What the recipe keeps
+
+* variants with AC 1 (`AC_proxy` rounded, `max_allele_count`), a positive SE and a finite effect,
+  in gene-trait pairs with a burden P ≤ `gene_pval_threshold` (6.7e-7);
+* per gene, the most significant trait of each burden mask in `masks` (pLoF, missense|LC), so a
+  gene can enter once with the trait its pLoF burden found and once with the one its missense
+  burden found; a gene significant for neither keeps its most significant trait. Each such
+  gene-trait pair is a **unit**;
+* units with a pLoF anchor: at least `min_plof_variants` LOFTEE HC variants and
+  $|\beta_1| \ge$ `min_abs_beta1`; and at least `min_variants_per_gene` variants;
+* not the 477 `units_to_exclude`: round 29 of the model search kept only units with a precise
+  LOFTEE HC effect (AC 2-20 $|z| \ge 3$), the pLoF-only ones subsampled to the number of the others.
+
+## The training table
+
+| Column | Content |
 |---|---|
-| `id`, `region` | variant id, gene (`region` becomes `gene_id`) |
-| `phenotype` | trait |
-| `mean_pheno_value` | $\hat\beta$, the target (`sumstats.target_col`) |
-| `SE` | its standard error (`sumstats.se_col`); weights are $w_k = 1/\mathrm{SE}_k^2$ |
-| `AC_proxy` | per-trait allele count, variant filter and trait scale |
-| `pval_fdr` | gene-level FDR, picks one trait per gene; must be constant within (gene, trait) |
-| `loftee_hc` | pLoF flag for the calibration anchor (`sumstats.plof_col`) |
-| `is_cross_gene_beta` | rows whose estimate comes from another gene, excluded |
-| `rare_variant_annotations` | model inputs |
+| `id`, `region` | the variant and its gene |
+| `unit` | the gene-trait unit, `<gene>\|<phenocode>` |
+| `phenotype`, `Pvalue` | the unit's trait and burden P (they order the folds and the val split) |
+| `beta`, `SE` | the variant's effect and its SE, in trait SDs |
+| `w` | $1/\mathrm{SE}^2$, the variant's weight in the loss |
+| `beta1` | the unit's pLoF anchor, the $w$-weighted mean `beta` of its LOFTEE HC variants |
+| `fold` | the gene's cross-fitting fold, 0-4: within each trait, the genes ranked by burden P go to the folds in turn |
+| the annotations | the model's inputs, raw (unscaled), in the model's order |
 
-## What the data says (checked against the parquet)
+The model's annotations are exactly the columns after `fold` (`annotation_columns`).
 
-From `implement_sumstat_training.ipynb`:
+## Notes on the Genebass columns
 
-* `mean_pheno_value` **is** $\hat\beta$ and `SE` is its standard error: recomputing
-  $2\Phi(-|\beta/SE|)$ reproduces `Pvalue` to 5e-15.
-* `mean_pheno_value_dircor` $=$ `mean_pheno_value` $\times$ `loftee_corr_dir`, exactly.
-  We use the **raw** $\hat\beta$ and let the calibration anchor $\beta_{1,j}$ carry the
-  sign, which is what the method specifies; `_dircor` is the same thing with
-  $|\beta_{1,j}|$.
-* `AC` and `AC_proxy` are both derived from `AF` (the SAIGE output) in
-  `ukbgym_sumstats/genebass_sumstats/utils/create_master_table.ipynb`; neither is a SAIGE
-  column. They differ only in the allele number the AF is multiplied back up by:
-  `AC = (AF * 2*394841).cast(Int32)` uses a fixed cohort-wide AN, while
-  `AC_proxy = AF * 2 * n_cases` uses the trait's own non-missing sample count
-  (`n_cases` spans 320,418–394,375 across the 99 traits). NB `.cast()` **truncates**, so
-  `AC` undercounts by up to a full allele (mean 0.146) — which is why `AC_proxy` is
-  almost always the larger of the two, and why `AC == 1` does not cleanly select
-  singletons. `AC_proxy` is the faithful per-trait count.
-* Hence $\text{SE}^2 \approx \sigma_t^2/(2 n_{\text{cases}} \text{AF}) =
-  \sigma_t^2/\text{AC\_proxy}$ for rare variants, so
-  $\sigma_t^2 = \mathrm{median}_k(\text{AC\_proxy}_k \cdot \text{SE}_k^2)$ estimates
-  the trait's residual variance (0.35–0.98 across the 99 traits) — the per-trait scale,
-  see `_trait_scale`. A *median*, because the product is not exactly constant: it steps
-  with allele count by ~0.6%, SAIGE estimating its variance ratio in MAC bins. Using
-  `AC` instead moves $s_t$ by at most 0.03%.
-* Neither column carries homozygote information (both are pure functions of `AF`), so the
-  "rescale homozygous carriers by two" correction is **not** applied.
-* `is_cross_gene_beta` is True on exactly the 9268 rows where `appv_region != region`
-  (the effect estimate comes from a different gene) — excluded.
-* `pval_fdr`, `n_variants` and `loftee_corr_dir` are constant within (gene, trait), and
-  `max(pval_fdr) = 0.0496`: **the table is already FDR-filtered at 0.05**, so the 2063
-  gene–trait pairs are the seed pairs. Nothing to select but one trait per gene.
-* The numeric annotation columns have no nulls.
+* `mean_pheno_value` **is** $\hat\beta$ and `SE` is its standard error: $2\Phi(-|\beta/SE|)$
+  reproduces `Pvalue` to 5e-15. The raw $\hat\beta$ is used, and the anchor $\beta_{1,j}$ carries
+  the sign, as the method specifies.
+* `AC_proxy` $= \mathrm{AF} \cdot 2 n_{\text{cases}}$, the per-trait allele count (`AC`, from a
+  fixed cohort-wide AN and truncated, undercounts by up to one allele). Hence
+  $\mathrm{SE}^2 \approx \sigma_t^2/\mathrm{AC\_proxy}$ for rare variants, and
+  $\sigma_t = \sqrt{\mathrm{median}_k(\mathrm{AC\_proxy}_k \cdot \mathrm{SE}_k^2)}$ estimates the
+  trait's residual SD (`trait_scale` in `build_training_table.py`). Dividing `beta` and `SE` by it
+  makes every trait's loss term dimensionless. A *median*, because the product steps with allele
+  count by ~0.6% (SAIGE estimates its variance ratio in MAC bins).
+* Neither column carries homozygote information (both are functions of AF), so homozygous
+  carriers are not rescaled.

@@ -2,29 +2,20 @@
 variant scores and m their NA flags (`partition_annotations`), and the masking
 s̃ = (1 − m) ⊙ s (`mask_scores`; m aligned to the scores by `score_na_flags`). The
 scores are standardised on the training variants before any of this (in the data
-prep, and in `perlof.scoring` with the factors stored in the checkpoint). Shared by every model in `perlof.models`.
+prep, and in `perlof.scoring` with the factors stored in the checkpoint).
 """
 
-from typing import Union
 from collections.abc import Sequence
 
 import torch
 
 
-def select_columns(
-    annotations: Sequence[str], spec: Union[str, Sequence[str]], what: str
-) -> list:
-    """Indices of the annotations named by `spec`.
-
-    `spec` is "all", or a list of name prefixes: a column is selected if its name
-    starts with any of them (so `consequence_` picks every consequence one-hot).
-    Every prefix has to match something, so a typo fails instead of silently
+def select_columns(annotations: Sequence[str], spec: Sequence[str], what: str) -> list:
+    """Indices of the annotations named by `spec`, a list of name prefixes: a column is
+    selected if its name starts with any of them (so `consequence_` picks every consequence
+    one-hot). Every prefix has to match something, so a typo fails instead of silently
     dropping a column.
     """
-    if spec == "all":
-        return list(range(len(annotations)))
-    if isinstance(spec, str):
-        spec = [spec]
     unmatched = [p for p in spec if not any(a.startswith(p) for a in annotations)]
     if unmatched:
         raise ValueError(f"{what}: no annotation starts with {unmatched}")
@@ -35,13 +26,11 @@ def partition_annotations(
     annotations: Sequence[str],
     consequence_columns: Sequence[str],
     score_columns: Sequence[str],
-    exclude_columns: Sequence[str] = (),
     na_suffix: str = "_is_na",
 ) -> dict:
-    """Split the annotation columns into the three classes of `VariantScoreModel`.
+    """Split the annotation columns into the three classes of `PerlofModel`.
 
-    * exclude: `exclude_columns` (name prefixes), dropped first.
-    * m, the NA flags: every remaining column named `<score>_is_na` (`na_suffix`).
+    * m, the NA flags: every column named `<score>_is_na` (`na_suffix`).
     * c, the consequence flags: `consequence_columns` (name prefixes) of the rest.
     * s, the scores: `score_columns` (name prefixes) of the rest.
 
@@ -55,11 +44,8 @@ def partition_annotations(
     `flag_of_score`: for each score, the position of its NA flag within m, or -1.
     """
     annotations = list(annotations)
-    excluded = set(select_columns(annotations, list(exclude_columns), "exclude_columns"))
-    na_idx = [
-        i for i, a in enumerate(annotations) if i not in excluded and a.endswith(na_suffix)
-    ]
-    rest = [i for i in range(len(annotations)) if i not in excluded and i not in na_idx]
+    na_idx = [i for i, a in enumerate(annotations) if a.endswith(na_suffix)]
+    rest = [i for i in range(len(annotations)) if i not in na_idx]
     rest_names = [annotations[i] for i in rest]
 
     def pick(spec, what):
@@ -84,8 +70,8 @@ def partition_annotations(
     unassigned = sorted(set(rest) - set(c_idx) - set(s_idx))
     if unassigned:
         raise ValueError(
-            "annotations in no class (add them to consequence_columns, score_columns "
-            f"or exclude_columns): {[annotations[i] for i in unassigned]}"
+            "annotations in no class (add them to consequence_columns or score_columns): "
+            f"{[annotations[i] for i in unassigned]}"
         )
 
     score_pos = {annotations[i]: pos for pos, i in enumerate(s_idx)}
@@ -118,14 +104,10 @@ def score_na_flags(m: torch.Tensor, flag_of_score: torch.Tensor) -> torch.Tensor
     return missing
 
 
-def mask_scores(
-    s: torch.Tensor, m: torch.Tensor, flag_of_score: torch.Tensor, asinh: bool = False
-) -> torch.Tensor:
+def mask_scores(s: torch.Tensor, m: torch.Tensor, flag_of_score: torch.Tensor) -> torch.Tensor:
     """s̃ = (1 − m) ⊙ s: every score whose NA flag is set becomes 0, the training
     median after standardising, whatever its fill value was (also NaN or inf, which
     a literal (1 − m) ⊙ s would let through as NaN). `flag_of_score` gives each
-    score's column in m, -1 for scores without a flag. asinh(s̃) with `asinh`;
-    asinh(0) = 0 keeps the mask."""
+    score's column in m, -1 for scores without a flag."""
     missing = score_na_flags(m, flag_of_score)
-    s = torch.where(missing, torch.zeros_like(s), s)
-    return torch.asinh(s) if asinh else s
+    return torch.where(missing, torch.zeros_like(s), s)

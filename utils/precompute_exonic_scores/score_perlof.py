@@ -18,7 +18,7 @@ in_training_gene, id_in_training_data, in the input's row order, the columns of
 `apply_ensemble`'s output.
 
     python utils/precompute_exonic_scores/score_perlof.py \\
-        --exp-dir ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p16_rawema_ens4 \\
+        --exp-dir ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p29_permask_balanced_hcz3_ens4 \\
         --input ANNOTATION.parquet --output SCORES.parquet --workers 4
 """
 
@@ -42,7 +42,6 @@ sys.path.insert(0, str(REPO_DIR / "scripts"))
 
 import sumstats_crossfit as sc  # noqa: E402
 import perlof.models as deeprvat_models  # noqa: E402
-from perlof.sumstats_data import assign_gene_folds  # noqa: E402
 
 logger = logging.getLogger("score_perlof")
 logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(levelname)s:%(name)s: %(message)s")
@@ -60,7 +59,7 @@ def load_scorer(ckpt, anno_cols, device):
     raw annotation matrix x [V, len(anno_cols)], which is `smart_standardize`."""
     hp = dict(torch.load(ckpt, map_location="cpu", weights_only=False).get("hyper_parameters", {}))
     if list(hp["annotations"]) != list(anno_cols):
-        raise ValueError(f"{ckpt}: annotations differ from the config's")
+        raise ValueError(f"{ckpt}: annotations differ from the other members'")
     shift = np.zeros(len(anno_cols), dtype=np.float64)
     mult = np.ones(len(anno_cols), dtype=np.float64)
     std = hp.get("annotation_standardize_dict")
@@ -78,8 +77,7 @@ def load_scorer(ckpt, anno_cols, device):
             shift[i] = stats["median"]
             if stats["iqr"] > 1e-6:
                 mult[i] = 1.0 / stats["iqr"]
-    model_type = hp.get("model_class")
-    model = deeprvat_models.load_model(model_type, str(ckpt)).eval().to(device)
+    model = deeprvat_models.load_model(ckpt).to(device)
     as_t = lambda a: torch.tensor(a, dtype=torch.float32, device=device)  # noqa: E731
     return model, as_t(shift), as_t(mult)
 
@@ -93,16 +91,15 @@ def load_scorers(members, name, n_folds, anno_cols, device):
     ]
 
 
-def compute_routing(config, input_path, n_folds):
+def compute_routing(config, name, input_path, n_folds):
     """`sc.route` of every (id, region) of the input, in the input's row order: a frame
     with model (String), the flags, and code (Int8, index into sc.model_names)."""
     t0 = time.time()
-    df, _ = sc.load_table(config)
-    folds = assign_gene_folds(df, n_folds)
-    for m in ensemble_members(config):
-        sc.check_folds(folds, m / "crossfit")
+    rows = sc.ensemble_rows([m / name for m in ensemble_members(config)])
+    if int(rows["fold"].max()) + 1 != n_folds:
+        raise ValueError(f"the members have {int(rows['fold'].max()) + 1} folds, not {n_folds}")
     keys = pl.scan_parquet(input_path).select(KEY_COLS).with_row_index("_row").collect()
-    routed = sc.route(keys, df, folds).sort("_row")
+    routed = sc.route(keys, rows).sort("_row")
     assert routed.height == keys.height
     names = sc.model_names(n_folds)
     routed = routed.with_columns(
@@ -184,7 +181,7 @@ def score_range(config, exp_dir, name, n_folds, input_path, row_groups, codes, b
     """Ensemble scores (float32 numpy) of the rows of `row_groups`, whose routing codes are
     `codes`; returns (scores, timing dict)."""
     t0 = time.time()
-    anno_cols = config["rare_variant_annotations"]
+    anno_cols = sc.model_annotations(ensemble_members(config)[0] / name)
     absent = prepare_columns(input_path, anno_cols)
     scorers = load_scorers(ensemble_members(config), name, n_folds, anno_cols, device)
     t_load = time.time() - t0
@@ -234,7 +231,7 @@ def main():
     p.add_argument("--input", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--name", default="crossfit")
-    p.add_argument("--n-folds", type=int, default=sc.N_FOLDS)
+    p.add_argument("--n-folds", type=int, default=5)
     p.add_argument("--workers", type=int, default=1, help="processes sharing the device")
     p.add_argument(
         "--batch-size", type=int, default=None,
@@ -250,7 +247,7 @@ def main():
     config = sc.load_config(args.exp_dir / "config.yaml")
     if not ensemble_members(config):
         raise ValueError(f"{args.exp_dir}/config.yaml has no ensemble_of")
-    routed = compute_routing(config, args.input, args.n_folds)
+    routed = compute_routing(config, args.name, args.input, args.n_folds)
     t_route = time.time() - t0
     codes = routed["code"].to_numpy()
 

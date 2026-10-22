@@ -6,7 +6,11 @@
 
 ::: perlof.models.perlof
 
-## Summary-statistic data preparation
+::: perlof.models.base
+
+::: perlof.models.annotation_classes
+
+## The training data
 
 ::: perlof.sumstats_data
 

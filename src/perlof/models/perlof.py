@@ -1,18 +1,12 @@
 """`PerlofModel`: φ monotone in the variant scores, each score scaled by a context gate.
 
-The defaults are the current PERLoF model, `p29_permask_balanced_hcz3` of
-analysis/model_search (configs/genebass_sumstats.yaml): the monotone core plus a free
-part (`free_skip`), anchors learned from the pLoF anchor after a warm-up (`beta1_free`,
-`beta1_warmup_epochs`), the pooled anchor penalty and a range-scaled score clamped to
-[0, ∞). With `free_skip: null`, `beta1_free: false`, `anchor_penalty: null` and
-`score_clamp: [0, 1.5]` it is the model of the earlier releases (`p16_rawema`,
-`p19_feat`).
+configs/genebass_sumstats.yaml (`model`) sets every option; it is `p29_permask_balanced_hcz3` of
+the model search.
 
-Variant k in gene j: ŷ_k = β1_j · φ_k (no per-gene bias). The config decides the
-annotation classes (`partition_annotations`): c the consequence flags
-(`consequence_columns`), s the monotone scores (`score_columns`), f the continuous
-context features (`context_columns`), m all their NA flags, and m_s the NA flags of the
-monotone scores (a zero column for a score without a flag):
+Variant k in unit j: ŷ_k = β1_j · φ_k. The config decides the annotation classes
+(`partition_annotations`): c the consequence flags (`consequence_columns`), s the monotone scores
+(`score_columns`), f the continuous context features (`context_columns`), m all their NA flags,
+and m_s the NA flags of the monotone scores (a zero column for a score without a flag):
 
     g     = T_ctx([c, m, f])                MLP (Linear → Dropout → GELU per layer), no output Linear
     z_i   = clamp((sign_i s_i − lo_i) / (hi_i − lo_i), score_clamp), 0 where s_i is missing
@@ -21,64 +15,45 @@ monotone scores (a zero column for a score without a flag):
     X_s   = T_s(x)                          tanh / mono_gelu hidden layers, all weights |W|, linear output of width score_dim
     h     = H(g; X_s)                       every hidden layer: act(A_l g + |W_l| h_{l−1} + e_l), A_l unconstrained
     φ     = |w|ᵀ h_L + b + φ_free([x, g])   output layer: positive weights, no context; φ_free see below
-                                            (free_skip: null: the monotone skip |v|ᵀ x instead of φ_free)
 
-The scores arrive standardised by the data prep; lo_i / hi_i are the 0.1% / 99.9%
-quantiles of the oriented score sign_i · s_i over the training variants where it is
-observed, so z_i ≈ [0, 1] there. `score_clamp` [0, .inf] leaves the top open (z > 1.5 is
-rare, ~2e-7 of the observed genebass values; [0, 1.5] bounds it, as in the earlier
-releases) and puts 0, the value of a missing score, at the benign end: no observed value
-counts as more benign than "missing".
+The scores arrive standardised by the data prep; lo_i / hi_i are the 0.1% / 99.9% quantiles of
+the oriented score sign_i · s_i over the training variants where it is observed, so z_i ≈ [0, 1]
+there. `score_clamp` [0, .inf] leaves the top open and puts 0, the value of a missing score, at
+the benign end: no observed value counts as more benign than "missing".
 
-Monotonicity of the core φ_mono = |w|ᵀ h_L + b (+ |v|ᵀ x): non-decreasing in sign_i · s_i
-for every observed score i, in every context (every c, m and f), because
+Monotonicity of the core φ_mono = |w|ᵀ h_L + b: non-decreasing in sign_i · s_i for every observed
+score i, in every context (every c, m and f), because
 
 1. z_i is non-decreasing in sign_i · s_i (an increasing affine map, clamped);
 2. the gate is > 0 and neither g nor m_s depends on s, so ∂x_i/∂z_i = gate_i > 0;
-3. every weight on a path from x to φ_mono is used as |W| (T_s, the h-path of every
-   layer of H, H's output and the skip; `positive_parameters`);
-4. every activation on that path is increasing (tanh, and `mono_gelu`), and dropout
-   rescales by a non-negative factor.
+3. every weight on a path from x to φ_mono is used as |W| (T_s, the h-path of every layer of H
+   and H's output; `positive_parameters`);
+4. every activation on that path is increasing (tanh, and `mono_gelu`), and dropout rescales by
+   a non-negative factor.
 
-sign_i is the sign of the pooled within-gene covariance of s_i with β̂_k/β1_j on the
-training variants where score i is observed (`_score_signs`), unless `score_signs`
-fixes it. The signs and lo / hi are stored in the hparams, so a checkpoint needs no
-data.
+sign_i is the sign of the pooled within-unit covariance of s_i with β̂_k/β1_j on the training
+variants where score i is observed (`_score_signs`), unless `score_signs` fixes it. The signs
+and lo / hi are stored in the hparams, so a checkpoint needs no data.
 
-Free part (`free_skip`, perlof_search round 23b): a small unconstrained MLP over the gated
-scores and the context,
+Free part (`free_skip`): a small unconstrained MLP over the gated scores and the context,
 
     φ = φ_mono + φ_free,   φ_free = MLP_free([x, g])   (GELU hidden layers, linear output)
 
-φ_free can decrease in a score. The penalty λ_free · mean φ_free² over the batch's
-variants (`train_free_l2`, logged also at λ_free 0) and the weight decay shrink it, so a
-departure from monotone has to pay for itself; its size on the validation variants
-(`val_free_rms`, `val_free_rel_rms`) shows how much the data wants one. Its output layer
-starts at out_scale · N(0, 1/d_in), as H's.
+φ_free can decrease in a score. The penalty λ_free · mean φ_free² over the batch's variants
+(`free_skip.l2`, logged as `train_free_l2`) and the weight decay shrink it, so a departure from
+monotone has to pay for itself; `val_free_rms` shows its size. Its output layer starts at
+out_scale · N(0, 1/d_in), as H's.
 
-Free anchors (`beta1_free`, perlof_search round 26): β1_j is a parameter, initialised at
-the anchor (the IVW mean β̂ of the gene's LOFTEE HC variants) and trained with φ (no
-weight decay; the weight EMA averages it too). With `beta1_warmup_epochs` β1 stays at the
-anchor for that many epochs, so φ is fitted first and β1 freed after. ŷ = β1 · φ then
-only fixes φ up to a common factor (φ·c with β1/c fits as well), so the scale comes from
-`anchor_penalty` (round 27),
+Free anchors (`beta1_free`): β1_j is a parameter, initialised at the anchor (the IVW mean β̂ of
+the unit's LOFTEE HC variants) and trained with φ (no weight decay; the weight EMA averages it
+too). With `beta1_warmup_epochs` β1 stays at the anchor for that many epochs, so φ is fitted
+first and β1 freed after. ŷ = β1 · φ then only fixes φ up to a common factor (φ·c with β1/c fits
+as well), so the scale comes from `anchor_penalty` λ,
 
-    λ · (φ̄ − 1)²      φ̄ = Σ_k w_k φ_k / Σ_k w_k over all anchor variants k (`column`,
-                       sumstats.plof_col) of the batch, whatever their gene
+    λ · (φ̄ − 1)²      φ̄ = Σ_k w_k φ_k / Σ_k w_k over all LOFTEE HC variants k of the batch,
+                       whatever their unit
 
-`val_beta1_rel_change` (mean |β1_j / β1_j^init − 1|) and `val_beta1_ratio_median` show
-how far the anchors moved.
-
-The weight EMA (`training.ema_decay`) averages the raw W, also of the
-`positive_parameters`: a raw weight that keeps changing sign averages towards 0, which
-shrinks the noisiest positive weights. `training.ema_abs_positive` averages |W|, the
-weights the model computes with, instead; that gave scores about 4% more spread out and
-lower calibration slopes at AC > 1 (perlof_search round 16).
-
-Options of earlier perlof_search rounds that are gone (soft monotonicity, no score tower,
-no skip, the gate without the NA flags, other context activations, other anchor-penalty
-modes, `from_gated_mono`) are refused with an error; a checkpoint or config may still name
-them with the one value the model has now (`FIXED_OPTIONS`).
+`val_beta1_rel_change` (mean |β1_j / β1_j^init − 1|) shows how far the anchors moved.
 """
 
 import logging
@@ -99,66 +74,17 @@ from perlof.models.base import SumStatModelBase
 
 logger = logging.getLogger(__name__)
 
-# consequence classes of the gate metrics: a variant is in the first class one of
-# whose columns is set, "other" if none is
-CONSEQUENCE_CLASSES = {
-    "plof": (
-        "consequence_stop_gained",
-        "consequence_frameshift_variant",
-        "consequence_splice_acceptor_variant",
-        "consequence_splice_donor_variant",
-    ),
-    "missense": ("consequence_missense_variant",),
-    "inframe_indel": ("consequence_inframe_insertion", "consequence_inframe_deletion"),
-    "splice_region": ("consequence_splice_region_variant",),
-    "synonymous": ("consequence_synonymous_variant",),
-}
-OTHER = "other"
-
-# a unit counts as saturated (tanh) or linear (mono_gelu) beyond this |pre-activation|
-SATURATION = 3.0
-# H's output weights and the skip's start at out_scale · N(0, 1/d_in): φ ≈ 0 at init
+NA_SUFFIX = "_is_na"
+# the anchor variants of `anchor_penalty`: the LOFTEE HC calls
+ANCHOR_COLUMN = "loftee_hc"
+# H's output weights and φ_free's start at out_scale · N(0, 1/d_in): φ ≈ 0 at init
 # instead of a sum of positive terms of order one (not exactly 0: |w| has no gradient there)
 HEAD_OUT_SCALE = 0.01
 LOG2 = math.log(2.0)
 OPTIMIZER_KEYS = {"lr", "weight_decay", "lr_decay", "lr_decay_every"}
+FREE_SKIP_KEYS = {"hidden", "l2"}
 # lo_i / hi_i: these quantiles of each score's oriented observed training values
 RANGE_QUANTILES = (0.001, 0.999)
-
-# the annotation classes of p29_permask_balanced_hcz3 (configs/genebass_sumstats.yaml)
-CONSEQUENCE_COLUMNS = (
-    "consequence_", "loftee_", "loftee2_", "is_insertion", "is_deletion", "ted_domain",
-    "low_complexity_domain", "plddt_ordered",
-)
-SCORE_COLUMNS = (
-    "am_pathogenicity", "cpt1_llr", "esmc_llr", "pangolin_score", "absplice2_max", "gpn_score",
-    "gpn-star-hg38-v100-200m", "gpn-star-hg38-p243-200m", "gpn-star-hg38-m447-200m", "vesm3b",
-)
-CONTEXT_COLUMNS = (
-    "relative_cds_position", "variant_length", "nmdetective_ai", "nmdetective_bplus", "next_in_frame_relative",
-)
-OPTIMIZER = {"lr": 0.001, "weight_decay": 0.01, "lr_decay": 1.0, "lr_decay_every": 1000}
-METRICS = {"objective": "avg_correlation", "objective_mode": "max"}
-# `free_skip`: its keys and their defaults (the default of the option itself is FREE_SKIP)
-FREE_SKIP_DEFAULTS = {"hidden": [16], "activation": "gelu", "l2": 0.0}
-FREE_SKIP = {"hidden": [16], "activation": "gelu", "l2": 10.0}
-# `anchor_penalty`: its keys and their defaults ("weight" has none); the default of the option
-ANCHOR_PENALTY_DEFAULTS = {"mode": "pooled", "column": "loftee_hc"}
-ANCHOR_PENALTY = {"weight": 1.0, "mode": "pooled", "column": "loftee_hc"}
-# options a checkpoint written before they existed (p16_rawema, p19_feat) does not store,
-# with the value it was trained with: not the defaults of today
-PRE_OPTION_VALUES = {"free_skip": None, "beta1_free": False, "beta1_warmup_epochs": 0, "anchor_penalty": None}
-# options of earlier rounds that are gone, with the one value the model has now; a
-# checkpoint or a config may still name them
-FIXED_OPTIONS = {
-    "mono_constraint": "hard",
-    "mono_penalty": None,
-    "score_tower": True,
-    "score_skip": True,
-    "na_in_gate": True,
-    "ctx_activation": "gelu",
-    "exclude_columns": [],
-}
 
 
 def mono_gelu(z: torch.Tensor) -> torch.Tensor:
@@ -193,11 +119,11 @@ def _score_signs(
     beta1: torch.Tensor,
     gene_idx: torch.Tensor,
 ) -> list:
-    """sign_i of the pooled within-gene covariance of s_i with β̂_k/β1_j, over the
+    """sign_i of the pooled within-unit covariance of s_i with β̂_k/β1_j, over the
     variants where score i is observed.
 
-    Within each gene both are centred on their weighted mean over those variants, with
-    the loss weights w_k, and the covariances are summed over genes. A zero or
+    Within each unit both are centred on their weighted mean over those variants, with
+    the loss weights w_k, and the covariances are summed over units. A zero or
     undefined covariance (a constant score) gives +1. `s` [V, d] must already be
     masked (no NaN where `observed` [V, d] is False).
     """
@@ -207,7 +133,7 @@ def _score_signs(
     y = (target.double() / beta1.double()[gene_idx])[:, None]
     w = weight.double()[:, None] * observed.double()  # [V, d]
     total_w = torch.zeros(G, s.shape[1], dtype=torch.float64).index_add_(0, gene_idx, w)
-    a = w / torch.where(total_w > 0, total_w, 1.0)[gene_idx]  # sums to 1 per gene and score
+    a = w / torch.where(total_w > 0, total_w, 1.0)[gene_idx]  # sums to 1 per unit and score
     seg = lambda v: torch.zeros(G, s.shape[1], dtype=torch.float64).index_add_(0, gene_idx, v)  # noqa: E731
     s_mean, y_mean = seg(a * s), seg(a * y)
     cov = (a * (s - s_mean[gene_idx]) * (y - y_mean[gene_idx])).sum(0)
@@ -267,17 +193,15 @@ class MonoMLP(nn.Module):
         """The raw weights used as |W|."""
         return [layer.weight for layer in [*self.mono, self.out]]
 
-    def forward(self, x_free: Optional[torch.Tensor], x_mono: torch.Tensor):
-        """x_free [V, d_free] (None when d_free == 0), x_mono [V, d_mono] -> y
-        [V, d_out] and the pre-activations of the hidden layers, a list of [V, h_l]."""
-        z, pre = x_mono, []
+    def forward(self, x_free: Optional[torch.Tensor], x_mono: torch.Tensor) -> torch.Tensor:
+        """x_free [V, d_free] (None when d_free == 0), x_mono [V, d_mono] -> y [V, d_out]."""
+        z = x_mono
         for l, layer in enumerate(self.mono):
             a = F.linear(z, layer.weight.abs(), layer.bias)
             if self.free is not None:
                 a = a + self.free[l](x_free)
-            pre.append(a)
             z = self.drop(ACTIVATIONS[self.activations[l]](a))
-        return F.linear(z, self.out.weight.abs(), self.out.bias), pre
+        return F.linear(z, self.out.weight.abs(), self.out.bias)
 
 
 def _int_list(name, value, non_empty=False) -> list:
@@ -298,21 +222,6 @@ def _activations(name, value, hidden) -> list:
     return value
 
 
-def _check_fixed_options(given: dict):
-    """The options of `FIXED_OPTIONS` a checkpoint or config names must have their one value."""
-    unknown = sorted(set(given) - set(FIXED_OPTIONS))
-    if unknown:
-        raise TypeError(f"PerlofModel got unknown options {unknown}")
-    for name, value in given.items():
-        fixed = FIXED_OPTIONS[name]
-        same = list(value) == fixed if isinstance(fixed, list) else value == fixed
-        if not same:
-            raise ValueError(
-                f"{name}: {value!r} is an option of an earlier perlof_search round that is no longer "
-                f"supported; PerlofModel has {name}: {fixed!r}"
-            )
-
-
 class PerlofModel(SumStatModelBase):
     model_class_name = "perlof"
 
@@ -320,45 +229,36 @@ class PerlofModel(SumStatModelBase):
         self,
         annotations: Sequence[str],
         n_genes: int,
+        consequence_columns: Sequence[str],
+        score_columns: Sequence[str],
+        context_columns: Sequence[str],
+        score_clamp: Sequence[float],
+        score_hidden: Sequence[int],
+        score_activation: Union[str, Sequence[str]],
+        score_dim: int,
+        ctx_hidden: Sequence[int],
+        ctx_dropout: float,
+        head_hidden: Sequence[int],
+        head_activation: Union[str, Sequence[str]],
+        mono_dropout: float,
+        free_skip: Mapping,
+        beta1_free: bool,
+        beta1_warmup_epochs: int,
+        anchor_penalty: Optional[float],
+        optimizer: Mapping,
         betas: Optional[torch.Tensor] = None,
         sign_batch: Optional[dict] = None,
-        consequence_columns: Sequence[str] = CONSEQUENCE_COLUMNS,
-        score_columns: Sequence[str] = SCORE_COLUMNS,
-        context_columns: Sequence[str] = CONTEXT_COLUMNS,
-        na_suffix: str = "_is_na",
         score_signs: Optional[Mapping[str, float]] = None,
         score_transform_stats: Optional[Mapping[str, Sequence[float]]] = None,
-        score_clamp: Sequence[float] = (0.0, math.inf),
-        score_hidden: Sequence[int] = (32,),
-        score_activation: Union[str, Sequence[str]] = "tanh",
-        score_dim: int = 4,
-        ctx_hidden: Sequence[int] = (8, 8, 8, 8),
-        ctx_dropout: float = 0.2,
-        head_hidden: Sequence[int] = (32, 32),
-        head_activation: Union[str, Sequence[str]] = ("tanh", "mono_gelu"),
-        mono_dropout: float = 0.2,
-        free_skip: Optional[Mapping] = FREE_SKIP,
-        beta1_free: bool = True,
-        beta1_warmup_epochs: int = 100,
-        anchor_penalty: Optional[Mapping] = ANCHOR_PENALTY,
-        optimizer: Optional[dict] = OPTIMIZER,
-        metrics: Optional[dict] = METRICS,
         annotation_standardize_dict: Optional[dict] = None,
-        val_top_k: int = 5,
         model_class: str = "perlof",
-        **fixed_options,
     ):
         """
         annotations: names of the annotation columns, in batch order.
-        n_genes: number of training genes.
-        betas: the training genes' pLoF anchors β1_j ([n_genes]). Only needed for training; a loaded checkpoint restores them from its weights.
-        sign_batch: the training batch, for the signs and lo / hi of the monotone scores where `score_signs` / `score_transform_stats` are not given. Not stored; the signs and lo / hi are.
+        n_genes: number of training units (gene-trait pairs).
         consequence_columns: name prefixes of the consequence flags c (NA flags of no score, e.g. `loftee2_is_na`, included where named), see `partition_annotations`.
         score_columns: name prefixes of the monotone scores s: φ_mono is non-decreasing in sign_i · s_i for each. At least one.
         context_columns: name prefixes of the continuous context features f: inputs of T_ctx, unconstrained. A column can't be both a score and a context column.
-        na_suffix: the suffix of the NA flags m (of the scores and the context columns), see `partition_annotations`.
-        score_signs: {score: ±1} for every monotone score; None: the data sign from `sign_batch`.
-        score_transform_stats: {score: [lo, hi]} of the oriented score; None: from `sign_batch`.
         score_clamp: [low, high] bounds of the range-scaled score z, low <= 0 < high; high may be .inf (no upper bound). A missing score is 0: with low = 0 no observed value lies below it.
         score_hidden: widths of T_s's hidden layers.
         score_activation: their activation, "tanh" or "mono_gelu": one for every layer, or a list with one per layer.
@@ -368,21 +268,21 @@ class PerlofModel(SumStatModelBase):
         head_hidden: widths of H's hidden layers. At least one.
         head_activation: the activation of each of H's hidden layers, "tanh" or "mono_gelu".
         mono_dropout: dropout after each activation of T_s and H.
-        free_skip: {"hidden": widths (default [16]), "activation": "gelu", "l2": λ_free (default 0)}: the unconstrained φ_free([x, g]) added to φ (see the module docstring); None: the monotone skip |v|ᵀ x instead.
+        free_skip: {"hidden": widths, "l2": λ_free}: the unconstrained φ_free([x, g]) added to φ (see the module docstring).
         beta1_free: learn β1_j, starting at `betas` (see the module docstring); needs `anchor_penalty` to fix the scale of φ.
-        beta1_warmup_epochs: with beta1_free, keep β1 at the anchors (no gradient) for the first this many epochs; no effect with fixed anchors.
-        anchor_penalty: None, or {"weight": λ, "mode": "pooled", "column": the anchor flag (default loftee_hc, the config's sumstats.plof_col)}: the penalty pulling the mean φ of the anchor variants to 1, added to the loss in training (`train_anchor_penalty`).
-        optimizer: AdamW settings: "lr", "weight_decay", and the schedule: the lr is multiplied by "lr_decay" every "lr_decay_every" steps (no warmup).
-        metrics: {"objective": ..., "objective_mode": ...}, read by `train_once`.
+        beta1_warmup_epochs: with beta1_free, keep β1 at the anchors (no gradient) for the first this many epochs.
+        anchor_penalty: λ of the penalty pulling the mean φ of the LOFTEE HC variants to 1 (`train_anchor_penalty`), or None.
+        optimizer: AdamW settings: "lr", "weight_decay", and the schedule: the lr is multiplied by "lr_decay" every "lr_decay_every" steps.
+        betas: the training units' pLoF anchors β1_j ([n_genes]). Only needed for training; a loaded checkpoint restores them from its weights.
+        sign_batch: the training batch, for the signs and lo / hi of the monotone scores where `score_signs` / `score_transform_stats` are not given. Not stored; the signs and lo / hi are.
+        score_signs: {score: ±1} for every monotone score; None: the data sign from `sign_batch`.
+        score_transform_stats: {score: [lo, hi]} of the oriented score; None: from `sign_batch`.
         annotation_standardize_dict: the annotation scaling the model was trained with, stored so that `perlof.scoring` can apply the same one.
-        val_top_k: k of the avg_top{k}_* validation metrics.
-        model_class: the registry name, stored so `perlof.scoring` picks this class.
-        fixed_options: the options of `FIXED_OPTIONS`, only with their one value (older checkpoints and configs name them).
+        model_class: the registry name, stored so `perlof.models.load_model` picks this class.
         """
         super().__init__()
-        _check_fixed_options(fixed_options)
         # everything but the anchors and the training batch goes into the checkpoint,
-        # so `PerlofModel.load_from_checkpoint(path)` needs no other arguments
+        # so `perlof.models.load_model(path)` needs no other arguments
         self.save_hyperparameters(ignore=["betas", "sign_batch"])
         score_hidden = _int_list("score_hidden", score_hidden)
         ctx_hidden = _int_list("ctx_hidden", ctx_hidden, non_empty=True)
@@ -390,16 +290,16 @@ class PerlofModel(SumStatModelBase):
         score_activation = _activations("score_activation", score_activation, score_hidden)
         head_activation = _activations("head_activation", head_activation, head_hidden)
         self._validate(locals())
-        self.free_cfg = None if free_skip is None else {**FREE_SKIP_DEFAULTS, **free_skip}
-        self.anchor_cfg = None if anchor_penalty is None else {**ANCHOR_PENALTY_DEFAULTS, **anchor_penalty}
 
         annotations = list(annotations)
-        if self.anchor_cfg is not None and self.anchor_cfg["column"] not in annotations:
-            raise ValueError(f"anchor_penalty.column {self.anchor_cfg['column']!r} is not among the annotations")
-        self._anchor_idx = annotations.index(self.anchor_cfg["column"]) if self.anchor_cfg is not None else None
+        self._anchor_idx = None
+        if anchor_penalty is not None:
+            if ANCHOR_COLUMN not in annotations:
+                raise ValueError(f"anchor_penalty needs {ANCHOR_COLUMN!r} among the annotations")
+            self._anchor_idx = annotations.index(ANCHOR_COLUMN)
         # the context columns are partitioned with the scores (so that their NA flags
         # are paired with them) and told apart by name below
-        part = partition_annotations(annotations, consequence_columns, [*score_columns, *context_columns], (), na_suffix)
+        part = partition_annotations(annotations, consequence_columns, [*score_columns, *context_columns], NA_SUFFIX)
         # column indices, moved with the model but rebuilt from the names on load
         for key, name in [
             ("consequence", "c_idx"), ("score", "s_idx"), ("na", "m_idx"), ("flag_of_score", "flag_of_score")
@@ -423,15 +323,6 @@ class PerlofModel(SumStatModelBase):
         for name, names in [("mono_pos", self.monotone_names), ("free_pos", self.free_names)]:
             self.register_buffer(
                 name, torch.tensor([score_names.index(n) for n in names], dtype=torch.long), persistent=False
-            )
-
-        # the consequence class of each variant, for the gate metrics
-        self.class_names = [*CONSEQUENCE_CLASSES, OTHER]
-        for k, columns in enumerate(CONSEQUENCE_CLASSES.values()):
-            self.register_buffer(
-                f"class_idx_{k}",
-                torch.tensor([annotations.index(c) for c in columns if c in annotations], dtype=torch.long),
-                persistent=False,
             )
 
         # sign_i and [lo_i, hi_i], into the checkpoint with the other hyperparameters
@@ -463,32 +354,17 @@ class PerlofModel(SumStatModelBase):
         nn.init.constant_(self.gate.bias, math.log(math.e - 1))
         self.score_tower = MonoMLP(0, d_mono, score_hidden, score_dim, score_activation, mono_dropout)
         self.head = MonoMLP(d_g, score_dim, head_hidden, 1, head_activation, mono_dropout, out_scale=HEAD_OUT_SCALE)
-        if self.free_cfg is not None:
-            layers, d = [], d_mono + d_g
-            for h in self.free_cfg["hidden"]:
-                layers += [nn.Linear(d, h), nn.GELU()]
-                d = h
-            out = nn.Linear(d, 1)
-            nn.init.normal_(out.weight, std=HEAD_OUT_SCALE * d**-0.5)
-            nn.init.zeros_(out.bias)
-            self.free_skip = nn.Sequential(*layers, out)
-            self.skip = None
-        else:
-            self.free_skip = None
-            self.skip = nn.Linear(d_mono, 1, bias=False)
-            nn.init.normal_(self.skip.weight, std=HEAD_OUT_SCALE * d_mono**-0.5)
+        layers, d = [], d_mono + d_g
+        for h in free_skip["hidden"]:
+            layers += [nn.Linear(d, h), nn.GELU()]
+            d = h
+        out = nn.Linear(d, 1)
+        nn.init.normal_(out.weight, std=HEAD_OUT_SCALE * d**-0.5)
+        nn.init.zeros_(out.bias)
+        self.free_skip = nn.Sequential(*layers, out)
 
-        # gene level: β1_j (fixed, or learned with beta1_free); b_j = 0
-        self._init_gene_level(n_genes, betas, "zero", beta1_free=beta1_free, beta1_warmup_epochs=beta1_warmup_epochs)
-
-    @classmethod
-    def load_from_checkpoint(cls, checkpoint_path, *args, **kwargs):
-        """Lightning's, with the options a checkpoint written before they existed does not
-        store set to the values it was trained with (`PRE_OPTION_VALUES`), not to today's
-        defaults."""
-        hparams = torch.load(checkpoint_path, map_location="cpu", weights_only=False).get("hyper_parameters", {})
-        older = {k: v for k, v in PRE_OPTION_VALUES.items() if k not in hparams}
-        return super().load_from_checkpoint(checkpoint_path, *args, **{**older, **kwargs})
+        # unit level: β1_j, fixed or learned with beta1_free
+        self._init_gene_level(n_genes, betas, beta1_free=beta1_free, beta1_warmup_epochs=beta1_warmup_epochs)
 
     def _validate(self, args: dict):
         """Clear errors for the options that the modules would not check."""
@@ -502,35 +378,23 @@ class PerlofModel(SumStatModelBase):
         for name in ("ctx_dropout", "mono_dropout"):
             if not 0.0 <= args[name] < 1.0:
                 raise ValueError(f"{name} must be in [0, 1), not {args[name]}")
-        extra = set(args["optimizer"] or {}) - OPTIMIZER_KEYS
-        if extra:
-            raise ValueError(f"unknown optimizer settings {sorted(extra)}; one of {sorted(OPTIMIZER_KEYS)}")
-        if not isinstance(args["val_top_k"], int) or args["val_top_k"] < 1:
-            raise ValueError(f"val_top_k must be an integer >= 1, not {args['val_top_k']!r}")
+        if set(args["optimizer"]) != OPTIMIZER_KEYS:
+            raise ValueError(f"optimizer must set exactly {sorted(OPTIMIZER_KEYS)}, not {sorted(args['optimizer'])}")
         free = args["free_skip"]
-        if free is not None:
-            if not isinstance(free, Mapping) or set(free) - set(FREE_SKIP_DEFAULTS):
-                raise ValueError(f"free_skip must be null or a mapping of {list(FREE_SKIP_DEFAULTS)}, not {free!r}")
-            _int_list("free_skip.hidden", free.get("hidden", FREE_SKIP_DEFAULTS["hidden"]))
-            if free.get("activation", "gelu") != "gelu":
-                raise ValueError(f"free_skip.activation must be gelu, not {free.get('activation')!r}")
-            l2 = free.get("l2", 0.0)
-            if not isinstance(l2, (int, float)) or l2 < 0:
-                raise ValueError(f"free_skip.l2 must be a number >= 0, not {l2!r}")
+        if not isinstance(free, Mapping) or set(free) != FREE_SKIP_KEYS:
+            raise ValueError(f"free_skip must be a mapping of {sorted(FREE_SKIP_KEYS)}, not {free!r}")
+        _int_list("free_skip.hidden", free["hidden"])
+        if not isinstance(free["l2"], (int, float)) or free["l2"] < 0:
+            raise ValueError(f"free_skip.l2 must be a number >= 0, not {free['l2']!r}")
         if not isinstance(args["beta1_free"], bool):
             raise ValueError(f"beta1_free must be true or false, not {args['beta1_free']!r}")
         warm = args["beta1_warmup_epochs"]
         if isinstance(warm, bool) or not isinstance(warm, int) or warm < 0:
             raise ValueError(f"beta1_warmup_epochs must be an integer >= 0, not {warm!r}")
         anchor = args["anchor_penalty"]
-        if anchor is not None:
-            if not isinstance(anchor, Mapping) or set(anchor) - {"weight", *ANCHOR_PENALTY_DEFAULTS}:
-                raise ValueError(f"anchor_penalty must be null or a mapping of weight, mode, column, not {anchor!r}")
-            if anchor.get("mode", "pooled") != "pooled":
-                raise ValueError(f"anchor_penalty.mode must be pooled, not {anchor.get('mode')!r}")
-            if not isinstance(anchor.get("weight"), (int, float)) or anchor["weight"] < 0:
-                raise ValueError(f"anchor_penalty.weight must be a number >= 0, not {anchor.get('weight')!r}")
-        if args["beta1_free"] and not (anchor is not None and anchor["weight"] > 0):
+        if anchor is not None and (isinstance(anchor, bool) or not isinstance(anchor, (int, float)) or anchor < 0):
+            raise ValueError(f"anchor_penalty must be null or a number >= 0, not {anchor!r}")
+        if args["beta1_free"] and not anchor:
             logger.warning("beta1_free without anchor_penalty: the scale of φ is not identified")
 
     def _resolve_signs(self, score_signs, sign_batch) -> dict:
@@ -583,11 +447,8 @@ class PerlofModel(SumStatModelBase):
 
     # --- variant scores ------------------------------------------------------
     def positive_parameters(self) -> list:
-        """The raw weights the model uses as |W| (T_s, H's h-path and output, the skip)."""
-        params = self.head.positive_parameters() + self.score_tower.positive_parameters()
-        if self.skip is not None:
-            params.append(self.skip.weight)
-        return params
+        """The raw weights the model uses as |W| (T_s, H's h-path and output)."""
+        return self.head.positive_parameters() + self.score_tower.positive_parameters()
 
     def mono_observed(self, annotations: torch.Tensor) -> torch.Tensor:
         """[V, d_s] bool: True where the monotone score is observed (its NA flag is 0;
@@ -601,51 +462,17 @@ class PerlofModel(SumStatModelBase):
         # where, not a product: a NaN fill would survive 0 · NaN
         return torch.where(observed, z, torch.zeros_like(z))
 
-    def _context(self, annotations: torch.Tensor) -> dict:
-        """What does not depend on the monotone scores' values: g [V, d_g], where each
-        score is observed [V, d_s], the gate [V, d_s]; and z [V, d_s]."""
+    def forward_terms(self, annotations: torch.Tensor) -> dict:
+        """φ [V], its free part φ_free [V], the gate [V, d_s] and where each monotone score is
+        observed [V, d_s]."""
         s = annotations[:, self.s_idx]
         g = self.ctx_tower(torch.cat([annotations[:, self.c_idx], annotations[:, self.m_idx], s[:, self.free_pos]], -1))
         observed = self.mono_observed(annotations)
         gate = F.softplus(self.gate(torch.cat([g, (~observed).to(g.dtype)], -1)))
-        return dict(g=g, observed=observed, gate=gate, z=self.transform(s[:, self.mono_pos], observed))
-
-    def _phi(self, g: torch.Tensor, x: torch.Tensor):
-        """φ [V] from g and the gated scores x = gate ⊙ z, the pre-activations of T_s's
-        and H's hidden layers, and φ_free [V] (None without `free_skip`; part of φ)."""
-        x_s, pre_score = self.score_tower(None, x)
-        phi, pre_head = self.head(g, x_s)
-        phi = phi.squeeze(-1)
-        phi_free = None
-        if self.free_skip is not None:
-            phi_free = self.free_skip(torch.cat([x, g.to(x.dtype)], -1)).squeeze(-1)
-            phi = phi + phi_free
-        else:
-            phi = phi + F.linear(x, self.skip.weight.abs()).squeeze(-1)
-        return phi, pre_score, pre_head, phi_free
-
-    def forward_terms(self, annotations: torch.Tensor) -> dict:
-        """φ [V], the gate [V, d_s] and the pre-activations of T_s's and H's hidden
-        layers (lists of [V, h_l])."""
-        c = self._context(annotations)
-        phi, pre_score, pre_head, phi_free = self._phi(c["g"], c["z"] * c["gate"])
-        return dict(
-            phi=phi, gate=c["gate"], observed=c["observed"], pre_score=pre_score, pre_head=pre_head, phi_free=phi_free
-        )
-
-    def _batch_penalties(self, phi: torch.Tensor, batch: dict) -> dict:
-        """`anchor_penalty`: anchor_penalty (see the module docstring)."""
-        if self.anchor_cfg is None:
-            return {}
-        return {"anchor_penalty": (float(self.anchor_cfg["weight"]), self._anchor_penalty(phi, batch))}
-
-    def _anchor_penalty(self, phi: torch.Tensor, batch: dict) -> torch.Tensor:
-        """(φ̄ − 1)², φ̄ the w-weighted mean φ of all the batch's anchor variants; 0 if
-        the batch has none."""
-        w = batch["weight"].float() * (batch["annotations"][:, self._anchor_idx] > 0.5).float()
-        if not (w > 0).any():
-            return phi.float().sum() * 0.0
-        return ((w * phi.float()).sum() / w.sum() - 1.0) ** 2
+        x = self.transform(s[:, self.mono_pos], observed) * gate
+        phi = self.head(g, self.score_tower(None, x)).squeeze(-1)
+        phi_free = self.free_skip(torch.cat([x, g.to(x.dtype)], -1)).squeeze(-1)
+        return dict(phi=phi + phi_free, phi_free=phi_free, gate=gate, observed=observed)
 
     def score_variants(self, annotations: torch.Tensor) -> torch.Tensor:
         """φ for every variant, [V]."""
@@ -653,7 +480,7 @@ class PerlofModel(SumStatModelBase):
 
     def mono_grad(self, annotations: torch.Tensor) -> torch.Tensor:
         """sign_i · ∂φ/∂s_i with respect to the raw monotone score columns (the gate
-        included), [V, d_s]; ≥ 0 without `free_skip`. Also under `no_grad` /
+        included), [V, d_s]; ≥ 0 where φ_free does not go against it. Also under `no_grad` /
         `inference_mode`."""
         with torch.inference_mode(False), torch.enable_grad():
             # an inference tensor (a batch moved to the device in validation) can not
@@ -663,115 +490,39 @@ class PerlofModel(SumStatModelBase):
             (grad,) = torch.autograd.grad(self.score_variants(x).sum(), x)
         return (grad[:, self.s_idx[self.mono_pos]].float() * self.mono_sign).detach()
 
-    def consequence_class(self, annotations: torch.Tensor) -> torch.Tensor:
-        """[V] long: the index in `class_names` of each variant's consequence class."""
-        cls = torch.full(
-            (annotations.shape[0],), len(CONSEQUENCE_CLASSES), dtype=torch.long, device=annotations.device
-        )
-        # the first matching class wins, so assign from the last one up
-        for k in reversed(range(len(CONSEQUENCE_CLASSES))):
-            idx = getattr(self, f"class_idx_{k}")
-            if idx.numel():
-                cls[(annotations[:, idx] > 0.5).any(-1)] = k
-        return cls
-
     # --- SumStatModelBase ------------------------------------------------------
-    def _score(self, annotations: torch.Tensor, q: Optional[torch.Tensor] = None):
-        """φ [V]; with `free_skip` the free_l2 penalty; as validation extras the gate,
-        where each monotone score is observed, the consequence class, and per variant the
-        fraction of tanh units of T_s and of H with |pre-activation| > 3 and, per
-        mono_gelu layer k of T_s / H, the fraction of its units beyond that
-        (`lin_score_<k>`, `lin_head_<k>`)."""
+    def _score(self, annotations: torch.Tensor):
+        """φ [V], the free_l2 penalty, and φ_free as the validation extra."""
         t = self.forward_terms(annotations)
-        extras = {"observed": t["observed"], "cons_class": self.consequence_class(annotations), "gate": t["gate"]}
-        beyond = lambda p: (p.abs() > SATURATION).float()  # noqa: E731
-        for tower, net in [("score", self.score_tower), ("head", self.head)]:
-            pre = t[f"pre_{tower}"]
-            tanh = [p for p, a in zip(pre, net.activations) if a == "tanh"]
-            if tanh:
-                extras[f"sat_{tower}"] = torch.cat([beyond(p) for p in tanh], -1).mean(-1)
-            for k, (p, a) in enumerate(zip(pre, net.activations)):
-                if a == "mono_gelu":
-                    extras[f"lin_{tower}_{k}"] = beyond(p).mean(-1)
-        penalties = {}
-        if t["phi_free"] is not None:
-            extras["phi_free"], extras["phi_all"] = t["phi_free"], t["phi"]
-            # also at λ_free 0, so that its size is logged (train_free_l2)
-            penalties["free_l2"] = (float(self.free_cfg["l2"]), t["phi_free"].float().pow(2).mean())
-        return t["phi"], penalties, extras
+        penalties = {"free_l2": (float(self.hparams.free_skip["l2"]), t["phi_free"].float().pow(2).mean())}
+        return t["phi"], penalties, {"phi_free": t["phi_free"]}
 
-    def validation_step(self, batch: dict, batch_idx: int):
-        super().validation_step(batch, batch_idx)
-        # here and not in `_score`, which also scores the train genes at epoch end
-        self.validation_step_outputs[-1]["extras"]["mono_grad"] = self.mono_grad(batch["annotations"])
+    def _batch_penalties(self, phi: torch.Tensor, batch: dict) -> dict:
+        """`anchor_penalty`: (φ̄ − 1)², φ̄ the w-weighted mean φ of all the batch's LOFTEE HC
+        variants; 0 if the batch has none."""
+        if self._anchor_idx is None:
+            return {}
+        w = batch["weight"].float() * (batch["annotations"][:, self._anchor_idx] > 0.5).float()
+        if not (w > 0).any():
+            value = phi.float().sum() * 0.0
+        else:
+            value = ((w * phi.float()).sum() / w.sum() - 1.0) ** 2
+        return {"anchor_penalty": (float(self.hparams.anchor_penalty), value)}
 
     def _epoch_metrics(self, cat, keys) -> dict:
-        """Val only, over the val variants (the names of `GatedMonoModel`'s):
-
-        * mono_grad_<score>: mean sign_i · ∂φ/∂s_i (the raw column, so the gate included;
-          ≥ 0 without free_skip) over the val variants where score i is observed; left out
-          if it is observed in none. mono_grad_n_<score>: the number of those variants.
-          mono_grad_neg_frac_<score> (free_skip): the fraction of them where it is < 0.
-        * gate_obs_<score>, gate_miss_<score>: the mean gate of score i where it is
-          observed / missing; gate_<score>_<class>: its mean gate per consequence class
-          (`CONSEQUENCE_CLASSES`, then "other"). Left out when empty.
-        * skip_weight_<score> (free_skip: null): |v_i|.
-        * beta1_rel_change, beta1_ratio_median (beta1_free): mean |β1_j / β1_j^init − 1|
-          and the median β1_j / β1_j^init over the training genes.
-        * free_rms, free_rel_rms (free_skip): sqrt(mean φ_free²) over the val variants, and
-          relative to sqrt(mean φ²).
-        * tanh_saturation_score, tanh_saturation_head: fraction of (variant, unit)
-          pairs of the tanh layers of T_s / of H with |pre-activation| > 3.
-          mono_gelu_frac_linear_<k> / mono_gelu_frac_linear_score_<k>: the same
-          fraction for H's / T_s's mono_gelu layer k, where softplus is linear on one
-          side and flat on the other.
-        """
-        metrics = {}
-        observed, gate, cls = cat("observed"), cat("gate").float(), cat("cons_class")
-        n = observed.sum(0)
-        grad = cat("mono_grad").float()
-        mean = (grad * observed).sum(0) / n.clamp(min=1)
-        negative = ((grad < 0) & observed).sum(0) / n.clamp(min=1)
-        for i, name in enumerate(self.monotone_names):
-            metrics[f"mono_grad_n_{name}"] = n[i].float()
-            if n[i] > 0:
-                metrics[f"mono_grad_{name}"] = mean[i]
-                if self.free_skip is not None:
-                    metrics[f"mono_grad_neg_frac_{name}"] = negative[i]
-            for label, sel in [("obs", observed[:, i]), ("miss", ~observed[:, i])]:
-                if sel.any():
-                    metrics[f"gate_{label}_{name}"] = gate[sel, i].mean()
-            for k, cls_name in enumerate(self.class_names):
-                sel = cls == k
-                if sel.any():
-                    metrics[f"gate_{name}_{cls_name}"] = gate[sel, i].mean()
-        if self.skip is not None:
-            for name, v in zip(self.monotone_names, self.skip.weight.detach().abs()[0]):
-                metrics[f"skip_weight_{name}"] = v
-        if self.hparams.get("beta1_free", False) and hasattr(self, "beta1_init"):
+        """Val only: free_rms, sqrt(mean φ_free²) over the val variants; with beta1_free,
+        beta1_rel_change, mean |β1_j / β1_j^init − 1| over the training units."""
+        metrics = {"free_rms": cat("phi_free").float().pow(2).mean().sqrt()}
+        if self.hparams.beta1_free and hasattr(self, "beta1_init"):
             init = self.beta1_init
             ok = init != 0
             if ok.any():
-                ratio = self.beta1.detach().float()[ok] / init[ok]
-                metrics["beta1_rel_change"] = (ratio - 1).abs().mean()
-                metrics["beta1_ratio_median"] = ratio.median()
-        if "phi_free" in keys:
-            free, total = cat("phi_free").float(), cat("phi_all").float()
-            metrics["free_rms"] = free.pow(2).mean().sqrt()
-            metrics["free_rel_rms"] = metrics["free_rms"] / total.pow(2).mean().sqrt().clamp(min=1e-12)
-        for k in ("score", "head"):
-            if f"sat_{k}" in keys:
-                metrics[f"tanh_saturation_{k}"] = cat(f"sat_{k}").float().mean()
-        for key in keys:
-            if key.startswith("lin_head_"):
-                metrics[f"mono_gelu_frac_linear_{key.removeprefix('lin_head_')}"] = cat(key).float().mean()
-            elif key.startswith("lin_score_"):
-                metrics[f"mono_gelu_frac_linear_score_{key.removeprefix('lin_score_')}"] = cat(key).float().mean()
+                metrics["beta1_rel_change"] = (self.beta1.detach().float()[ok] / init[ok] - 1).abs().mean()
         return metrics
 
     def _param_groups(self, weight_decay: float) -> list:
         """Weight decay on every 2-D weight (T_ctx, the gate's Γ, T_s, H with its A_l,
-        the skip / φ_free), none on the biases (γ included) and on a free β1."""
+        φ_free), none on the biases (γ included) and on a free β1."""
         return [
             {"params": [p for p in self.parameters() if p.ndim == 2], "weight_decay": weight_decay},
             {"params": [p for p in self.parameters() if p.ndim != 2], "weight_decay": 0.0},

@@ -12,12 +12,14 @@ gene's pLoF effect, with the inverse-variance-weighted summary-statistic loss. S
 ```
 src/perlof/
   models/                PerlofModel (perlof.py), the shared base class and annotation classes
-  sumstats_data.py       summary-statistic data prep: tables, gene splits, batches, scaling
-  train.py               training loop (train_once), wandb sweeps
+  sumstats_data.py       the training table, gene splits, batches, annotation scaling
+  train.py               training of one model (train_once) and its callbacks
   scoring.py             scoring variants with a trained model (CLI: perlof-score)
   vep_benchmarks.py      benchmark metrics used by analysis/
-scripts/                 crossfit training and scoring (sumstats_crossfit.py), seed ensembles
-configs/                 run configs (genebass_sumstats.yaml: the current model)
+scripts/                 the training table (build_training_table.py), crossfit training and
+                         scoring (sumstats_crossfit.py), seed ensembles (sumstats_ensemble.sh)
+configs/                 genebass_sumstats.yaml (the PERLoF model and its training),
+                         training_table.yaml (how its training data is made), benchmark configs
 analysis/                analyses and paper figures, see analysis/README.md
 utils/                   data preparation: annotation pipeline, Genebass extraction, precomputed scores
 docs/                    mkdocs site
@@ -41,6 +43,8 @@ pre-commit install
 ## Use
 
 ```bash
+# the training table (configs/training_table.yaml), the one data file training reads
+python scripts/build_training_table.py --output training_table.parquet
 # train the cross-fitted models of one seed and score their held-out variants
 python scripts/sumstats_crossfit.py --help
 # an ensemble over seeds

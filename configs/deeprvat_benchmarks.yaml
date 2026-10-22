@@ -1,11 +1,11 @@
-# DeepRVAT benchmark suite: analysis/_shared/deeprvat_benchmarks.py and deeprvat_benchmarks.ipynb.
+# DeepRVAT benchmark suite: analysis/_shared/benchmarks.py and deeprvat_benchmarks.ipynb.
 # Labels, colors and directions of all scores: configs/benchmarks.yaml (scores_config).
 
 scores_config: configs/benchmarks.yaml
 
 # DeepRVAT versions to benchmark: score name (labels/colors from scores_config, if listed
 # there) -> crossfit experiment. Each is scored on every benchmark variant set with
-# `sumstats_crossfit.py --apply` (analysis/_shared/deeprvat_scoring.py), into
+# `sumstats_crossfit.py --apply` (analysis/_shared/scoring.py), into
 # <exp_dir>/benchmark_scores/<variant set>.parquet.
 deeprvat_models:
   p29_permask_balanced_hcz3_ens4: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p29_permask_balanced_hcz3_ens4
@@ -66,7 +66,7 @@ paths:
   cosmic_anno: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/cosmic/vep_annotations_processed_cadd_fill_na.parquet
 
 # Scores to compare (categories of configs/benchmarks.yaml): only those every benchmark
-# variant set has (SCORE_FILES in deeprvat_benchmarks.py), so all benchmarks compare the same
+# variant set has (SCORE_FILES in benchmarks.py), so all benchmarks compare the same
 # scores. A section's own selected_categories narrows this for that benchmark.
 selected_categories: [deeprvat, plof, missense, genetic_diversity, conservation, splicing, expression]
 
@@ -81,11 +81,12 @@ min_units: 5        # a (benchmark, stratum) with fewer units (genes, gene-trait
 
 ukbbgym:
   # the shared scores without the pLoF ones (LOFTEE): binary pLoF flags rank variant classes,
-  # not variants within a class; also used by ukbbgym_plddt
+  # not variants within a class; ukbbgym_plddt has its own (no splicing)
   selected_categories: [deeprvat, missense, genetic_diversity, conservation, splicing, expression]
   mac: 20
   only_snps: true
-  min_variants: 100   # gene-trait pairs need more variants than this
+  min_variants: 99    # gene-trait pairs need more variants than this: at least 100 coding variants
+  constant_score_as_zero: true  # a score constant over a pair (its NA fill value) gets rho 0 instead of dropping the pair
   alpha: 0.05         # significance level of the pairwise heatmap
 
 proteingym:
@@ -115,6 +116,9 @@ cosmic:
 # ukbbgym genebass/analysis/protein_domains_correlations.ipynb with DOMAIN_TYPE plddt_structured).
 # Uses ukbbgym's mac and only_snps, and the shared scores.
 ukbbgym_plddt:
+  # no splicing scores: mostly constant on missense variants, so they leave out ~80 of the gene-trait pairs
+  selected_categories: [deeprvat, missense, genetic_diversity, conservation, expression]
+  constant_score_as_zero: true  # a score constant on one side of a pair (its NA fill value) gets rho 0 there, as in proteingym
   plddt_threshold: 70  # structured: AlphaFold pLDDT >= this (the master table's `plddt`)
   min_variants: 50     # (gene, trait, score) need more variants than this on each side
 

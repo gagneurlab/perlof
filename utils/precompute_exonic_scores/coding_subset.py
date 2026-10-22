@@ -8,13 +8,14 @@ LOFTEE HC > LOFTEE LC > other PTV (stop gained / frameshift / splice site, not L
 dropped) > missense / inframe > splice region (dropped) > synonymous.
 
     python utils/precompute_exonic_scores/coding_subset.py --input ANNOTATION.parquet \\
-        --output CODING.parquet --config EXP/config.yaml [--config EXP2/config.yaml ...]
+        --output CODING.parquet --exp-dir EXP [--exp-dir EXP2 ...]
 """
 
 import argparse
 from pathlib import Path
 
 import polars as pl
+import torch
 import yaml
 
 CLASSES = ["LOFTEE HC", "LOFTEE LC", "missense / inframe", "synonymous"]
@@ -41,19 +42,28 @@ def consequence_class(present):
     )
 
 
+def model_inputs(exp_dir):
+    """The annotations the models of a crossfit experiment (or of the first member of an
+    ensemble, `ensemble_of`) take, from the full model's checkpoint."""
+    config = yaml.safe_load(open(Path(exp_dir) / "config.yaml"))
+    crossfit = Path(config["ensemble_of"][0] if config.get("ensemble_of") else exp_dir) / "crossfit"
+    ckpt = torch.load(crossfit / "full" / "best_model.ckpt", map_location="cpu", weights_only=False)
+    return list(ckpt["hyper_parameters"]["annotations"])
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--input", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
-    p.add_argument("--config", type=Path, action="append", required=True, help="model config(s) whose annotations to keep")
+    p.add_argument("--exp-dir", type=Path, action="append", required=True, help="experiment(s) whose model inputs to keep")
     p.add_argument("--row-group-size", type=int, default=250_000)
     args = p.parse_args()
 
     lf = pl.scan_parquet(args.input)
     present = set(lf.collect_schema().names())
     cols = []
-    for cfg in args.config:
-        for c in yaml.safe_load(open(cfg))["rare_variant_annotations"] + EXTRA:
+    for exp_dir in args.exp_dir:
+        for c in model_inputs(exp_dir) + EXTRA:
             if c in present and c not in cols:
                 cols.append(c)
     tmp = args.output.with_name(f".{args.output.name}.tmp")

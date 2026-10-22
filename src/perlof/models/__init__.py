@@ -1,13 +1,11 @@
-"""The summary-statistic models, by the name a config's `model.type` selects them with.
+"""The PERLoF model, and loading a trained one from its checkpoint.
 
-The models are `SumStatModelBase`s: they take their settings as keyword arguments and
-store their `model_class` in their hyperparameters, so `resolve_model_class` finds the
-class of a checkpoint.
+A checkpoint stores everything the model needs in its hyperparameters (the annotation list,
+the fitted annotation scaling, the score signs and ranges, the architecture) and its class
+under `model_class`, the key of `MODEL_REGISTRY`; `load_model` needs nothing else.
 """
 
-import inspect
 import logging
-from typing import Optional
 
 import torch
 
@@ -20,63 +18,66 @@ MODEL_REGISTRY = {
     "perlof": PerlofModel,
 }
 
-
-def get_model_class(name: str):
-    """The class registered as `name` (a config's `model.type`), or with that class name."""
-    by_class_name = {cls.__name__: cls for cls in MODEL_REGISTRY.values()}
-    if name in MODEL_REGISTRY:
-        return MODEL_REGISTRY[name]
-    if name in by_class_name:
-        return by_class_name[name]
-    raise KeyError(f"Unknown model {name!r}; one of {list(MODEL_REGISTRY)}")
-
-
-def resolve_model_class(hparams: dict, default: str = "perlof"):
-    """The class a checkpoint was written by, from its hyperparameters: its
-    `model_class`; `default` for a checkpoint without one."""
-    return get_model_class(hparams.get("model_class", default))
-
-
-def build_model(
-    model_type: str,
-    config: dict,
-    annotations: list,
-    n_genes: int,
-    betas=None,
-    train_batch: Optional[dict] = None,
-    annotation_standardize_dict: Optional[dict] = None,
-    **kwargs,
-):
-    """An untrained model of class `model_type` from `config` (`model.config`).
-    `kwargs` are the config's `model.kwargs`; the model gets only those its constructor
-    takes. `train_batch` is handed to a model that asks for a `sign_batch`.
-    """
-    model_class = get_model_class(model_type)
-    params = inspect.signature(model_class.__init__).parameters
-    dropped = sorted(k for k in kwargs if k not in params)
-    if dropped:
-        logger.info(f"{model_class.__name__}: ignoring model.kwargs {dropped}")
-    init_kwargs = {**config, **{k: v for k, v in kwargs.items() if k in params}}
-    if "sign_batch" in params:
-        init_kwargs["sign_batch"] = train_batch
-    return model_class(
-        annotations=list(annotations),
-        n_genes=n_genes,
-        betas=betas,
-        annotation_standardize_dict=annotation_standardize_dict,
-        **init_kwargs,
-    )
+# hparams of the released checkpoints (p29_permask_balanced_hcz3) for options the model has
+# since dropped, with the one value it supports: checked and removed on load
+LEGACY_HPARAMS = {
+    "exclude_columns": [],
+    "na_suffix": "_is_na",
+    "na_in_gate": True,
+    "score_tower": True,
+    "score_skip": True,
+    "ctx_activation": "gelu",
+    "mono_constraint": "hard",
+    "mono_penalty": None,
+}
+# hparams of dropped validation metrics: removed on load, whatever their value
+DROPPED_HPARAMS = ("metrics", "val_top_k")
 
 
-def load_model(model_type: str, checkpoint: str):
-    """The trained model of class `model_type` from `checkpoint`; it stores all it needs."""
-    return get_model_class(model_type).load_from_checkpoint(
-        checkpoint,
-        map_location="cpu",
-        # the hparams hold numpy scalars (standardization factors), which torch>=2.6's
-        # weights_only default refuses
-        weights_only=False,
-    )
+def _current_hparams(hparams: dict) -> dict:
+    """A checkpoint's hparams as the model's arguments today: options it has dropped are checked
+    (`LEGACY_HPARAMS`) and removed, and the fixed parts of `free_skip` (activation gelu) and
+    `anchor_penalty` (pooled over the LOFTEE HC variants: only its weight is left) are dropped."""
+    hp = dict(hparams)
+    for name, value in LEGACY_HPARAMS.items():
+        if name in hp:
+            given = hp.pop(name)
+            if (list(given) if isinstance(value, list) else given) != value:
+                raise ValueError(f"checkpoint has {name}: {given!r}; PERLoF supports only {value!r}")
+    for name in DROPPED_HPARAMS:
+        hp.pop(name, None)
+    if "free_skip" not in hp or hp["free_skip"] is None:
+        raise ValueError("checkpoint has no free_skip: a model of an earlier release (p16, p19), no longer supported")
+    free = dict(hp["free_skip"])
+    if free.pop("activation", "gelu") != "gelu":
+        raise ValueError(f"checkpoint has free_skip {hp['free_skip']!r}; PERLoF supports only the gelu activation")
+    hp["free_skip"] = free
+    anchor = hp.get("anchor_penalty")
+    if isinstance(anchor, dict):
+        if anchor.get("mode", "pooled") != "pooled" or anchor.get("column", "loftee_hc") != "loftee_hc":
+            raise ValueError(f"checkpoint has anchor_penalty {anchor!r}; PERLoF supports only pooled over loftee_hc")
+        hp["anchor_penalty"] = anchor["weight"]
+    return hp
+
+
+def load_model(checkpoint) -> SumStatModelBase:
+    """The trained model of `checkpoint` (a `best_model.ckpt`), on the CPU, in eval mode. Its
+    class is the checkpoint's `model_class` in `MODEL_REGISTRY`."""
+    # the hparams hold numpy scalars (standardization factors), which torch>=2.6's
+    # weights_only default refuses
+    ckpt = torch.load(checkpoint, map_location="cpu", weights_only=False)
+    hparams = _current_hparams(ckpt["hyper_parameters"])
+    name = hparams.get("model_class", "perlof")
+    if name not in MODEL_REGISTRY:
+        raise KeyError(f"{checkpoint}: unknown model_class {name!r}; one of {list(MODEL_REGISTRY)}")
+    model = MODEL_REGISTRY[name](**hparams)
+    state = dict(ckpt["state_dict"])
+    # the per-unit bias of earlier versions, always 0
+    b_j = state.pop("b_j", None)
+    if b_j is not None and b_j.any():
+        raise ValueError(f"{checkpoint}: a non-zero per-unit bias b_j, which PERLoF no longer has")
+    model.load_state_dict(state)
+    return model.eval()
 
 
 def score_variants(model, annotations: torch.Tensor) -> torch.Tensor:
@@ -88,9 +89,6 @@ __all__ = [
     "MODEL_REGISTRY",
     "PerlofModel",
     "SumStatModelBase",
-    "build_model",
-    "get_model_class",
     "load_model",
-    "resolve_model_class",
     "score_variants",
 ]

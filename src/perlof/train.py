@@ -1,34 +1,32 @@
-"""Training of the summary-statistic models: `train_once` trains one model on the
-batches of `sumstats_data.prepare_data_sumstats` / `make_batches_sumstats` (the crossfit
-runs of `scripts/sumstats_crossfit.py` call it once per fold), with
+"""Training of one PERLoF model: `train_once` trains it on the batches of
+`perlof.sumstats_data.make_batches` (the crossfit runs of `scripts/sumstats_crossfit.py` call it
+once per fold), with gene mini-batches, a weight EMA, and a checkpoint and early stopping that
+start at a given epoch. The config's `model` is `PerlofModel`'s arguments, `training` the rest:
 
-  * the feature selection of a trial (feature groups / named feature sets, NA flags),
-  * architecture presets and wandb sweep overrides (dotted keys such as
-    ``model.config.score_hidden`` override the corresponding config entry),
-  * gene mini-batches, a delayed checkpoint and early stopping, weight EMA and snapshots.
+    training:
+      gene_batch_size: 16          units per training step (0: the full batch)
+      ema_decay: 0.995             validate and checkpoint an EMA of the weights (null: off)
+      checkpoint: {start_epoch: 200}
+      early_stopping: {start_epoch: 200, patience: 50, min_delta: 1.0e-07, mode: max, verbose: true}
+      pl_trainer: {...}            arguments of pytorch_lightning.Trainer
+      wandb: {project: ..., entity: ...}   optional: log to wandb instead of a CSV file
+
+The checkpoint is the best epoch of `val_avg_correlation` from checkpoint.start_epoch on.
 """
 
 import copy
-import gc
 import logging
-import os
-import pickle
-import re
 import sys
 from pathlib import Path
 
 import torch
 import pytorch_lightning as lt
 from pytorch_lightning.callbacks import Callback, EarlyStopping, ModelCheckpoint
-from pytorch_lightning.loggers import WandbLogger
-import wandb
+from pytorch_lightning.loggers import CSVLogger, WandbLogger
 
-import perlof.models as perlof_models
-from perlof.sumstats_data import (
-    make_gene_batch_dataloader,
-    make_single_batch_dataloaders,
-    slice_batch_annotations,
-)
+from perlof.models import PerlofModel
+from perlof.models.base import OBJECTIVE
+from perlof.sumstats_data import make_gene_batch_dataloader, make_single_batch_dataloader
 
 logging.basicConfig(
     format="[%(asctime)s] %(levelname)s:%(name)s: %(message)s",
@@ -38,60 +36,6 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 torch.set_float32_matmul_precision("medium")
-
-
-# --------------------------------------------------------------------------
-# sweep config plumbing
-# --------------------------------------------------------------------------
-def unflatten_dict(flat_dict, sep="."):
-    nested_dict = {}
-    for key, value in flat_dict.items():
-        parts = key.split(sep)
-        d = nested_dict
-        for part in parts[:-1]:
-            d = d.setdefault(part, {})
-        d[parts[-1]] = value
-    return nested_dict
-
-
-def deep_update_dict(base, updates):
-    for key, value in updates.items():
-        if isinstance(value, dict) and isinstance(base.get(key), dict):
-            deep_update_dict(base[key], value)
-        else:
-            base[key] = value
-    return base
-
-
-class BestScoreToSummary(Callback):
-    """Mirror the best validation score into the wandb summary, every epoch.
-
-    wandb's own summary holds the *last* logged value of each metric, and the
-    post-fit summary write only happens if training returns normally -- so a run that
-    is still going, or that was killed by a time limit or OOM, would be judged on
-    whatever epoch it happened to stop at. The checkpointed score is the one that
-    matters, so it is written as training proceeds.
-    """
-
-    def __init__(self, checkpoint_callback, objective_key, run):
-        super().__init__()
-        self.checkpoint_callback = checkpoint_callback
-        self.objective_key = objective_key
-        self.run = run
-        self._last_written = None
-
-    def on_validation_end(self, trainer, pl_module):
-        if self.run is None or trainer.sanity_checking:
-            return
-        score = self.checkpoint_callback.best_model_score
-        if score is None:
-            return
-        value = float(score.cpu().item())
-        if value == self._last_written:
-            return
-        self.run.summary[f"best_{self.objective_key}"] = value
-        self.run.summary["best_epoch"] = trainer.current_epoch
-        self._last_written = value
 
 
 class DelayedEarlyStopping(EarlyStopping):
@@ -146,13 +90,11 @@ class WeightEMA(Callback):
 
     The average is over the raw parameters. For a weight a model uses as |W| this is not
     the average of the weights it computed with: a raw weight that keeps changing sign
-    averages towards 0, a mild shrinkage (it calibrated better at AC > 1 than the
-    alternative, perlof_search round 16). `abs_positive` (`training.ema_abs_positive`)
-    averages |W| instead for the model's `positive_parameters()`."""
+    averages towards 0, a mild shrinkage (it calibrated better at AC > 1 than averaging |W|,
+    model search round 16)."""
 
-    def __init__(self, decay: float, abs_positive: bool = False):
+    def __init__(self, decay: float):
         super().__init__()
-        self.abs_positive = abs_positive
         if not 0.0 < decay < 1.0:
             raise ValueError(f"ema_decay must be in (0, 1), not {decay!r}")
         self.decay = decay
@@ -162,13 +104,8 @@ class WeightEMA(Callback):
     def _params(self, pl_module):
         return [p for p in pl_module.parameters() if p.requires_grad]
 
-    def _values(self, pl_module):
-        """The parameters as averaged: |W| for the model's `positive_parameters`."""
-        positive = {id(p) for p in getattr(pl_module, "positive_parameters", list)()} if self.abs_positive else set()
-        return [p.detach().abs() if id(p) in positive else p.detach() for p in self._params(pl_module)]
-
     def on_train_batch_end(self, trainer, pl_module, outputs, batch, batch_idx):
-        values = self._values(pl_module)
+        values = [p.detach() for p in self._params(pl_module)]
         if self.ema is None:
             self.ema = [v.clone() for v in values]
             return
@@ -205,455 +142,69 @@ class WeightEMA(Callback):
         self._raw = None
 
 
-def is_cuda_oom(err: BaseException) -> bool:
-    if isinstance(err, torch.cuda.OutOfMemoryError):
-        return True
-    message = str(err)
-    return "CUDA out of memory" in message or "CUBLAS_STATUS_ALLOC_FAILED" in message
-
-
-# --------------------------------------------------------------------------
-# feature and architecture selection
-# --------------------------------------------------------------------------
-# Features whose NA flag is not named `<feature>_is_na`: both LOFTEE2 calls are
-# missing on the same variants and share one flag.
-SHARED_NA_FLAGS = {
-    "loftee2_relaxed": "loftee2_is_na",
-    "loftee2_strict": "loftee2_is_na",
-}
-
-
-def with_na_flags(features, available):
-    """Append each feature's NA flag right after it, if the column exists.
-
-    The flag is ``<feature>_is_na`` unless ``SHARED_NA_FLAGS`` says otherwise; a flag
-    shared by several features is added once, after the first of them.
-
-    Unconditional by design: every annotation that has an NA flag is always used
-    together with it, so the flags can never fall out of sync with the features and
-    never become a dimension of the search.
-    """
-    out = []
-    for feature in features:
-        if feature not in out:
-            out.append(feature)
-        na_flag = SHARED_NA_FLAGS.get(feature, f"{feature}_is_na")
-        if na_flag in available and na_flag not in features and na_flag not in out:
-            out.append(na_flag)
-    return out
-
-
-def resolve_feature_selection(config, anno_cols_all, groups, sets):
-    """Feature list for one trial, from ``feature_group_set`` / ``feature_groups``.
-
-    Feature groups list bare features, so their `_is_na` twins are appended (always,
-    never a sweep parameter). An explicit `rare_variant_annotations` list is used
-    verbatim: it is the record of what a trained model expects, so widening it here
-    would leave the checkpoint and its own config disagreeing.
-    """
-    if config.get("feature_group_set"):
-        set_name = config["feature_group_set"]
-        if not sets or set_name not in sets:
-            raise KeyError(f"Unknown feature_group_set: {set_name}")
-        group_names = sets[set_name]
-    elif config.get("feature_groups"):
-        group_names = config["feature_groups"]
-    else:
-        group_names = None
-
-    from_groups = group_names is not None
-    if not from_groups:
-        selected = list(config.get("rare_variant_annotations", anno_cols_all))
-    else:
-        if not groups:
-            raise ValueError("feature_groups requested but no groups loaded")
-        selected = []
-        for group_name in group_names:
-            if group_name not in groups:
-                raise KeyError(f"Unknown feature group: {group_name}")
-            for feature in groups[group_name]:
-                if feature not in selected:
-                    selected.append(feature)
-
-    if config.get("extra_features"):
-        for feature in config["extra_features"]:
-            if feature not in selected:
-                selected.append(feature)
-    if config.get("exclude_features"):
-        exclude = set(config["exclude_features"])
-        selected = [f for f in selected if f not in exclude]
-
-    if from_groups:
-        selected = with_na_flags(selected, set(anno_cols_all))
-
-    # the superset is what got cached; anything outside it cannot be sliced out
-    unknown = [f for f in selected if f not in set(anno_cols_all)]
-    if unknown:
-        raise ValueError(f"Selected features are not in the cached superset: {unknown}")
-    return selected
-
-
-def apply_arch_preset(config, preset_name, arch_presets):
-    """Merge the named architecture preset into ``model``.
-
-    Applied *before* the sweep's own overrides, so a sweep over dotted keys such as
-    ``model.config.phi_layers`` refines the preset instead of being clobbered by it.
-    """
-    if not preset_name:
-        return config
-    if not arch_presets or preset_name not in arch_presets:
-        raise KeyError(f"Unknown arch_preset: {preset_name}")
-    deep_update_dict(config["model"], copy.deepcopy(arch_presets[preset_name]))
-    config["arch_preset"] = preset_name
-    return config
-
-
-ARCH_ABBREV = {
-    "phi_hidden_dim": "dim",
-    "phi_layers": "l",
-    "lr": "lr",
-    "weight_decay": "wd",
-    "dropout": "do",
-    "use_batchnorm": "bn",
-    "use_skip_connection": "skip",
-    "activation": "act",
-    "pool": "pool",
-}
-
-
-def flatten_dict(nested, prefix="", sep="."):
-    flat = {}
-    for key, value in nested.items():
-        path = f"{prefix}{key}"
-        if isinstance(value, dict):
-            flat.update(flatten_dict(value, f"{path}{sep}", sep))
-        else:
-            flat[path] = value
-    return flat
-
-
-def model_type_of(config) -> str:
-    """The model a config trains: `model.type` (a name in `perlof.models`'
-    `MODEL_REGISTRY`), else `model.config.model_class`."""
-    return config["model"].get("type") or config["model"]["config"]["model_class"]
-
-
-def arch_run_label(config, overrides):
-    """Label describing the architecture a trial actually trains.
-
-    The preset name alone is not enough in stage B, where the sweep refines a preset
-    through dotted keys: every trial would be called `<set>-current_9x5-repN`, they
-    would share a checkpoint directory, and the eval would pool them into one row.
-    So whatever the sweep overrode under `model` is appended to the label.
-    """
-    model_cfg = config["model"]["config"]
-    preset = config.get("arch_preset")
-    overridden = flatten_dict(overrides.get("model", {}))
-    if preset:
-        label = preset
-    else:
-        label = model_type_of(config)
-
-    tokens = []
-    for key in sorted(overridden):
-        leaf = key.split(".")[-1]
-        value = overridden[key]
-        if isinstance(value, float):
-            value = f"{value:g}"
-        tokens.append(f"{ARCH_ABBREV.get(leaf, leaf)}{value}")
-    return "-".join([label] + tokens)
-
-
-def repeat_seed(config, default=None):
-    """Turn a sweep's ``repeat: repN`` into a reproducible seed."""
-    repeat = config.get("repeat")
-    if repeat is None:
-        return default
-    match = re.search(r"(\d+)$", str(repeat))
-    index = int(match.group(1)) if match else 0
-    return int(config.get("base_seed", 1000)) + index
-
-
-# --------------------------------------------------------------------------
-# training
-# --------------------------------------------------------------------------
-def subset_standardize_dict(standardize_dict, selected_annos):
-    """Restrict the fitted factors to a trial's features, reindexed to its columns.
-
-    Saved into the checkpoint's hparams so burdens can later be computed with exactly
-    the scaling the model was trained on.
-    """
-    if not standardize_dict:
-        return None
-    subset = {}
-    for i, feature in enumerate(selected_annos):
-        stats = standardize_dict.get(feature)
-        if stats is not None:
-            subset[feature] = {**stats, "col": i}
-    return subset
-
-
-def train_once(
-    config,
-    batch_dict_all,
-    betas,
-    anno_cols_all,
-    log_dir,
-    feature_groups,
-    feature_group_sets,
-    arch_presets,
-    standardize_dict=None,
-    checkpoint_dir=None,
-    sweep_mode=False,
-    this_run=None,
-):
-    this_config = copy.deepcopy(config)
-    overrides = unflatten_dict(dict(this_run.config)) if this_run is not None else {}
-    # preset first, then the sweep's overrides on top of it
-    this_config = apply_arch_preset(
-        this_config,
-        overrides.get("arch_preset", this_config.get("arch_preset")),
-        arch_presets,
-    )
-    deep_update_dict(this_config, overrides)
-
-    if this_config.get("debug", False):
-        this_config["training"]["pl_trainer"]["max_epochs"] = 4
-        this_config["training"]["pl_trainer"]["min_epochs"] = 1
-
-    seed = repeat_seed(this_config)
-    if seed is not None:
-        logger.info("Seeding everything with %d", seed)
-        lt.seed_everything(seed, workers=True)
-
-    selected_annos = resolve_feature_selection(
-        this_config, anno_cols_all, feature_groups, feature_group_sets
-    )
-    if not selected_annos:
-        raise ValueError("Selected feature list is empty")
-    logger.info("Using %d annotations: %s", len(selected_annos), selected_annos)
-
-    anno_index = {a: i for i, a in enumerate(anno_cols_all)}
-    col_indices = [anno_index[a] for a in selected_annos]
-    batch_dict = {
-        split: slice_batch_annotations(batch, col_indices)
-        for split, batch in batch_dict_all.items()
-    }
-
-    model_cfg = this_config["model"]["config"]
-    # logged to the wandb summary as before (None for PerlofModel)
-    phi_dim = model_cfg.get("phi_hidden_dim")
-    phi_layers = model_cfg.get("phi_layers")
-    # Naming: an explicit `run_name` always wins. Otherwise a single training run is
-    # named after its model directory -- configs get copied from one model dir to the
-    # next, and a name baked into the config would then mislabel every copy. Sweep
-    # trials compose the name from the grid point, since they all share one config.
-    if this_config.get("run_name"):
-        run_name = this_config["run_name"]
-    elif not sweep_mode:
-        run_name = Path.cwd().name
-    else:
-        run_name = "-".join(
-            str(part)
-            for part in [
-                this_config.get("feature_group_set", "custom"),
-                arch_run_label(this_config, overrides),
-                this_config.get("repeat", "rep0"),
-            ]
-        )
-    logger.info("Run: %s", run_name)
-
-    objective_key = "val_" + model_cfg["metrics"]["objective"]
-    mode = model_cfg["metrics"].get("objective_mode", "min")
-
-    # --- model (cell 48) ---
-    model_kwargs = copy.deepcopy(this_config["model"].get("kwargs", {}))
-    trial_standardize_dict = subset_standardize_dict(standardize_dict, selected_annos)
-    model = perlof_models.build_model(
-        model_type_of(this_config),
-        model_cfg,
-        annotations=selected_annos,
+def train_once(config, batch_dict, betas, annotations, standardize_dict, model_dir, run_name=None):
+    """Train one model on `batch_dict` ({"train", "val"} of `make_batches`) and write its
+    `model_dir/best_model.ckpt`; the metrics go to `model_dir/logs/` (or to wandb, with
+    `training.wandb`). `betas` are the train units' anchors, `standardize_dict` the annotation
+    scaling the batches were made with, stored in the checkpoint. Returns the best
+    val_avg_correlation."""
+    training = config["training"]
+    model_dir = Path(model_dir)
+    model_dir.mkdir(parents=True, exist_ok=True)
+    run_name = run_name or model_dir.name
+    logger.info("Seeding everything with %d", config["seed"])
+    lt.seed_everything(config["seed"], workers=True)
+    model = PerlofModel(
+        annotations=annotations,
         n_genes=len(batch_dict["train"]["genes"]),
         betas=betas,
-        train_batch=batch_dict["train"],
-        annotation_standardize_dict=trial_standardize_dict,
-        **model_kwargs,
+        sign_batch=batch_dict["train"],
+        annotation_standardize_dict=standardize_dict,
+        **copy.deepcopy(config["model"]),
     )
-    # the calibration metrics (val_calib_crit, val_calib_ece_<group>), if the batches
-    # come with a "calib" one (`make_calibration_batch`)
-    if "calib" in batch_dict:
-        model.calib_batch = batch_dict["calib"]
-    elif model_cfg["metrics"]["objective"].startswith("calib_"):
-        raise ValueError(
-            f"objective {model_cfg['metrics']['objective']!r} needs a calibration batch "
-            "(training.calibration_file)"
-        )
-    if this_config.get("compile_model", False):
-        model = torch.compile(model)
 
-    if checkpoint_dir is not None:
-        checkpoint_dir = Path(checkpoint_dir)
-    elif sweep_mode:
-        # trials share a log dir, so each needs its own directory
-        checkpoint_dir = Path(log_dir) / run_name
-    else:
-        # a single training run: the checkpoint belongs in the model's own directory,
-        # not nested under logs/<run_name>/
-        checkpoint_dir = Path.cwd()
-    os.makedirs(checkpoint_dir, exist_ok=True)
-    logger.info("Checkpointing to %s/best_model.ckpt", checkpoint_dir)
-    # training.checkpoint.start_epoch: no checkpoint before that epoch (default 0: any epoch)
-    ckpt_cfg = this_config["training"].get("checkpoint") or {}
-    ckpt_start = ckpt_cfg.get("start_epoch", 0)
-    min_epochs = this_config["training"].get("pl_trainer", {}).get("min_epochs") or 0
+    # no checkpoint before training.checkpoint.start_epoch
+    ckpt_start = training["checkpoint"]["start_epoch"]
+    min_epochs = training["pl_trainer"].get("min_epochs") or 0
     if ckpt_start > min_epochs:
         raise ValueError(
             f"training.checkpoint.start_epoch ({ckpt_start}) must be <= pl_trainer.min_epochs "
             f"({min_epochs}): a run stopped before it would have no checkpoint"
         )
-    checkpoint_class = ModelCheckpoint if ckpt_start == 0 else DelayedModelCheckpoint
-    checkpoint_callback = checkpoint_class(
-        **({} if ckpt_start == 0 else {"start_epoch": ckpt_start}),
-        monitor=objective_key,
-        dirpath=str(checkpoint_dir),
+    checkpoint = DelayedModelCheckpoint(
+        start_epoch=ckpt_start,
+        monitor=OBJECTIVE,
+        mode="max",
+        dirpath=str(model_dir),
         filename="best_model",
-        mode=mode,
         # overwrite best_model.ckpt instead of writing best_model-v1.ckpt next to it
         enable_version_counter=False,
     )
-    callbacks = [checkpoint_callback]
-    # training.checkpoint.snapshot_every: also keep the weights of every n-th epoch from
-    # snapshot_start (default: start_epoch) on, in snapshots/epoch<NNNN>.ckpt, for
-    # checkpoint selection after training (default: none)
-    snapshot_every = ckpt_cfg.get("snapshot_every") or 0
-    if snapshot_every > 0:
-        callbacks.append(
-            DelayedModelCheckpoint(
-                start_epoch=ckpt_cfg.get("snapshot_start", ckpt_start),
-                dirpath=str(checkpoint_dir / "snapshots"),
-                filename="epoch{epoch:04d}",
-                auto_insert_metric_name=False,
-                every_n_epochs=snapshot_every,
-                save_top_k=-1,
-                save_weights_only=True,
-                enable_version_counter=False,
-            )
-        )
-    # training.ema_decay: validate and checkpoint an EMA of the weights (default: off)
-    ema_decay = this_config["training"].get("ema_decay")
-    if ema_decay is not None:
-        callbacks.append(WeightEMA(float(ema_decay), this_config["training"].get("ema_abs_positive", False)))
-    if this_run is not None:
-        callbacks.append(
-            BestScoreToSummary(checkpoint_callback, objective_key, this_run)
-        )
-    if "early_stopping" in this_config["training"]:
-        es_config = this_config["training"]["early_stopping"].copy()
-        start_epoch = es_config.pop("start_epoch", 0)
-        early_stopping_class = EarlyStopping if start_epoch == 0 else DelayedEarlyStopping
-        extra = {} if start_epoch == 0 else {"start_epoch": start_epoch}
-        callbacks.append(
-            early_stopping_class(monitor=objective_key, **extra, **es_config)
-        )
+    callbacks = [checkpoint]
+    if training.get("ema_decay") is not None:
+        callbacks.append(WeightEMA(float(training["ema_decay"])))
+    if training.get("early_stopping"):
+        early_stopping = dict(training["early_stopping"])
+        callbacks.append(DelayedEarlyStopping(start_epoch=early_stopping.pop("start_epoch", 0), monitor=OBJECTIVE, **early_stopping))
 
-    if this_run is not None:
-        this_run.name = run_name
-        this_run.config.update(
-            {
-                "annotations": selected_annos,
-                "n_annotations": len(selected_annos),
-                "model": model_cfg,
-                "dataloader_config": this_config["training"].get("dataloader_config"),
-                "seed": seed,
-                "n_train_genes": len(batch_dict["train"]["genes"]),
-                "n_val_genes": len(batch_dict["val"]["genes"]),
-                # rows of the batch: variants
-                "n_train_variants": batch_dict["train"].get("n_variants"),
-                "n_val_variants": batch_dict["val"].get("n_variants"),
-                "dropped_features": this_config.get("dropped_features", {}),
-                "standardize_annotations": bool(trial_standardize_dict),
-                "n_standardized": len(trial_standardize_dict or {}),
-            },
-            allow_val_change=True,
-        )
-        logger_obj = WandbLogger()
-        # training.wandb_watch: false logs the scalars only (no gradient histograms)
-        if this_config["training"].get("wandb_watch", True):
-            logger_obj.watch(model)
+    if training.get("wandb"):
+        run_logger = WandbLogger(name=run_name, save_dir=str(model_dir), **training["wandb"])
     else:
-        logger_obj = False
+        run_logger = CSVLogger(str(model_dir), name="logs", version="")
+    trainer_kwargs = {"num_sanity_val_steps": 1, **training["pl_trainer"]}
+    trainer = lt.Trainer(callbacks=callbacks, logger=run_logger, **trainer_kwargs)
 
-    trainer_defaults = {"num_sanity_val_steps": 1, "precision": "bf16-mixed"}
-    trainer_kwargs = this_config["training"].get("pl_trainer", {}).copy()
-    for key, value in trainer_defaults.items():
-        trainer_kwargs.setdefault(key, value)
-    trainer = lt.Trainer(callbacks=callbacks, logger=logger_obj, **trainer_kwargs)
-
-    train_dl, val_dl = make_single_batch_dataloaders(batch_dict)
-    genes_per_batch = this_config["training"].get("gene_batch_size") or 0
+    train_dl = make_single_batch_dataloader(batch_dict["train"])
+    val_dl = make_single_batch_dataloader(batch_dict["val"])
+    genes_per_batch = training.get("gene_batch_size") or 0
     if genes_per_batch > 0:
-        # mini-batches of genes; validation stays one full batch
-        # on the GPU the training batch is moved there once and sliced in place
+        # mini-batches of units; validation stays one full batch. On the GPU the training
+        # batch is moved there once and sliced in place
         on_gpu = torch.cuda.is_available() and trainer_kwargs.get("accelerator") != "cpu"
-        train_dl = make_gene_batch_dataloader(
-            batch_dict["train"], genes_per_batch, "cuda" if on_gpu else None
-        )
-        logger.info(
-            "Gene batches of %d: %d steps per epoch", genes_per_batch, len(train_dl)
-        )
-    try:
-        trainer.fit(model, train_dataloaders=train_dl, val_dataloaders=val_dl)
-    except Exception as exc:
-        if is_cuda_oom(exc):
-            logger.warning("CUDA OOM: skipping run %s", run_name)
-            if this_run is not None:
-                this_run.summary["oom"] = True
-                this_run.summary["oom_message"] = str(exc)
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
-            gc.collect()
-            return
-        raise
+        train_dl = make_gene_batch_dataloader(batch_dict["train"], genes_per_batch, "cuda" if on_gpu else None)
+        logger.info("Gene batches of %d: %d steps per epoch", genes_per_batch, len(train_dl))
+    trainer.fit(model, train_dataloaders=train_dl, val_dataloaders=val_dl)
 
-    best_score = checkpoint_callback.best_model_score
-    logger.info(
-        "Finished %s: best %s = %s after %d epochs",
-        run_name,
-        objective_key,
-        best_score,
-        trainer.current_epoch,
-    )
-    if this_run is not None and best_score is not None:
-        this_run.summary[f"best_{objective_key}"] = float(best_score.cpu().item())
-        this_run.summary["n_epochs"] = trainer.current_epoch
-        this_run.summary["feature_group_set"] = this_config.get("feature_group_set")
-        this_run.summary["arch_preset"] = this_config.get("arch_preset")
-        this_run.summary["n_annotations"] = len(selected_annos)
-        this_run.summary["phi_hidden_dim"] = phi_dim
-        this_run.summary["phi_layers"] = phi_layers
-        optimizer_cfg = model_cfg.get("optimizer") or {}
-        this_run.summary["lr"] = optimizer_cfg.get("config", optimizer_cfg).get("lr")
-        this_run.summary["dropout"] = model_cfg.get("dropout")
-        this_run.summary["arch_label"] = arch_run_label(this_config, overrides)
-        this_run.summary["checkpoint_dir"] = str(checkpoint_dir)
-
-
-def run_trainer_sweep_local(config, log_dir, **kwargs):
-    with wandb.init(
-        project=config["training"]["config"]["wandb_project"],
-        entity=config["training"]["config"]["wandb_entity"],
-        dir=str(log_dir),
-        settings=wandb.Settings(_service_wait=300),
-    ) as parent_run:
-        train_once(config=config, log_dir=log_dir, this_run=parent_run, **kwargs)
-
-
-def save_standardize_dict(standardize_dict, log_dir):
-    """Scores have to be computed with the same scaling, so keep it next to the logs."""
-    if not standardize_dict:
-        return None
-    path = Path(log_dir) / "anno_standardizing_factors.pkl"
-    with open(path, "wb") as f:
-        pickle.dump(standardize_dict, f)
-    logger.info("Wrote standardization factors to %s", path)
-    return str(path)
+    best = checkpoint.best_model_score
+    logger.info("Finished %s: best %s = %s after %d epochs", run_name, OBJECTIVE, best, trainer.current_epoch)
+    return None if best is None else float(best)

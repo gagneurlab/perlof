@@ -4,9 +4,9 @@
 #
 #   scripts/sumstats_ensemble.sh EXP_DIR [N_SEEDS=4] [CONFIG=configs/genebass_sumstats.yaml]
 #
-# Writes EXP_DIR/seed<k>/config.yaml (the config with `repeat: rep<k>`, i.e. seed base_seed + k)
+# Writes EXP_DIR/seed<k>/config.yaml (the config with seed + k)
 # and submits one GPU job per seed (sumstats_crossfit_packed.sbatch: 6 models, then --score).
-# Writes EXP_DIR/config.yaml, the config plus `ensemble_of: [the seed dirs]`. Once the jobs are
+# Writes EXP_DIR/config.yaml, `ensemble_of: [the seed dirs]`. Once the jobs are
 # done, EXP_DIR scores variants like any crossfit experiment:
 #
 #   python scripts/sumstats_crossfit.py --apply VARIANTS.parquet --exp-dir EXP_DIR \
@@ -43,10 +43,10 @@ for k, m in enumerate(members):
     (m / "slurm_logs").mkdir(parents=True, exist_ok=True)
     if not (m / "crossfit").exists():
         (m / "config.yaml").write_text(
-            f"# {config.name}, seed repeat rep{k}: member {k} of the ensemble {exp_dir.name}\n"
-            + yaml.safe_dump({**cfg, "repeat": f"rep{k}"}, sort_keys=False)
+            f"# {config.name}, seed {cfg['seed']} + {k}: member {k} of the ensemble {exp_dir.name}\n"
+            + yaml.safe_dump({**cfg, "seed": cfg["seed"] + k}, sort_keys=False)
         )
-ens = {k: v for k, v in cfg.items() if k != "repeat"} | {"ensemble_of": [str(m) for m in members]}
+ens = {"ensemble_of": [str(m) for m in members]}
 (exp_dir / "config.yaml").write_text(
     f"# ensemble of {n} crossfit experiments (mean score): seed0 .. seed{n - 1}\n" + yaml.safe_dump(ens, sort_keys=False)
 )

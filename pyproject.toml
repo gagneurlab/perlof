@@ -15,12 +15,14 @@ classifiers = [
 ]
 # torch / pytorch-lightning are expected from conda (environment.yaml) for CUDA builds
 dependencies = [
+  "adjusttext>=1.4.0",
   "numpy",
   "pandas",
   "polars>=1.30",
   "pyarrow",
   "pytorch-lightning>=2.5",
   "pyyaml",
+  "scikit-learn",
   "torch>=2.4",
   "tqdm",
   "wandb",

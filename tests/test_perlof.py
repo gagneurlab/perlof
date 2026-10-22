@@ -1,10 +1,8 @@
-"""PerlofModel (its defaults: p29_permask_balanced_hcz3, configs/genebass_sumstats.yaml; the
-earlier releases' monotone skip and fixed anchors) and the training fixes that go with it:
-delayed early stopping, the EMA of |W|."""
+"""PerlofModel: the monotone core with its gates, the free part, the free anchors and their penalty,
+the checks of its options; loading a checkpoint (`load_model`, including the released p29
+checkpoints' dropped options); and the shipped configs."""
 
 import inspect
-
-import polars as pl
 from pathlib import Path
 
 import pytest
@@ -12,264 +10,22 @@ import pytorch_lightning as lt
 import torch
 import yaml
 
-from perlof.models import PerlofModel
-from perlof.models.perlof import FIXED_OPTIONS, PRE_OPTION_VALUES
-from perlof.sumstats_data import prepare_data_sumstats
-from perlof.train import (
-    DelayedEarlyStopping,
-    WeightEMA,
-    train_once,
-)
+from perlof.models import LEGACY_HPARAMS, PerlofModel, load_model
+from perlof.models.base import avg_correlation
+from perlof.sumstats_data import load_training_table, make_batches, split_train_val
 
-from conftest import ANNOTATIONS
-from conftest import MODEL_CONFIG as PERLOF_FIXTURE
-from test_training import MODEL_OPTIONS, X_ANNOTATIONS, _annotations
+from conftest import ANNOTATIONS, MODEL_CONFIG, SCORE_SIGNS, random_annotations
 
+REPO = Path(__file__).resolve().parents[1]
 STATS = {"am_pathogenicity": [-2.0, 2.0], "cadd_raw": [-1.0, 3.0], "gpn_score": [-2.5, 1.5]}
-# the earlier releases' model (p16_rawema): the monotone skip, fixed anchors, no anchor penalty
-PL_CONFIG = {
-    **MODEL_OPTIONS,
-    "score_transform_stats": STATS,
-    "score_clamp": [0.0, 1.5],
-    **PRE_OPTION_VALUES,
-}
+GIVEN = {**MODEL_CONFIG, "score_signs": SCORE_SIGNS, "score_transform_stats": STATS}
 
 
-def _perlof(seed=0, **overrides):
+def _perlof(seed=0, n_genes=5, **overrides):
     torch.manual_seed(seed)
-    return PerlofModel(annotations=X_ANNOTATIONS, n_genes=5, **{**PL_CONFIG, **overrides}).eval()
+    return PerlofModel(annotations=ANNOTATIONS, n_genes=n_genes, **{**GIVEN, **overrides}).eval()
 
 
-def test_monotone_and_missing_at_the_floor():
-    model = _perlof()
-    with torch.no_grad():
-        for p in model.parameters():
-            p.add_(0.3 * torch.randn_like(p))
-    x = _annotations()
-    assert (model.mono_grad(x) >= 0).all()
-    observed = model.mono_observed(x)
-    z = model.transform(x[:, model.s_idx][:, model.mono_pos], observed)
-    # no observed value below a missing one (0), and the clamp's upper end
-    assert (z >= 0).all() and (z <= 1.5).all() and (z[~observed] == 0).all() and (z[observed] > 0).any()
-    assert model.b_j.abs().sum() == 0 and not model.b_j.requires_grad
-
-
-def test_gated_mono_clamp_puts_observed_values_below_missing():
-    """What score_clamp [0, .inf] (and [0, 1.5]) removes."""
-    model = _perlof(score_clamp=[-0.5, 1.5])
-    x = _annotations()
-    z = model.transform(x[:, model.s_idx][:, model.mono_pos], model.mono_observed(x))
-    assert (z < 0).any()
-
-
-def test_signs_and_range_from_the_training_batch(sumstats_config):
-    batch_dict, betas, *_ = prepare_data_sumstats(sumstats_config, ANNOTATIONS)
-    train = batch_dict["train"]
-    model = PerlofModel(
-        annotations=ANNOTATIONS, n_genes=len(betas), betas=betas, sign_batch=train,
-        consequence_columns=["loftee_"], score_columns=["am_pathogenicity", "cadd_raw"], context_columns=[],
-    )
-    assert set(model.hparams.score_signs.values()) <= {1.0, -1.0}
-    assert all(lo < hi for lo, hi in model.hparams.score_transform_stats.values())
-    # a checkpoint's hparams rebuild the model without the batch
-    again = PerlofModel(**model.hparams)
-    assert torch.equal(again.r_lo, model.r_lo) and torch.equal(again.mono_sign, model.mono_sign)
-
-
-def test_open_upper_clamp():
-    """score_clamp [0, .inf] (as YAML gives it): z is not capped above, still 0 at the
-    bottom, and φ stays finite and non-decreasing in every observed score."""
-    capped, open_ = _perlof(score_clamp=[0.0, 1.5]), _perlof(score_clamp=yaml.safe_load("[0, .inf]"))
-    x = _annotations()
-    s, observed = x[:, open_.s_idx][:, open_.mono_pos], open_.mono_observed(x)
-    far = open_.mono_sign * (open_.r_lo + 3.0 * (open_.r_hi - open_.r_lo))  # z = 3
-    s = torch.where(observed, far.expand_as(s), s)
-    assert torch.allclose(open_.transform(s, observed)[observed], torch.tensor(3.0))
-    assert torch.allclose(capped.transform(s, observed)[observed], torch.tensor(1.5))
-    assert (open_.transform(x[:, open_.s_idx][:, open_.mono_pos], observed) >= 0).all()
-    model = _shaken(open_, scale=1.0)
-    with torch.no_grad():
-        phi = model.forward_terms(x * 4.0)["phi"]
-    assert torch.isfinite(phi).all() and (model.mono_grad(x * 4.0) >= 0).all()
-
-
-@pytest.mark.parametrize("overrides, match", [
-    ({"score_clamp": [0.5, 1.5]}, "score_clamp"),
-    ({"score_clamp": [float("-inf"), 1.5]}, "score_clamp"),
-    ({"score_signs": {"am_pathogenicity": 1.0}}, "score_signs"),
-    ({"head_activation": ["tanh"]}, "head_activation"),
-    ({"model_class": "gated_mono"}, "model_class"),
-])
-def test_invalid_options(overrides, match):
-    with pytest.raises(ValueError, match=match):
-        _perlof(**overrides)
-
-
-def test_config_file_builds_the_model():
-    """configs/genebass_sumstats.yaml, the default config: every model option is one of PerlofModel's, and
-    early stopping starts with the checkpoint window."""
-    config = yaml.safe_load(open(Path(__file__).parents[1] / "configs" / "genebass_sumstats.yaml"))
-    assert config["model"]["type"] == "perlof" and not config["training"].get("ema_abs_positive", False)
-    assert set(config["model"]["config"]) <= set(inspect.signature(PerlofModel.__init__).parameters)
-    training = config["training"]
-    assert training["early_stopping"]["start_epoch"] == training["checkpoint"]["start_epoch"]
-
-
-def test_train_once(sumstats_config, tmp_path):
-    """Through `train_once` with the reference's training options; with ema_abs_positive the
-    EMA of |W| leaves the positive weights non-negative in the checkpoint."""
-    batch_dict, betas, standardize_dict, *_ = prepare_data_sumstats(sumstats_config, ANNOTATIONS)
-    sumstats_config["run_name"] = "perlof"
-    sumstats_config["model"] = {"type": "perlof", "config": {
-        "model_class": "perlof", "consequence_columns": ["loftee_"], "score_columns": ["am_pathogenicity", "cadd_raw"],
-        "context_columns": [], "score_hidden": [8], "ctx_hidden": [8, 8], "head_hidden": [8, 8],
-        "optimizer": {"lr": 0.001, "weight_decay": 0.01},
-        "metrics": {"objective": "avg_correlation", "objective_mode": "max"},
-    }}
-    training = sumstats_config["training"]
-    training["pl_trainer"].update(max_epochs=6, min_epochs=6)
-    training.update(gene_batch_size=4, ema_decay=0.9, ema_abs_positive=True, checkpoint={"start_epoch": 2})
-    training["early_stopping"] = {**training.get("early_stopping", {"patience": 50, "mode": "max"}), "start_epoch": 2}
-    train_once(
-        config=sumstats_config, batch_dict_all=batch_dict, betas=betas, anno_cols_all=ANNOTATIONS,
-        log_dir=tmp_path / "logs", feature_groups=None, feature_group_sets=None, arch_presets=None,
-        standardize_dict=standardize_dict, checkpoint_dir=tmp_path / "perlof", this_run=None,
-    )
-    model = PerlofModel.load_from_checkpoint(tmp_path / "perlof" / "best_model.ckpt", weights_only=False)
-    assert model.hparams.model_class == "perlof" and model.hparams.annotation_standardize_dict is not None
-    assert all((p >= 0).all() for p in model.positive_parameters())
-
-
-def test_weight_ema_of_positive_parameters():
-    class Tiny(torch.nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.w = torch.nn.Parameter(torch.zeros(1))
-            self.free = torch.nn.Parameter(torch.zeros(1))
-
-        def positive_parameters(self):
-            return [self.w]
-
-    class T:
-        sanity_checking = False
-
-    m, ema = Tiny(), WeightEMA(0.5, abs_positive=True)
-    for value in (1.0, -3.0):  # |w|: 1, then 0.5 · 1 + 0.5 · 3 = 2; free: 0.5 · 1 − 0.5 · 3 = −1
-        with torch.no_grad():
-            m.w.fill_(value)
-            m.free.fill_(value)
-        ema.on_train_batch_end(T(), m, None, None, 0)
-    ema.on_validation_start(T(), m)
-    assert float(m.w) == 2.0 and float(m.free) == -1.0
-    ema.on_train_batch_start(T(), m, None, 0)
-    assert float(m.w) == -3.0
-    # the default: the raw weights, as for a model without positive_parameters
-    m, ema = Tiny(), WeightEMA(0.5)
-    for value in (1.0, -3.0):
-        with torch.no_grad():
-            m.w.fill_(value)
-        ema.on_train_batch_end(T(), m, None, None, 0)
-    ema.on_validation_start(T(), m)
-    assert float(m.w) == -1.0
-
-
-class _Scripted(lt.LightningModule):
-    """Logs `values[epoch]` as "m" at the end of each training epoch."""
-
-    def __init__(self, values):
-        super().__init__()
-        self.values = values
-        self.w = torch.nn.Parameter(torch.zeros(1))
-
-    def training_step(self, batch, batch_idx):
-        return (self.w**2).sum()
-
-    def on_train_epoch_end(self):
-        self.log("m", self.values[self.current_epoch])
-
-    def configure_optimizers(self):
-        return torch.optim.SGD(self.parameters(), lr=0.1)
-
-    def train_dataloader(self):
-        return torch.utils.data.DataLoader(torch.zeros(1, 1))
-
-
-def test_delayed_early_stopping_forgets_the_peak_before_start_epoch():
-    """A peak at epoch 0, then a rise from start_epoch 2 on that never reaches it: the run
-    stops `patience` epochs after the best epoch since start_epoch (4), not at start_epoch
-    + patience − 1 (3), where the early peak would still be the reference."""
-    values = [10.0, 1.0, 1.0, 2.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0]
-    es = DelayedEarlyStopping(start_epoch=2, monitor="m", mode="max", patience=2, check_on_train_epoch_end=True)
-    trainer = lt.Trainer(
-        max_epochs=len(values), callbacks=[es], logger=False, enable_checkpointing=False,
-        enable_progress_bar=False, enable_model_summary=False, accelerator="cpu",
-    )
-    trainer.fit(_Scripted(values))
-    assert es.stopped_epoch == 6 and float(es.best_score) == 3.0
-
-
-@pytest.mark.parametrize("with_val", [False, True])
-def test_fixed_epochs_keeps_the_weights_at_the_end(sumstats_config, tmp_path, with_val):
-    """training.fixed_epochs: exactly that many epochs, no selection, the (EMA) weights at
-    the end as best_model.ckpt; also without validation genes, all of them training."""
-    from perlof.sumstats_data import load_sumstats_table, make_batches_sumstats, split_train_val_genes
-
-    df, _ = load_sumstats_table(sumstats_config, ANNOTATIONS)
-    genes = split_train_val_genes(df, sumstats_config, 0.3)
-    if not with_val:
-        genes = {"train": sorted(df["gene_id"].unique().to_list()), "val": []}
-    batch_dict, betas, standardize_dict = make_batches_sumstats(df, genes, sumstats_config, ANNOTATIONS)
-    assert ("val" in batch_dict) == with_val and len(betas) == len(genes["train"])
-    sumstats_config["run_name"] = "fixed"
-    sumstats_config["model"] = {"type": "perlof", "config": dict(PERLOF_FIXTURE)}
-    training = sumstats_config["training"]
-    # the selection settings of the default config are ignored, whatever they say
-    training.update(fixed_epochs=3, gene_batch_size=4, ema_decay=0.9, checkpoint={"start_epoch": 200})
-    training["early_stopping"] = {"patience": 1, "mode": "max", "start_epoch": 200}
-    train_once(
-        config=sumstats_config, batch_dict_all=batch_dict, betas=betas, anno_cols_all=ANNOTATIONS,
-        log_dir=tmp_path / "logs", feature_groups=None, feature_group_sets=None, arch_presets=None,
-        standardize_dict=standardize_dict, checkpoint_dir=tmp_path / "fixed", this_run=None,
-    )
-    assert sorted(p.name for p in (tmp_path / "fixed").iterdir()) == ["best_model.ckpt"]
-    ckpt = torch.load(tmp_path / "fixed" / "best_model.ckpt", weights_only=False)
-    assert ckpt["epoch"] == 3
-    model = PerlofModel.load_from_checkpoint(tmp_path / "fixed" / "best_model.ckpt", weights_only=False)
-    assert model.beta1.shape[0] == len(genes["train"]) and model.hparams.annotation_standardize_dict is not None
-
-
-def test_no_validation_batch_needs_fixed_epochs(sumstats_config, tmp_path):
-    from perlof.sumstats_data import load_sumstats_table, make_batches_sumstats
-
-    df, _ = load_sumstats_table(sumstats_config, ANNOTATIONS)
-    genes = {"train": sorted(df["gene_id"].unique().to_list()), "val": []}
-    batch_dict, betas, standardize_dict = make_batches_sumstats(df, genes, sumstats_config, ANNOTATIONS)
-    sumstats_config["model"] = {"type": "perlof", "config": dict(PERLOF_FIXTURE)}
-    with pytest.raises(ValueError, match="fixed_epochs"):
-        train_once(
-            config=sumstats_config, batch_dict_all=batch_dict, betas=betas, anno_cols_all=ANNOTATIONS,
-            log_dir=tmp_path / "logs", feature_groups=None, feature_group_sets=None, arch_presets=None,
-            standardize_dict=standardize_dict, checkpoint_dir=tmp_path / "x", this_run=None,
-        )
-
-
-def test_unit_weights(sumstats_config):
-    """sumstats.unit_weights: w_k = 1 for every variant, the anchor the plain mean of the pLoF
-    effects; off by default (inverse-variance weights)."""
-    from perlof.sumstats_data import load_sumstats_table
-
-    ivw, _ = load_sumstats_table(sumstats_config, ANNOTATIONS)
-    assert ivw["w"].n_unique() > 1
-    sumstats_config["sumstats"]["unit_weights"] = True
-    df, _ = load_sumstats_table(sumstats_config, ANNOTATIONS)
-    assert (df["w"] == 1.0).all()
-    gene = df["gene_id"][0]
-    rows = df.filter(pl.col("gene_id") == gene)
-    plain_mean = rows.filter(pl.col("loftee_hc") == 1)["beta"].mean()
-    assert rows["beta1"][0] == pytest.approx(plain_mean)
-
-
-# --- the defaults, and the options of earlier rounds -------------------------------------
 def _shaken(model, scale=0.3, seed=1):
     """`model` with its weights moved away from the init (where φ ≈ 0 and the gate is 1)."""
     g = torch.Generator().manual_seed(seed)
@@ -279,232 +35,223 @@ def _shaken(model, scale=0.3, seed=1):
     return model
 
 
-def test_defaults_are_the_default_config():
-    """PerlofModel's defaults are the model of configs/genebass_sumstats.yaml (p29_permask_balanced_hcz3):
-    a model built from that config's options is the model built from none."""
-    config = yaml.safe_load(open(Path(__file__).parents[1] / "configs" / "genebass_sumstats.yaml"))
-    mc = config["model"]["config"]
-    params = inspect.signature(PerlofModel.__init__).parameters
-    for name, value in mc.items():
-        default = params[name].default
-        assert (list(default) if isinstance(default, tuple) else default) == value, name
-    annotations = config["rare_variant_annotations"]
-    common = dict(annotations=annotations, n_genes=3, score_signs={s: 1.0 for s in mc["score_columns"]},
-                  score_transform_stats={s: [0.0, 1.0] for s in mc["score_columns"]})
-    torch.manual_seed(0)
-    a = PerlofModel(**common, **{k: v for k, v in mc.items() if k != "score_signs"})
-    torch.manual_seed(0)
-    b = PerlofModel(**common)
-    assert a.state_dict().keys() == b.state_dict().keys()
-    assert all(torch.equal(v, b.state_dict()[k]) for k, v in a.state_dict().items())
-    assert b.free_skip is not None and b.skip is None and isinstance(b.beta1, torch.nn.Parameter)
-    assert b.anchor_cfg == {"weight": 1.0, "mode": "pooled", "column": "loftee_hc"}
-
-
-def test_fixed_options_are_accepted_with_their_value_only():
-    """Options of earlier rounds that a checkpoint or config may still name: only with the one value."""
-    x = _annotations()
-    a, b = _perlof(), _perlof(**FIXED_OPTIONS)
-    with torch.no_grad():
-        assert torch.equal(a.score_variants(x), b.score_variants(x))
-    for name, value in [("mono_constraint", "none"), ("mono_penalty", {"type": "grad", "weight": 1.0}),
-                        ("score_tower", False), ("score_skip", False), ("na_in_gate", False),
-                        ("ctx_activation", "leaky_relu"), ("exclude_columns", ["cadd_raw"])]:
-        with pytest.raises(ValueError, match="no longer supported"):
-            _perlof(**{name: value})
-    with pytest.raises(TypeError, match="unknown options"):
-        _perlof(phi_layers=2)
-
-
-def test_checkpoint_without_the_newer_options(tmp_path):
-    """A checkpoint written before free_skip / beta1_free / anchor_penalty existed (p16_rawema,
-    p19_feat) loads with the values it was trained with, not with today's defaults."""
-    model = _shaken(_perlof(betas=torch.randn(5)))
-    trainer = lt.Trainer(logger=False, enable_checkpointing=False, enable_progress_bar=False)
-    trainer.strategy.connect(model)
-    path = tmp_path / "old.ckpt"
-    trainer.save_checkpoint(path)
-    ckpt = torch.load(path, weights_only=False)
-    for key in PRE_OPTION_VALUES:
-        del ckpt["hyper_parameters"][key]
-    torch.save(ckpt, path)
-    loaded = PerlofModel.load_from_checkpoint(path, weights_only=False).eval()
-    assert loaded.free_skip is None and loaded.skip is not None and loaded.anchor_cfg is None
-    assert not isinstance(loaded.beta1, torch.nn.Parameter)
-    x = _annotations()
-    with torch.no_grad():
-        assert torch.equal(loaded.score_variants(x), model.score_variants(x))
-
-
-# --- monotone core plus a free part (free_skip; round 23b) -------------------------------
-FREE = {"hidden": [8], "activation": "gelu", "l2": 1.0}
-
-
-def test_free_skip_replaces_the_skip_and_only_it_can_decrease():
-    model = _shaken(_perlof(free_skip=FREE), scale=1.0)
-    assert model.skip is None and model.free_skip is not None
-    assert all(p is not model.free_skip[-1].weight for p in model.positive_parameters())
-    x = _annotations()
-    t = model.forward_terms(x)
-    assert t["phi_free"] is not None and t["phi_free"].abs().max() > 0
-    assert (model.mono_grad(x) < 0).any()  # the free part can go the wrong way
+def _without_free_part(model):
     with torch.no_grad():
         model.free_skip[-1].weight.zero_()
         model.free_skip[-1].bias.zero_()
-    assert (model.mono_grad(x) >= 0).all()  # φ_mono alone is monotone
+    return model
 
 
-def test_free_skip_penalty_and_metrics():
-    model = _shaken(_perlof(free_skip=FREE))
-    x = _annotations()
+# --- the monotone core -------------------------------------------------------------------
+def test_monotone_core_and_missing_at_the_floor():
+    model = _without_free_part(_shaken(_perlof()))
+    x = random_annotations()
+    assert (model.mono_grad(x) >= 0).all()
+    observed = model.mono_observed(x)
+    z = model.transform(x[:, model.s_idx][:, model.mono_pos], observed)
+    # no observed value below a missing one (0)
+    assert (z >= 0).all() and (z[~observed] == 0).all() and (z[observed] > 0).any()
+
+
+def test_only_the_free_part_can_decrease():
+    model = _shaken(_perlof(), scale=1.0)
+    assert all(p is not model.free_skip[-1].weight for p in model.positive_parameters())
+    x = random_annotations()
+    assert model.forward_terms(x)["phi_free"].abs().max() > 0
+    assert (model.mono_grad(x) < 0).any()
+    assert (_without_free_part(model).mono_grad(x) >= 0).all()
+
+
+def test_score_clamp():
+    """[0, .inf] (as YAML gives it): z is not capped above and φ stays finite; a lower end below 0
+    would put observed values below a missing one."""
+    open_, capped = _perlof(score_clamp=yaml.safe_load("[0, .inf]")), _perlof(score_clamp=[0.0, 1.5])
+    x = random_annotations()
+    s, observed = x[:, open_.s_idx][:, open_.mono_pos], open_.mono_observed(x)
+    far = open_.mono_sign * (open_.r_lo + 3.0 * (open_.r_hi - open_.r_lo))  # z = 3
+    s = torch.where(observed, far.expand_as(s), s)
+    assert torch.allclose(open_.transform(s, observed)[observed], torch.tensor(3.0))
+    assert torch.allclose(capped.transform(s, observed)[observed], torch.tensor(1.5))
+    model = _shaken(open_, scale=1.0)
+    with torch.no_grad():
+        assert torch.isfinite(model.forward_terms(x * 4.0)["phi"]).all()
+    below = _perlof(score_clamp=[-0.5, 1.5])
+    assert (below.transform(x[:, below.s_idx][:, below.mono_pos], below.mono_observed(x)) < 0).any()
+
+
+def test_signs_and_range_from_the_training_batch(table_path):
+    df, annotations = load_training_table(table_path)
+    batch_dict, betas, _ = make_batches(df, split_train_val(df), annotations)
+    model = PerlofModel(
+        annotations=annotations, n_genes=len(betas), betas=betas, sign_batch=batch_dict["train"], **MODEL_CONFIG
+    )
+    # the synthetic effects rise with am_pathogenicity
+    assert model.hparams.score_signs["am_pathogenicity"] == 1.0
+    assert set(model.hparams.score_signs.values()) <= {1.0, -1.0}
+    assert all(lo < hi for lo, hi in model.hparams.score_transform_stats.values())
+    # a checkpoint's hparams rebuild the model without the batch
+    again = PerlofModel(**model.hparams)
+    assert torch.equal(again.r_lo, model.r_lo) and torch.equal(again.mono_sign, model.mono_sign)
+
+
+# --- the free part and the free anchors ----------------------------------------------------
+def test_free_l2_penalty_and_free_rms():
+    model = _shaken(_perlof())
+    x = random_annotations()
     phi, penalties, extras = model._score(x)
     weight, value = penalties["free_l2"]
-    assert weight == 1.0 and torch.isclose(value, extras["phi_free"].pow(2).mean())
-    metrics = model._epoch_metrics(lambda k: {**extras, "mono_grad": model.mono_grad(x)}[k], [*extras, "mono_grad"])
-    assert 0 < metrics["free_rel_rms"] and "mono_grad_neg_frac_cadd_raw" in metrics
-    # off by default: no free part, no penalty
-    plain = _perlof()
-    assert plain.free_skip is None and plain._score(x)[1] == {}
+    assert weight == 10.0 and torch.isclose(value, extras["phi_free"].pow(2).mean())
+    metrics = model._epoch_metrics(lambda k: extras[k], extras.keys())
+    assert torch.isclose(metrics["free_rms"], extras["phi_free"].pow(2).mean().sqrt())
 
 
-@pytest.mark.parametrize("overrides, match", [
-    ({"free_skip": {"hidden": [8]}, "score_skip": False}, "no longer supported"),
-    ({"free_skip": {"activation": "relu"}}, "free_skip.activation"),
-    ({"free_skip": {"l2": -1.0}}, "free_skip.l2"),
-    ({"free_skip": {"width": 8}}, "free_skip must be"),
-])
-def test_invalid_free_skip(overrides, match):
-    with pytest.raises(ValueError, match=match):
-        _perlof(**overrides)
-
-
-def test_train_once_with_free_skip(sumstats_config, tmp_path):
-    batch_dict, betas, standardize_dict, *_ = prepare_data_sumstats(sumstats_config, ANNOTATIONS)
-    training = sumstats_config["training"]
-    training["pl_trainer"].update(max_epochs=3, min_epochs=3)
-    training.update(gene_batch_size=4)
-    sumstats_config["run_name"] = "free"
-    sumstats_config["model"] = {"type": "perlof", "config": {**PERLOF_FIXTURE, "free_skip": {"hidden": [8], "l2": 10.0}}}
-    train_once(
-        config=sumstats_config, batch_dict_all=batch_dict, betas=betas, anno_cols_all=ANNOTATIONS,
-        log_dir=tmp_path / "logs", feature_groups=None, feature_group_sets=None, arch_presets=None,
-        standardize_dict=standardize_dict, checkpoint_dir=tmp_path / "free", this_run=None,
-    )
-    model = PerlofModel.load_from_checkpoint(tmp_path / "free" / "best_model.ckpt", weights_only=False)
-    assert model.free_cfg == {"hidden": [8], "activation": "gelu", "l2": 10.0} and model.free_skip is not None
-
-
-def test_train_once_with_open_clamp(sumstats_config, tmp_path):
-    """Round 24: score_clamp [0, .inf] from the YAML config survives training, the
-    checkpoint and its rebuild."""
-    batch_dict, betas, standardize_dict, *_ = prepare_data_sumstats(sumstats_config, ANNOTATIONS)
-    training = sumstats_config["training"]
-    training["pl_trainer"].update(max_epochs=3, min_epochs=3)
-    training.update(gene_batch_size=4)
-    sumstats_config["run_name"] = "open"
-    clamp = yaml.safe_load("[0, .inf]")
-    sumstats_config["model"] = {"type": "perlof", "config": {**PERLOF_FIXTURE, "score_clamp": clamp}}
-    train_once(
-        config=sumstats_config, batch_dict_all=batch_dict, betas=betas, anno_cols_all=ANNOTATIONS,
-        log_dir=tmp_path / "logs", feature_groups=None, feature_group_sets=None, arch_presets=None,
-        standardize_dict=standardize_dict, checkpoint_dir=tmp_path / "open", this_run=None,
-    )
-    model = PerlofModel.load_from_checkpoint(tmp_path / "open" / "best_model.ckpt", weights_only=False)
-    assert list(model.hparams.score_clamp) == [0, float("inf")]
-
-
-
-
-def test_free_beta1_is_a_parameter_under_the_same_key():
+def test_free_beta1_is_a_parameter_under_the_key_of_the_fixed_one():
     """beta1_free: β1 is a parameter starting at the anchors, without weight decay, under the
-    state-dict key of the fixed buffer (so the checkpoints load the same way)."""
+    state-dict key of the fixed buffer, so that both load the same way."""
     betas = torch.tensor([0.5, -0.2, 1.0, 0.3, -0.7])
-    fixed = _perlof(betas=betas)
-    free = _perlof(betas=betas, beta1_free=True, anchor_penalty={"weight": 1.0, "mode": "pooled"})
+    fixed = _perlof(betas=betas, beta1_free=False, anchor_penalty=None)
+    free = _perlof(betas=betas)
     assert not isinstance(fixed.beta1, torch.nn.Parameter)
-    assert isinstance(free.beta1, torch.nn.Parameter) and free.beta1.requires_grad
-    assert torch.equal(free.beta1.detach(), betas) and torch.equal(free.beta1_init, betas)
+    assert isinstance(free.beta1, torch.nn.Parameter) and torch.equal(free.beta1.detach(), betas)
     assert free.state_dict().keys() == fixed.state_dict().keys()
     no_decay = [p for g in free._param_groups(0.01) if g["weight_decay"] == 0 for p in g["params"]]
     assert any(p is free.beta1 for p in no_decay)
-    reloaded = PerlofModel(annotations=X_ANNOTATIONS, n_genes=5,
-                           **{**PL_CONFIG, "beta1_free": True, "anchor_penalty": {"weight": 1.0, "mode": "pooled"}})
-    reloaded.load_state_dict(free.state_dict())
-    assert torch.equal(reloaded.beta1.detach(), betas)
+    # val_beta1_rel_change: 0 at the anchors
+    with torch.no_grad():
+        free.beta1.mul_(1.5)
+    assert torch.isclose(free._epoch_metrics(lambda k: torch.zeros(3), ["phi_free"])["beta1_rel_change"], torch.tensor(0.5))
 
 
 def test_anchor_penalty_by_hand():
-    model = _perlof(anchor_penalty={"weight": 2.0, "mode": "pooled"})
-    x = _annotations(V=12)
-    hc = X_ANNOTATIONS.index("loftee_hc")
-    x[:, hc] = torch.tensor([1, 1, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0], dtype=torch.float32)
-    gene = torch.tensor([0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3])  # gene 3 has no anchor variant
+    model = _perlof(anchor_penalty=2.0)
+    x = random_annotations(V=12)
+    x[:, ANNOTATIONS.index("loftee_hc")] = torch.tensor([1, 1, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0], dtype=torch.float32)
     w = torch.tensor([1.0, 3.0, 1.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0])
     phi = torch.tensor([0.5, 1.5, 9.0, 2.0, 9.0, 9.0, 0.0, 1.0, 9.0, 9.0, 9.0, 9.0])
-    batch = {"annotations": x, "variant_gene_idx": gene, "weight": w}
-    (weight, value), = model._batch_penalties(phi, batch).values()
-    # all anchor variants of the batch, weights 1, 3, 2, 1, 1
+    ((weight, value),) = model._batch_penalties(phi, {"annotations": x, "weight": w}).values()
+    # pooled over all LOFTEE HC variants of the batch, whatever their unit: weights 1, 3, 2, 1, 1
     pooled = (0.5 + 3 * 1.5 + 2 * 2.0 + 0.0 + 1.0) / 8
     assert weight == 2.0 and torch.isclose(value, torch.tensor((pooled - 1) ** 2))
-    # the mode may be left out
-    model = _perlof(anchor_penalty={"weight": 2.0})
-    assert torch.isclose(model._batch_penalties(phi, batch)["anchor_penalty"][1], torch.tensor((pooled - 1) ** 2))
+    assert _perlof(anchor_penalty=None)._batch_penalties(phi, {"annotations": x, "weight": w}) == {}
+
+
+def test_avg_correlation_by_hand():
+    """Pearson r per unit of the effect, sign-aligned with the unit's anchor, and φ; a unit with
+    fewer than 2 variants is left out."""
+    scores = torch.tensor([[1.0, 0, 0], [2.0, 0, 0], [3.0, 0, 0], [0, 1.0, 0], [0, 2.0, 0], [0, 0, 5.0]])
+    y = torch.tensor([[1.0, 0, 0], [3.0, 0, 0], [2.0, 0, 0], [0, 2.0, 0], [0, 1.0, 0], [0, 0, 1.0]])
+    mask = scores != 0
+    beta1 = torch.tensor([1.0, -1.0, 1.0])
+    # unit 0: r = 0.5; unit 1: r(−[2, 1], [1, 2]) = 1
+    assert torch.isclose(avg_correlation(scores, y, mask, beta1), torch.tensor(0.75))
 
 
 @pytest.mark.parametrize("overrides, match", [
-    ({"anchor_penalty": {"weight": 1.0, "mode": "gene"}}, "anchor_penalty.mode"),
-    ({"anchor_penalty": {"weight": -1.0, "mode": "pooled"}}, "anchor_penalty.weight"),
-    ({"anchor_penalty": {"weight": 1.0, "mode": "pooled", "lambda": 1}}, "anchor_penalty must be"),
-    ({"anchor_penalty": {"weight": 1.0, "mode": "pooled", "column": "loftee_lc"}}, "not among the annotations"),
+    ({"score_clamp": [0.5, 1.5]}, "score_clamp"),
+    ({"score_clamp": [float("-inf"), 1.5]}, "score_clamp"),
+    ({"score_signs": {"am_pathogenicity": 1.0}}, "score_signs"),
+    ({"score_signs": {**SCORE_SIGNS, "cadd_raw": 0.5}}, "score_signs"),
+    ({"head_activation": ["tanh"]}, "head_activation"),
+    ({"score_columns": [*SCORE_SIGNS, "relative_cds_position"]}, "both score_columns and context_columns"),
+    ({"model_class": "gated_mono"}, "model_class"),
+    ({"optimizer": {"lr": 0.001, "weight_decay": 0.01}}, "optimizer must set"),
+    ({"free_skip": {"hidden": [8], "l2": 1.0, "activation": "gelu"}}, "free_skip must be"),
+    ({"free_skip": {"hidden": [8], "l2": -1.0}}, "free_skip.l2"),
     ({"beta1_free": "yes"}, "beta1_free must be"),
-    ({"beta1_free": True, "beta1_warmup_epochs": -1}, "beta1_warmup_epochs must be"),
+    ({"beta1_warmup_epochs": -1}, "beta1_warmup_epochs must be"),
+    ({"anchor_penalty": {"weight": 1.0}}, "anchor_penalty must be"),
+    ({"anchor_penalty": -1.0}, "anchor_penalty must be"),
 ])
-def test_invalid_anchor_options(overrides, match):
+def test_invalid_options(overrides, match):
     with pytest.raises(ValueError, match=match):
         _perlof(**overrides)
 
 
-def test_train_once_with_free_beta1(sumstats_config, tmp_path):
-    """Round 26 through `train_once`: β1 moves from the anchors, the checkpoint rebuilds the
-    model with both options and the learned β1."""
-    batch_dict, betas, standardize_dict, *_ = prepare_data_sumstats(sumstats_config, ANNOTATIONS)
-    training = sumstats_config["training"]
-    training["pl_trainer"].update(max_epochs=3, min_epochs=3)
-    training.update(gene_batch_size=4)
-    mode = "pooled"
-    sumstats_config["run_name"] = f"free_beta1_{mode}"
-    anchor = {"weight": 10.0, "mode": mode}
-    sumstats_config["model"] = {"type": "perlof", "config": {
-        **PERLOF_FIXTURE, "beta1_free": True, "beta1_warmup_epochs": 0, "anchor_penalty": anchor}}
-    train_once(
-        config=sumstats_config, batch_dict_all=batch_dict, betas=betas, anno_cols_all=ANNOTATIONS,
-        log_dir=tmp_path / "logs", feature_groups=None, feature_group_sets=None, arch_presets=None,
-        standardize_dict=standardize_dict, checkpoint_dir=tmp_path / mode, this_run=None,
-    )
-    model = PerlofModel.load_from_checkpoint(tmp_path / mode / "best_model.ckpt", weights_only=False)
-    assert model.hparams.beta1_free and model.anchor_cfg == {**anchor, "column": "loftee_hc"}
-    assert isinstance(model.beta1, torch.nn.Parameter)
-    assert model.beta1.shape == betas.shape and not torch.equal(model.beta1.detach(), betas)
-    assert torch.allclose(model.beta1.detach(), betas, rtol=0.5, atol=0.05)  # moved, not far
+def test_anchor_penalty_needs_the_loftee_hc_column():
+    annotations = [a for a in ANNOTATIONS if a != "loftee_hc"]
+    with pytest.raises(ValueError, match="loftee_hc"):
+        PerlofModel(annotations=annotations, n_genes=5, **GIVEN)
 
 
-@pytest.mark.parametrize("warmup, moves", [(10, False), (1, True)])
-def test_beta1_warmup(sumstats_config, tmp_path, warmup, moves):
-    """beta1_warmup_epochs: β1 stays at the anchors for that many epochs (here 3 epochs in all),
-    then trains; φ trains throughout."""
-    batch_dict, betas, standardize_dict, *_ = prepare_data_sumstats(sumstats_config, ANNOTATIONS)
-    training = sumstats_config["training"]
-    training["pl_trainer"].update(max_epochs=3, min_epochs=3)
-    training.update(gene_batch_size=4)
-    sumstats_config["run_name"] = f"warm{warmup}"
-    sumstats_config["model"] = {"type": "perlof", "config": {
-        **PERLOF_FIXTURE, "beta1_free": True, "beta1_warmup_epochs": warmup,
-        "anchor_penalty": {"weight": 10.0, "mode": "pooled"}}}
-    train_once(
-        config=sumstats_config, batch_dict_all=batch_dict, betas=betas, anno_cols_all=ANNOTATIONS,
-        log_dir=tmp_path / "logs", feature_groups=None, feature_group_sets=None, arch_presets=None,
-        standardize_dict=standardize_dict, checkpoint_dir=tmp_path / "w", this_run=None,
+# --- load_model ------------------------------------------------------------------------------
+def _save(model, path, hparams=None, state=None):
+    """A checkpoint of `model`, its hparams and state dict changed as given."""
+    trainer = lt.Trainer(logger=False, enable_checkpointing=False, enable_progress_bar=False)
+    trainer.strategy.connect(model)
+    trainer.save_checkpoint(path)
+    ckpt = torch.load(path, weights_only=False)
+    ckpt["hyper_parameters"] = {**ckpt["hyper_parameters"], **(hparams or {})}
+    ckpt["state_dict"] = {**ckpt["state_dict"], **(state or {})}
+    torch.save(ckpt, path)
+    return path
+
+
+def _scores(model, x):
+    with torch.no_grad():
+        return model.eval().score_variants(x)
+
+
+def test_load_model(tmp_path):
+    model = _shaken(_perlof(betas=torch.randn(5)))
+    loaded = load_model(_save(model, tmp_path / "m.ckpt"))
+    x = random_annotations()
+    assert type(loaded) is PerlofModel and not loaded.training
+    assert torch.equal(_scores(loaded, x), _scores(model, x))
+    assert torch.equal(loaded.beta1.detach(), model.beta1.detach())
+
+
+def test_load_a_released_checkpoint(tmp_path):
+    """The p29 checkpoints carry options PERLoF has since dropped (with their one supported value),
+    the full forms of free_skip and anchor_penalty, dropped metric options and a zero b_j."""
+    model = _shaken(_perlof(betas=torch.randn(5)))
+    released = {
+        **LEGACY_HPARAMS,
+        "free_skip": {**GIVEN["free_skip"], "activation": "gelu"},
+        "anchor_penalty": {"weight": 1.0, "mode": "pooled", "column": "loftee_hc"},
+        "metrics": {"objective": "avg_correlation", "objective_mode": "max"},
+        "val_top_k": 5,
+    }
+    path = _save(model, tmp_path / "p29.ckpt", released, {"b_j": torch.zeros(5)})
+    loaded = load_model(path)
+    assert loaded.hparams.anchor_penalty == 1.0 and dict(loaded.hparams.free_skip) == GIVEN["free_skip"]
+    assert not set(LEGACY_HPARAMS) & set(loaded.hparams)
+    x = random_annotations()
+    assert torch.equal(_scores(loaded, x), _scores(model, x))
+    # a gene-less model (the binary objectives) has an empty b_j
+    assert load_model(_save(_perlof(n_genes=0), tmp_path / "nogenes.ckpt", state={"b_j": torch.zeros(0)})) is not None
+
+
+@pytest.mark.parametrize("hparams, state, match", [
+    ({"mono_constraint": "none"}, None, "mono_constraint"),
+    ({"exclude_columns": ["cadd_raw"]}, None, "exclude_columns"),
+    ({"free_skip": None}, None, "p16, p19"),
+    ({"free_skip": {"hidden": [8], "l2": 10.0, "activation": "relu"}}, None, "gelu"),
+    ({"anchor_penalty": {"weight": 1.0, "mode": "gene"}}, None, "pooled"),
+    ({"model_class": "deepset"}, None, "unknown model_class"),
+    (None, {"b_j": torch.ones(5)}, "b_j"),
+])
+def test_load_model_refuses(tmp_path, hparams, state, match):
+    path = _save(_perlof(), tmp_path / "x.ckpt", hparams, state)
+    with pytest.raises((ValueError, KeyError), match=match):
+        load_model(path)
+
+
+# --- the shipped configs -----------------------------------------------------------------------
+def test_default_config_is_the_models_arguments():
+    """configs/genebass_sumstats.yaml: `model` sets every argument of PerlofModel that has no default
+    and that a config can set, and only arguments of it; it builds the model over the annotations of
+    configs/training_table.yaml (every one in a class)."""
+    config = yaml.safe_load(open(REPO / "configs" / "genebass_sumstats.yaml"))
+    params = inspect.signature(PerlofModel.__init__).parameters
+    required = {n for n, p in params.items() if p.default is inspect.Parameter.empty} - {"self", "annotations", "n_genes"}
+    assert required <= set(config["model"]) <= set(params)
+    annotations = yaml.safe_load(open(REPO / "configs" / "training_table.yaml"))["annotations"]
+    model = PerlofModel(
+        annotations=annotations, n_genes=3, **config["model"],
+        score_signs={s: 1.0 for s in config["model"]["score_columns"]},
+        score_transform_stats={s: [0.0, 1.0] for s in config["model"]["score_columns"]},
     )
-    model = PerlofModel.load_from_checkpoint(tmp_path / "w" / "best_model.ckpt", weights_only=False)
-    assert model.hparams.beta1_warmup_epochs == warmup
-    assert torch.equal(model.beta1.detach(), betas) != moves
+    assert set(model.monotone_names) == set(config["model"]["score_columns"])
+    training = config["training"]
+    assert training["early_stopping"]["start_epoch"] == training["checkpoint"]["start_epoch"]
+    assert training["checkpoint"]["start_epoch"] <= training["pl_trainer"]["min_epochs"]
