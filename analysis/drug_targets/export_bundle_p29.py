@@ -1,7 +1,7 @@
 """Step A2 of the PERLoF drug-target analysis: the data bundle for the final model.
 
 Model: p29_permask_balanced_hcz3_ens4 (PERLoF). Nothing is scored: the p29 scores are those
-`utils/precompute_exonic_scores/score_perlof.py` computed for the coding SNVs
+`utils/precompute_coding_SNVs/score_perlof.py` computed for the coding SNVs
 (`coding_subset.py`), and ProteinGym and ClinVar get theirs by joining onto them. The
 quantitative and binary tables follow analysis/calibration/plof_scaling_effect_calibration.ipynb (the
 sumstats and annotation of its cell 5, trait_sd of cell 12, the binary rows of cell 11);
@@ -96,7 +96,7 @@ def coding_annotation(path):
     present = set(lf.collect_schema().names())
     if "cls" in present:
         return lf
-    sys.path.insert(0, str(REPO / "utils" / "precompute_exonic_scores"))
+    sys.path.insert(0, str(REPO / "utils" / "precompute_coding_SNVs"))
     import coding_subset  # noqa: E402
 
     return lf.with_columns(coding_subset.consequence_class(present).alias("cls")).filter(

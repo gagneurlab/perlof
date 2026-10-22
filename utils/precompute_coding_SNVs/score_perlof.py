@@ -20,7 +20,7 @@ Output: id, region, score (Float32 mean of the members), model, is_training_row,
 in_training_gene, id_in_training_data, in the input's row order, the columns of
 `apply_ensemble`'s output.
 
-    python utils/precompute_exonic_scores/score_perlof.py \\
+    python utils/precompute_coding_SNVs/score_perlof.py \\
         --exp-dir ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_final \\
         --input CODING_ANNOTATION.parquet --output SCORES.parquet --workers 4
 """

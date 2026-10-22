@@ -39,7 +39,7 @@ mine.join(scores.collect(), on=["id", "region"], how="left")
 ```
 
 A variant in two genes has one score per gene; a variant that is not in the table is not coding
-for that gene (or not an SNV). `utils/precompute_exonic_scores/` builds the file.
+for that gene (or not an SNV). `utils/precompute_coding_SNVs/` builds the file.
 
 ## Score with the model bundle
 

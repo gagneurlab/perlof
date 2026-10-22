@@ -1,9 +1,16 @@
-# All possible exonic SNVs
+# Precomputed PERLoF scores of all coding SNVs
 
-Builds the variant set for precomputing PERLoF scores: every SNV in the exons of the
+PERLoF is precomputed for every coding SNV of the protein-coding genes (see [Coding subset and
+scores](#coding-subset-and-scores)): the exonic SNVs are built, annotated with `utils/annotation`,
+reduced to their coding rows (`coding_snvs.py`) and scored (`score_perlof.py`).
+
+## All possible exonic SNVs
+
+`build_exonic_variants.py` builds the variant set the coding SNVs are taken from: every SNV in the exons of the
 GENCODE 47 protein-coding genes (all transcripts, UTRs included), extended by 100 bp on each
-side of every exon, plus every Genebass SNV outside these regions. `cds_regions.bed` gives the
-coding subset: CDS and stop codons ±100 bp.
+side of every exon, plus every Genebass SNV outside these regions. `cds_regions.bed` holds the
+CDS and stop codons ±100 bp (the coding regions of `analysis/model_objectives`); the SNVs that
+are scored are chosen by their consequence instead (`coding_snvs.py`).
 
 ## Reference versions
 
@@ -66,7 +73,7 @@ another transcript are annotated against that one, as intronic or UTR.
 ## Run
 
 ```bash
-sbatch ~/projects/perlof/utils/precompute_exonic_scores/build_exonic_variants.sbatch
+sbatch ~/projects/perlof/utils/precompute_coding_SNVs/build_exonic_variants.sbatch
 ```
 
 `test_chrom22.sbatch` builds chr22 only, as a test.
@@ -92,10 +99,10 @@ intronic-flank and non-coding-exon rows are annotated but not scored.
 
 ```bash
 A=${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/exonic_snvs_gencode47
-python utils/precompute_exonic_scores/coding_snvs.py \
+python utils/precompute_coding_SNVs/coding_snvs.py \
     --annotations $A/vep_annotations_processed_cadd_fill_na.parquet \
     --output $A/coding_vep_annotations_processed_cadd_fill_na.parquet
-python utils/precompute_exonic_scores/score_perlof.py \
+python utils/precompute_coding_SNVs/score_perlof.py \
     --exp-dir ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_final \
     --input $A/coding_vep_annotations_processed_cadd_fill_na.parquet \
     --output ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_final/coding_snvs_gencode47_scores.parquet

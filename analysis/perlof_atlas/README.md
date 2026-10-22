@@ -4,7 +4,7 @@ PERLoF on every possible coding SNV: the score per consequence and LOFTEE call, 
 transcript, by trinucleotide context.
 
 1. `perlof_atlas_data.ipynb` (cluster): joins the exonic SNVs of
-   `utils/precompute_exonic_scores` with their scores, places them on the MANE Select
+   `utils/precompute_coding_SNVs` with their scores, places them on the MANE Select
    transcript, and reduces them to small tables in `export/perlof_atlas_p29/`
    (per chromosome in `parts/`, so a rerun skips the chromosomes already done).
 2. `perlof_atlas_figure.ipynb` (anywhere): `fig_perlof_atlas` and its supplement from those

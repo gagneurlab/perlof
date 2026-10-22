@@ -7,10 +7,10 @@ call (`perlof.release.CODING_COLUMNS`): 103,752,807 of the 554,273,855 rows of
 `exonic_snvs_gencode47`.
 
     # the coding annotation rows, to score with score_perlof.py
-    python utils/precompute_exonic_scores/coding_snvs.py --annotations ANNOTATION.parquet \\
+    python utils/precompute_coding_SNVs/coding_snvs.py --annotations ANNOTATION.parquet \\
         --output CODING_ANNOTATION.parquet
     # or the coding rows of a scores table of all rows (id, region, ...)
-    python utils/precompute_exonic_scores/coding_snvs.py --annotations ANNOTATION.parquet \\
+    python utils/precompute_coding_SNVs/coding_snvs.py --annotations ANNOTATION.parquet \\
         --scores SCORES.parquet --output CODING_SCORES.parquet
 
 Rows keep the input's order.

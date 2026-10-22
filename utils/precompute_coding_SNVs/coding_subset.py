@@ -7,7 +7,7 @@ the former plof_scaling_slim.ipynb, except that LOFTEE LC is kept as its own cla
 LOFTEE HC > LOFTEE LC > other PTV (stop gained / frameshift / splice site, not LOFTEE:
 dropped) > missense / inframe > splice region (dropped) > synonymous.
 
-    python utils/precompute_exonic_scores/coding_subset.py --input ANNOTATION.parquet \\
+    python utils/precompute_coding_SNVs/coding_subset.py --input ANNOTATION.parquet \\
         --output CODING.parquet --exp-dir EXP [--exp-dir EXP2 ...]
 """
 
