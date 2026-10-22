@@ -1,6 +1,6 @@
 # All possible exonic SNVs
 
-Builds the variant set for precomputing PERLoF and PERLoF+ scores: every SNV in the exons of the
+Builds the variant set for precomputing PERLoF scores: every SNV in the exons of the
 GENCODE 47 protein-coding genes (all transcripts, UTRs included), extended by 100 bp on each
 side of every exon, plus every Genebass SNV outside these regions. `cds_regions.bed` gives the
 coding subset: CDS and stop codons ±100 bp.
@@ -82,3 +82,24 @@ The output goes to `${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annot
 
 `variant_metadata.parquet` has the columns `utils/annotation` reads (`step0_chunk_variants`).
 Setting that pipeline's `annotation_dir` to this directory annotates the variants.
+
+## Coding subset and scores
+
+PERLoF is trained on coding variants and reads every variant as one, so only the **coding** rows
+are scored: those with a coding consequence on the annotated transcript or a LOFTEE call
+(`perlof.release.CODING_COLUMNS`), 103,752,807 of the 554,273,855 annotated rows. The UTR,
+intronic-flank and non-coding-exon rows are annotated but not scored.
+
+```bash
+A=${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/exonic_snvs_gencode47
+python utils/precompute_exonic_scores/coding_snvs.py \
+    --annotations $A/vep_annotations_processed_cadd_fill_na.parquet \
+    --output $A/coding_vep_annotations_processed_cadd_fill_na.parquet
+python utils/precompute_exonic_scores/score_perlof.py \
+    --exp-dir ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_final \
+    --input $A/coding_vep_annotations_processed_cadd_fill_na.parquet \
+    --output ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_final/coding_snvs_gencode47_scores.parquet
+```
+
+`coding_snvs.py --scores SCORES.parquet` instead keeps the coding rows of a scores table of all
+rows.

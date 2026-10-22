@@ -13,13 +13,16 @@ experiment dir, but:
 * `--workers K` splits the rows into K contiguous row-group ranges, scored by K
   processes that share the GPU.
 
+The input should hold coding rows only (coding_snvs.py): PERLoF's scores of other variants mean
+nothing.
+
 Output: id, region, score (Float32 mean of the members), model, is_training_row,
 in_training_gene, id_in_training_data, in the input's row order, the columns of
 `apply_ensemble`'s output.
 
     python utils/precompute_exonic_scores/score_perlof.py \\
-        --exp-dir ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p29_permask_balanced_hcz3_ens4 \\
-        --input ANNOTATION.parquet --output SCORES.parquet --workers 4
+        --exp-dir ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_final \\
+        --input CODING_ANNOTATION.parquet --output SCORES.parquet --workers 4
 """
 
 import argparse
