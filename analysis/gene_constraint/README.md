@@ -6,7 +6,7 @@ design.
 
 Run order:
 
-1. `gene_constraint_bias.ipynb` (cluster): all possible exonic SNVs, per gene the mean score
+1. `gene_constraint_bias.ipynb` (cluster): all possible coding SNVs, per gene the mean score
    per class against s_het; writes `analysis/paper_figures/data/constraint_gene_means.parquet`.
 2. `gene_constraint_data.ipynb`: from those gene means, the tables of the figure
    (`fig_constraint_genes`, `fig_constraint_rho`) in `analysis/paper_figures/data/`.

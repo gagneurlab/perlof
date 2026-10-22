@@ -1,5 +1,5 @@
-"""The union of the benchmark variant sets (`BENCHMARKS` in vep_benchmarks.py) as input
-for the annotation pipeline:
+"""The union of the coding benchmark variant sets (`BENCHMARKS` in vep_benchmarks.py, without
+`NON_CODING_BENCHMARKS`) as input for the annotation pipeline:
 
     <annotation_dir>/variant_metadata.parquet   id, chrom, pos, ref, alt
     <annotation_dir>/annotation_config.yaml     utils/annotation/annotation_config.yaml
@@ -22,7 +22,7 @@ from pathlib import Path
 import polars as pl
 import yaml
 
-from perlof.vep_benchmarks import BENCHMARKS, load_benchmark
+from perlof.vep_benchmarks import BENCHMARKS, NON_CODING_BENCHMARKS, load_benchmark
 
 logging.basicConfig(
     format="[%(asctime)s] %(levelname)s: %(message)s", level=logging.INFO
@@ -59,7 +59,7 @@ def main():
     prefix = config["chrom_prefix"]
 
     parts = []
-    for name in BENCHMARKS:
+    for name in [n for n in BENCHMARKS if n not in NON_CODING_BENCHMARKS]:
         df, _ = load_benchmark(config["data_dir"], name, prefix)
         parts.append(df.select("id", "chrom", "pos", "ref", "alt"))
     variants = (

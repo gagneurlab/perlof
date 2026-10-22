@@ -8,18 +8,16 @@ Benchmarks (per unit, then mean +- `ci_width` s.e.m. over units):
 2. ``proteingym``: Spearman rho with the DMS score, per (gene, assay). Box and bar plot.
 3. ``clinvar``: auROC of ClinVar P/LP vs. B/LB, per gene. Box and bar plot.
 4. ``pg_vs_clinvar``: 2 (coding; ProteinGym is missense only) vs. 3 per score. Scatter plot with CIs on both axes.
-5. ``omim_vs_clinvar_benign``: auROC of OMIM pathogenic (songlab/omim, regulatory) vs.
-   ClinVar B/LB, per gene. Box and bar plot.
-6. ``omim_vs_gnomad``: auROC of OMIM pathogenic vs. the gnomAD common variants of
-   songlab/omim (GPN-MSA 2f), per gene. Box and bar plot.
-7. ``cosmic_vs_clinvar_benign``: auROC of frequent COSMIC variants vs. ClinVar B/LB, per
+5. ``cosmic_vs_clinvar_benign``: auROC of frequent COSMIC variants vs. ClinVar B/LB, per
    gene. Box and bar plot.
-8. ``cosmic_vs_gnomad``: auROC of frequent COSMIC variants vs. the gnomAD common (MAF > 5%)
+6. ``cosmic_vs_gnomad``: auROC of frequent COSMIC variants vs. the gnomAD common (MAF > 5%)
    variants of songlab/gnomad_balanced, per gene. Box and bar plot.
 
-Each benchmark takes its own list of variant strata (names of `STRATA`): coding (pLoF,
-missense, synonymous), non_coding, missense. A stratum with fewer than `min_units` units is skipped
-(e.g. OMIM is regulatory only, ProteinGym missense only).
+Coding variants only: PERLoF is trained on coding variants and its scores of other variants mean
+nothing, so every benchmark is on the coding (id, region) rows (`perlof.release.CODING_COLUMNS`:
+a coding consequence or a LOFTEE call), and the non-coding benchmarks (OMIM regulatory, TraitGym)
+are not part of the suite. Each benchmark takes its own list of strata (names of `STRATA`):
+coding (all of them) or missense. A stratum with fewer than `min_units` units is skipped.
 
 Scores are oriented so that higher = more deleterious (`direction` in
 configs/benchmarks.yaml). For the auROCs, a score without a value for a variant gets its
@@ -75,30 +73,20 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 from scoring import score_variants  # noqa: E402
 
-from perlof.vep_benchmarks import (  # noqa: E402
-    COORDS,
-    collapse_regions,
-    evaluate,
-    load_benchmark,
-    variant_id,
-)
+from perlof.release import CODING_COLUMNS  # noqa: E402
+from perlof.vep_benchmarks import COORDS, variant_id  # noqa: E402
 
 DEFAULT_CONFIG = REPO / "configs" / "deeprvat_benchmarks.yaml"
 PAPER_FIG_DIR = REPO / "analysis" / "paper_figures" / "benchmarks"  # where the notebooks save their svgs
 SCORE_DIR = "benchmark_scores"  # score_variants output, in each experiment dir
 
-BENCHMARKS = [
-    "ukbbgym", "proteingym", "clinvar", "pg_vs_clinvar", "omim_vs_clinvar_benign", "omim_vs_gnomad",
-    "cosmic_vs_clinvar_benign", "cosmic_vs_gnomad",
-]
+BENCHMARKS = ["ukbbgym", "proteingym", "clinvar", "pg_vs_clinvar", "cosmic_vs_clinvar_benign", "cosmic_vs_gnomad"]
 # the variant sets each benchmark needs PERLoF scores for
 NEEDS = {
     "ukbbgym": ["genebass"],
     "proteingym": ["proteingym"],
     "clinvar": ["clinvar"],
     "pg_vs_clinvar": ["proteingym", "clinvar"],
-    "omim_vs_clinvar_benign": ["omim", "clinvar"],
-    "omim_vs_gnomad": ["omim"],
     "cosmic_vs_clinvar_benign": ["cosmic", "clinvar"],
     "cosmic_vs_gnomad": ["cosmic", "gnomad_common"],
 }
@@ -110,13 +98,9 @@ TITLES = {
     "proteingym": "ProteinGym",
     "clinvar": "ClinVar P/LP vs. B/LB",
     "pg_vs_clinvar": "ProteinGym vs. ClinVar",
-    "omim_vs_clinvar_benign": "OMIM vs. ClinVar B/LB",
-    "omim_vs_gnomad": "OMIM vs. gnomAD common",
     "cosmic_vs_clinvar_benign": "COSMIC vs. ClinVar B/LB",
     "cosmic_vs_gnomad": "COSMIC vs. gnomAD common",
     "ukbbgym_variance": "UKBBGym: detectable and captured variance",
-    "traitgym_omim": "TraitGym: OMIM pathogenic vs. matched gnomAD common (non-coding)",
-    "traitgym_gwas": "TraitGym: UKB GWAS fine-mapped vs. matched non-causal (non-coding)",
 }
 # the columns that identify one unit (the thing a value is computed on) of each benchmark
 UNITS = {
@@ -126,22 +110,22 @@ UNITS = {
     "proteingym_plddt": ["region", "file_name"],
     "clinvar_plddt": ["region"],
     "clinvar": ["region"],
-    "omim_vs_clinvar_benign": ["region"],
-    "omim_vs_gnomad": ["region"],
     "cosmic_vs_clinvar_benign": ["region"],
     "cosmic_vs_gnomad": ["region"],
 }
 UNIT_NAMES = {"ukbbgym": "gene-trait pairs", "ukbbgym_plddt": "gene-trait pairs", "proteingym": "assays",
               "proteingym_plddt": "assays"}
 
-# pLoF (LOFTEE high confidence), missense or synonymous in the (id, region) row
-STRATUM_COLS = ["consequence_missense_variant", "consequence_synonymous_variant", "loftee_hc"]
+# a coding (id, region) row: a coding consequence or a LOFTEE call (as perlof-predict and the
+# precomputed scores); a table that lacks one of the columns gets it as 0 (`with_stratum_cols`)
+STRATUM_COLS = list(CODING_COLUMNS)
 CODING = pl.any_horizontal(pl.col(c).fill_null(0) == 1 for c in STRATUM_COLS)
-MISSENSE = pl.col("consequence_missense_variant").fill_null(0) == 1
-# the strata a benchmark can be computed on, by name; each benchmark call takes its own list
-STRATA = {"coding": CODING, "non_coding": ~CODING, "missense": MISSENSE}
-STRATUM_LABELS = {"coding": "Coding (pLoF, missense, synonymous)", "non_coding": "Non-coding", "missense": "Missense"}
-DEFAULT_STRATA = ("coding", "non_coding")  # coding and non_coding partition the variants; missense is part of coding
+MISSENSE = CODING & (pl.col("consequence_missense_variant").fill_null(0) == 1)
+# the strata a benchmark can be computed on, by name; each benchmark call takes its own list.
+# Every stratum is coding: the scores of other variants mean nothing.
+STRATA = {"coding": CODING, "missense": MISSENSE}
+STRATUM_LABELS = {"coding": "Coding", "missense": "Missense"}
+DEFAULT_STRATA = ("coding",)  # missense is part of coding
 
 SNP = (pl.col("ref").str.len_chars() == 1) & (pl.col("alt").str.len_chars() == 1)
 # structured protein regions in the benchmark annotation: plddt_ordered = AlphaFold pLDDT > 70,
@@ -199,8 +183,8 @@ def shared_scores(cfg):
 
 def benchmark_anno_config(cfg, models, section=None, stratum=None):
     """anno_config of the shared scores (`shared_scores`) and the PERLoF versions
-    `models`, of the categories of the stratum (cfg["stratum_categories"], e.g. non_coding:
-    no missense scores), else of the section (its `selected_categories`, e.g. proteingym),
+    `models`, of the categories of the stratum (cfg["stratum_categories"], if the config has
+    one for it), else of the section (its `selected_categories`, e.g. proteingym),
     else cfg["selected_categories"]."""
     categories = (cfg.get(section) or {}).get("selected_categories", cfg["selected_categories"])
     categories = (cfg.get("stratum_categories") or {}).get(stratum, categories)
@@ -274,7 +258,7 @@ def _score_models(models, variant_file, set_name, rerun):
 
 def gnomad_common_ids(data_dir, chrom_prefix="chr"):
     """`id` of the common (MAF > 5%, label False) variants of songlab/gnomad_balanced;
-    variants listed with both labels are dropped, as in `load_benchmark`."""
+    variants listed with both labels are dropped, as in `perlof.vep_benchmarks.load_benchmark`."""
     return (
         pl.scan_parquet(Path(data_dir) / "gnomad_balanced" / "test.parquet")
         .select(*COORDS, "label")
@@ -305,27 +289,7 @@ def _gnomad_common_rows(cfg):
     )
 
 
-# TraitGym sets (songlab/omim_traitgym, songlab/ukb_finemapped_nc_traitgym; GPN-Star 2e, 2g):
-# benchmark name here -> its name in vep_benchmarks.BENCHMARKS
-TRAITGYM = {"traitgym_omim": "omim_traitgym", "traitgym_gwas": "ukb_finemapped_nc"}
-
-
-def _traitgym_tables(cfg):
-    """{benchmark: (id, label)} of the TraitGym sets."""
-    d = cfg["paths"]["gpn_msa_data_dir"]
-    return {name: load_benchmark(d, bench, "chr")[0].select("id", "label") for name, bench in TRAITGYM.items()}
-
-
-def _traitgym_rows(cfg):
-    """All rows of the TraitGym variants in the annotation of the songlab sets (rows
-    without a gene included: the baselines rate those too)."""
-    ids = pl.concat([t.select("id") for t in _traitgym_tables(cfg).values()]).unique()
-    return pl.scan_parquet(cfg["paths"]["gpn_star_anno"]).join(ids.lazy(), on="id", how="semi")
-
-
-def score_all(
-    cfg, models, rerun=True, sets=("genebass", "proteingym", "clinvar", "omim", "cosmic", "gnomad_common", "traitgym")
-):
+def score_all(cfg, models, rerun=True, sets=("genebass", "proteingym", "clinvar", "cosmic", "gnomad_common")):
     """PERLoF scores of every variant set in `sets`: {set: (id, region, <model>...)}.
     `rerun`: True re-scores every model, False only scores those without a cached score,
     and a list of model names re-scores just those.
@@ -334,10 +298,7 @@ def score_all(
     proteingym: ids with the `chr` prefix of the training table (without it no variant is
     routed to its held-out fold model).
     clinvar: clinvar_annotated.parquet.
-    omim: the rows of the songlab/omim variants (OMIM pathogenic and gnomAD common) in the
-    annotation of the songlab sets that are in a gene.
     cosmic: the COSMIC annotation rows in a gene (`_cosmic_rows`).
-    traitgym: the rows of the TraitGym variants that are in a gene (`_traitgym_rows`).
     gnomad_common: the songlab/gnomad_balanced common variants in the genes with a COSMIC
     variant (`_gnomad_common_rows`).
     """
@@ -361,18 +322,6 @@ def score_all(
                 )
             elif s == "clinvar":
                 variant_file = p["clinvar"]
-            elif s == "omim":
-                ids = load_benchmark(p["gpn_msa_data_dir"], "omim", "chr")[0].select("id")
-                variant_file = f"{tmp}/omim.parquet"
-                (
-                    pl.scan_parquet(p["gpn_star_anno"])
-                    .filter(pl.col("region").is_not_null())  # per-gene benchmarks: intergenic rows are of no use
-                    .join(ids.lazy(), on="id", how="semi")
-                    .sink_parquet(variant_file)
-                )
-            elif s == "traitgym":
-                variant_file = f"{tmp}/traitgym.parquet"
-                _traitgym_rows(cfg).filter(pl.col("region").is_not_null()).sink_parquet(variant_file)
             elif s in ("cosmic", "gnomad_common"):
                 variant_file = f"{tmp}/{s}.parquet"
                 (_cosmic_rows(cfg) if s == "cosmic" else _gnomad_common_rows(cfg)).sink_parquet(variant_file)
@@ -425,8 +374,18 @@ def per_gene_auroc(long, min_pos, min_neg):
 
 
 def _strata(strata):
-    """{name: filter expression} from a list of STRATA names or such a dict (custom filters)."""
-    return dict(strata) if isinstance(strata, dict) else {st: STRATA[st] for st in strata}
+    """{name: filter expression} from a list of STRATA names or such a dict (custom filters). A
+    custom filter is applied within the coding rows."""
+    if isinstance(strata, dict):
+        return {st: CODING & flt for st, flt in strata.items()}
+    return {st: STRATA[st] for st in strata}
+
+
+def with_stratum_cols(frame):
+    """`frame` (a DataFrame or LazyFrame) with the STRATUM_COLS it lacks as 0, so that CODING
+    and the strata can be evaluated on it (an SNV table has no indel consequences)."""
+    names = frame.collect_schema().names()
+    return frame.with_columns(pl.lit(0, dtype=pl.Int8).alias(c) for c in STRATUM_COLS if c not in names)
 
 
 def _auroc_by_stratum(df, tools, dirs, strata, min_pos, min_neg):
@@ -638,7 +597,7 @@ def ukbbgym_benchmark(cfg, models, genebass_scores, strata=DEFAULT_STRATA, anno_
     (default: the shared scores of each stratum, `benchmark_anno_config`) and `master` (default:
     paths.genebass_master) override the scores compared and the table they come from."""
     s, given = cfg["ukbbgym"], anno_cfg
-    lf = (
+    lf = with_stratum_cols(
         pl.scan_parquet(master or cfg["paths"]["genebass_master"])
         .join(genebass_scores.lazy(), on=["id", "region"], how="left")
         .filter(SNP if s["only_snps"] else pl.lit(True))
@@ -812,11 +771,10 @@ def ukbbgym_variance_missing_values(cfg, models, genebass_scores, stratum="codin
     if the table has no such column), of distinct values, the range, and the most frequent value
     with its share (a share near 1 = filled with a constant)."""
     s = cfg["ukbbgym_variance"]
-    lf = (
+    lf = with_stratum_cols(
         pl.scan_parquet(cfg["paths"]["genebass_master"])
         .join(genebass_scores.lazy(), on=["id", "region"], how="left")
-        .filter(SNP if s["only_snps"] else pl.lit(True), STRATA[stratum], pl.col("AC") == 1)
-    )
+    ).filter(SNP if s["only_snps"] else pl.lit(True), STRATA[stratum], pl.col("AC") == 1)
     names = lf.collect_schema().names()
     anno_cfg = benchmark_anno_config(cfg, models, "ukbbgym_variance", stratum)
     tools = sorted(a for a in anno_cfg["annotation"] if a in names)
@@ -873,7 +831,7 @@ def ukbbgym_variance_benchmark(
     if missing not in ("drop", "penalize"):
         raise ValueError(f"missing must be 'drop' or 'penalize', not {missing!r}")
     s = cfg["ukbbgym_variance"]
-    lf = (
+    lf = with_stratum_cols(
         pl.scan_parquet(cfg["paths"]["genebass_master"])
         .join(genebass_scores.lazy(), on=["id", "region"], how="left")
         .filter(SNP if s["only_snps"] else pl.lit(True))
@@ -979,7 +937,7 @@ def proteingym_benchmark(cfg, models, proteingym_scores, strata=DEFAULT_STRATA):
     (`filter_covered`)."""
     s = cfg["proteingym"]
     # the scores were computed on `chr`-prefixed ids (see score_all)
-    pg = (
+    pg = with_stratum_cols(
         pl.read_parquet(cfg["paths"]["proteingym"])
         .with_columns(id_chr=pl.concat_str(pl.lit("chr"), pl.col("id")))
         .join(proteingym_scores.rename({"id": "id_chr"}), on=["id_chr", "region"], how="left")
@@ -1006,9 +964,10 @@ def _tools_in(path, scores_config, models):
     return [a for a in all_scores["annotation"] if a in names and a not in models]
 
 
-def _stratum_cols(tools):
-    """STRATUM_COLS not already among the scores (loftee_hc is both)."""
-    return [c for c in STRATUM_COLS if c not in tools]
+def _stratum_cols(tools, names):
+    """STRATUM_COLS not already among the scores (loftee_hc is both), as expressions on a table
+    with columns `names`: a column it lacks is 0."""
+    return [pl.col(c) if c in names else pl.lit(0, dtype=pl.Int8).alias(c) for c in STRATUM_COLS if c not in tools]
 
 
 def load_clinvar(cfg, models, clinvar_scores):
@@ -1018,39 +977,18 @@ def load_clinvar(cfg, models, clinvar_scores):
     s, path = cfg["clinvar"], cfg["paths"]["clinvar"]
     tools = _tools_in(path, cfg["scores_config"], models)
     sig = pl.col("clinical_significance").fill_null("")
+    names = pl.scan_parquet(path).collect_schema().names()
     df = (
         pl.scan_parquet(path)
         .filter(SNP if s["only_snps"] else pl.lit(True))
         .with_columns(label=sig.str.contains_any(s["patho_labels"]), benign=sig.str.contains_any(s["benign_labels"]))
         .filter(pl.col("label") | pl.col("benign"))
-        .select("id", "region", "label", *_stratum_cols(tools), *PLDDT_COLS,
+        .select("id", "region", "label", *_stratum_cols(tools, names), *PLDDT_COLS,
                 *[pl.col(a).cast(pl.Float64) for a in tools])
         .join(clinvar_scores.lazy(), on=["id", "region"], how="left")
         .collect()
     )
     assert df.select(pl.col(list(models)).null_count()).sum_horizontal().item() == 0, "ClinVar variants without a PERLoF score"
-    return df
-
-
-def load_omim(cfg, models, omim_scores):
-    """The songlab/omim variants (label True: OMIM pathogenic, False: gnomAD common) with
-    their (id, region) rows in the annotation of the songlab sets (only rows in a gene): STRATUM_COLS, every
-    configs/benchmarks.yaml score in the annotation and the PERLoF scores."""
-    path = cfg["paths"]["gpn_star_anno"]
-    tools = _tools_in(path, cfg["scores_config"], models)
-    bench = load_benchmark(cfg["paths"]["gpn_msa_data_dir"], "omim", "chr")[0].select("id", "label")
-    df = (
-        pl.scan_parquet(path)
-        .filter(pl.col("region").is_not_null())
-        .select("id", "region", *_stratum_cols(tools), *[pl.col(a).cast(pl.Float64) for a in tools])
-        .join(bench.lazy(), on="id", how="inner")
-        .join(omim_scores.lazy(), on=["id", "region"], how="left")
-        .collect()
-    )
-    n_pos = bench["label"].sum()
-    print(f"OMIM: {df.filter('label')['id'].n_unique()} of {n_pos} pathogenic and "
-          f"{df.filter(~pl.col('label'))['id'].n_unique()} of {bench.height - n_pos} common variants are in a gene")
-    assert df.select(pl.col(list(models)).null_count()).sum_horizontal().item() == 0, "OMIM variants without a PERLoF score"
     return df
 
 
@@ -1069,8 +1007,9 @@ def load_gnomad_common(cfg, models, gnomad_scores):
 
 def _load_rows(cfg, models, rows, path, scores, label, name):
     tools = _tools_in(path, cfg["scores_config"], models)
+    names = rows.collect_schema().names()
     df = (
-        rows.select("id", "region", *_stratum_cols(tools), *[pl.col(a).cast(pl.Float64) for a in tools])
+        rows.select("id", "region", *_stratum_cols(tools, names), *[pl.col(a).cast(pl.Float64) for a in tools])
         .with_columns(label=pl.lit(label))
         .join(scores.lazy(), on=["id", "region"], how="left")
         .collect()
@@ -1162,18 +1101,6 @@ def clinvar_benchmark(cfg, models, clinvar, strata=DEFAULT_STRATA):
     return _auroc_benchmark(cfg, models, "clinvar", "clinvar", clinvar, strata)
 
 
-def omim_vs_clinvar_benign_benchmark(cfg, models, omim, clinvar, strata=DEFAULT_STRATA):
-    """{stratum: per (gene, score) auROC of OMIM pathogenic vs. ClinVar B/LB (`value`)}, on
-    the scores both tables have. ClinVar B/LB variants that are OMIM pathogenic are dropped."""
-    df = _pos_vs_neg(omim.filter("label"), clinvar.filter(~pl.col("label")))
-    return _auroc_benchmark(cfg, models, "omim_vs_clinvar_benign", "omim", df, strata)
-
-
-def omim_vs_gnomad_benchmark(cfg, models, omim, strata=DEFAULT_STRATA):
-    """{stratum: per (gene, score) auROC of OMIM pathogenic vs. gnomAD common (`value`)}."""
-    return _auroc_benchmark(cfg, models, "omim_vs_gnomad", "omim", omim, strata)
-
-
 def cosmic_vs_clinvar_benign_benchmark(cfg, models, cosmic, clinvar, strata=DEFAULT_STRATA):
     """{stratum: per (gene, score) auROC of frequent COSMIC variants vs. ClinVar B/LB
     (`value`)}, on the scores both tables have."""
@@ -1186,41 +1113,6 @@ def cosmic_vs_gnomad_benchmark(cfg, models, cosmic, gnomad_common, strata=DEFAUL
     (`value`)}, on the scores both tables have."""
     df = _pos_vs_neg(cosmic, gnomad_common)
     return _auroc_benchmark(cfg, models, "cosmic_vs_gnomad", "cosmic", df, strata)
-
-
-def load_traitgym(cfg, models, traitgym_scores):
-    """{benchmark: one row per TraitGym variant (id, label, scores, PERLoF versions)}.
-    Each score is oriented (higher = more deleterious) and takes its most deleterious
-    value over the variant's genes. A variant in no gene has no PERLoF score (null)."""
-    anno_cfg = benchmark_anno_config(cfg, models, "traitgym")
-    dirs = directions(anno_cfg)
-    tools = [a for a in anno_cfg["annotation"] if a not in models]
-    rows = _traitgym_rows(cfg).select("id", *tools).collect()
-    per_variant = collapse_regions(rows, tools, dirs).join(
-        collapse_regions(traitgym_scores, list(models), dirs), on="id", how="left"
-    )
-    return {name: t.join(per_variant, on="id", how="left") for name, t in _traitgym_tables(cfg).items()}
-
-
-def traitgym_benchmark(cfg, models, traitgym):
-    """{benchmark: per score the AUPRC over all variants (`mean`) with a 95% CI from
-    class-stratified bootstrap resamples (`ci_low`, `ci_high`), best first}, as in GPN-Star
-    Fig. 2e, 2g. A score without a value for a variant gets its least deleterious value
-    (penalized), so every score is rated on all variants."""
-    anno_cfg = benchmark_anno_config(cfg, models, "traitgym")
-    info = anno_cfg.select("annotation", "label", "color")
-    out = {}
-    for name, df in traitgym.items():
-        scores = [a for a in anno_cfg["annotation"] if a in df.columns]
-        res = evaluate(df, scores, "AUPRC", mode="penalized", n_boot=cfg["traitgym"]["n_boot"])
-        out[name] = (
-            res.select(pl.col("score").alias("annotation"), pl.col("value").alias("mean"), "ci_low", "ci_high", "n_pos", "n_neg")
-            .join(info, on="annotation", how="left")
-            .sort("mean", descending=True)
-        )
-        print(f"{name}: {res['n_pos'][0]} vs. {res['n_neg'][0]} variants, {out[name].height} scores; "
-              f"without a PERLoF score: {df.select(pl.col(list(models)[0]).is_null().mean()).item():.1%}")
-    return out
 
 
 # ── Plots ─────────────────────────────────────────────────────────────────
@@ -1425,7 +1317,7 @@ def figures(cfg, results, name, strata=DEFAULT_STRATA, kind="barplot"):
 
 
 # the multi-panel figure (`grid_figure`): rows of benchmarks, lettered a, b, ...
-GRID = [["clinvar", "proteingym", "pg_vs_clinvar"], ["omim_vs_gnomad", "cosmic_vs_gnomad"]]
+GRID = [["clinvar", "proteingym", "pg_vs_clinvar"], ["cosmic_vs_clinvar_benign", "cosmic_vs_gnomad"]]
 
 
 def grid_figure(cfg, results, stratum="coding", kind="barplot", grid=GRID, figure_size=(20, 12)):
@@ -1508,19 +1400,6 @@ def variance_explained_pointplot(res, title="", show_detectable=False):
             f"detectable: {res['V_detect'][0]:.3f} [{res['V_detect_low'][0]:.3f}, {res['V_detect_high'][0]:.3f}], "
             f"{res['n_units'][0]} gene-trait pairs")
     return point_ci_plot(summary, xlab, title, ref=0)
-
-
-def traitgym_plot(summary, name, kind="barplot"):
-    """AUPRC with bootstrap CI per score of one TraitGym benchmark (`traitgym_benchmark`),
-    as "barplot" or "pointplot" (there is no per-unit distribution for a box plot)."""
-    if kind not in ("barplot", "pointplot"):
-        raise ValueError(f"{name}: kind must be 'barplot' or 'pointplot', not {kind!r}")
-    n_pos, n_neg = summary["n_pos"][0], summary["n_neg"][0]
-    xlab = f"AUPRC (95% bootstrap CI)\n({n_pos} vs. {n_neg} variants)"
-    title = TITLES[name].replace(": ", "\n", 1)
-    if kind == "pointplot":
-        return point_ci_plot(summary, xlab, title, ref=n_pos / (n_pos + n_neg))  # ref: a random score
-    return bar_ci_plot(summary, xlab, title)
 
 
 def plddt_scatter_plot(summary, threshold=70, title="", metric="Mean Spearman ρ", inside="≥", outside="<"):
@@ -1629,7 +1508,6 @@ def run(cfg, models=None, rerun=True, benchmarks=BENCHMARKS, strata=DEFAULT_STRA
     print(routing_table(models, sets))
 
     clinvar = load_clinvar(cfg, names, scores["clinvar"]) if "clinvar" in scores else None
-    omim = load_omim(cfg, names, scores["omim"]) if "omim" in scores else None
     cosmic = load_cosmic(cfg, names, scores["cosmic"]) if "cosmic" in scores else None
     gnomad_common = load_gnomad_common(cfg, names, scores["gnomad_common"]) if "gnomad_common" in scores else None
     compute = {
@@ -1637,8 +1515,6 @@ def run(cfg, models=None, rerun=True, benchmarks=BENCHMARKS, strata=DEFAULT_STRA
         # scatter x axis: ProteinGym coding (all of it), whatever the strata
         "proteingym": lambda: proteingym_benchmark(cfg, names, scores.get("proteingym"), {**strata, "coding": STRATA["coding"]}),
         "clinvar": lambda: clinvar_benchmark(cfg, names, clinvar, strata),
-        "omim_vs_clinvar_benign": lambda: omim_vs_clinvar_benign_benchmark(cfg, names, omim, clinvar, strata),
-        "omim_vs_gnomad": lambda: omim_vs_gnomad_benchmark(cfg, names, omim, strata),
         "cosmic_vs_clinvar_benign": lambda: cosmic_vs_clinvar_benign_benchmark(cfg, names, cosmic, clinvar, strata),
         "cosmic_vs_gnomad": lambda: cosmic_vs_gnomad_benchmark(cfg, names, cosmic, gnomad_common, strata),
     }
@@ -1674,7 +1550,7 @@ def main():
     parser.add_argument("--benchmarks", nargs="+", default=BENCHMARKS, choices=BENCHMARKS)
     parser.add_argument("--strata", nargs="+", default=list(DEFAULT_STRATA), choices=list(STRATA))
     parser.add_argument("--kind", default="barplot", choices=PLOT_KINDS,
-                        help="bar, box or point plots for ProteinGym, ClinVar, OMIM and COSMIC")
+                        help="bar, box or point plots for ProteinGym, ClinVar and COSMIC")
     args = parser.parse_args()
     models = dict(m.split("=", 1) for m in args.models) if args.models else None
     run(load_config(args.config), models, args.rerun or not args.no_rerun, args.benchmarks, args.strata, args.out_dir, args.kind)

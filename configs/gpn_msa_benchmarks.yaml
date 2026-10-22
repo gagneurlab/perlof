@@ -41,14 +41,12 @@ downloads:
   # DepMap Public 23Q4 (doi:10.25452/figshare.plus.24667905.v2)
   CRISPRGeneDependency.csv: https://ndownloader.figshare.com/files/43346574
   gnomad.v2.1.1.lof_metrics.by_gene.txt.bgz: https://storage.googleapis.com/gcp-public-data--gnomad/release/2.1.1/constraint/gnomad.v2.1.1.lof_metrics.by_gene.txt.bgz
-  # Hugging Face dataset repos, downloaded whole into <data_dir>/<name>/
+  # Hugging Face dataset repos, downloaded whole into <data_dir>/<name>/ (the coding benchmarks only:
+  # the non-coding sets songlab/omim, omim_traitgym and ukb_finemapped_nc_traitgym are not benchmarked)
   hf_datasets:
     - songlab/clinvar
     - songlab/clinvar_vs_benign
     - songlab/cosmic
-    - songlab/omim
-    - songlab/omim_traitgym
     - songlab/ukb_finemapped_coding
-    - songlab/ukb_finemapped_nc_traitgym
     - songlab/gnomad_balanced
     - songlab/gpn-msa-hg38-gene-essentiality-scores

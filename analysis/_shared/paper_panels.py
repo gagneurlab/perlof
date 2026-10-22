@@ -301,7 +301,7 @@ LABEL_SPREAD = {"only_move": {"text": "y", "static": "y", "explode": "y", "pull"
                 "arrowprops": {"arrowstyle": "-", "color": "#B3B3B3", "lw": 0.3}}
 
 
-def panel_2a(benchmark_means, xlab="ClinVar coding (pLoF, missense, synonymous),\nmean per-gene AUROC",
+def panel_2a(benchmark_means, xlab="ClinVar coding,\nmean per-gene AUROC",
              figure_size=mm(SINGLE_COLUMN_MM, 75)):
     """One point per score: ClinVar coding mean per-gene AUROC (x) vs. ProteinGym mean Spearman ρ
     (y) with both CIs, from `benchmark_means` (annotation, label, color, missense_only,

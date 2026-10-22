@@ -243,6 +243,10 @@ ANNOTATION_EQUIVALENTS = {
     "PhyloP-V100": "verphylop",
 }
 
+# the non-coding sets of BENCHMARKS (GPN-MSA 2f; GPN-Star 2e, 2g, 2h): not benchmarked in this repo,
+# whose PERLoF scores mean nothing outside the coding variants
+NON_CODING_BENCHMARKS = ("omim", "omim_traitgym", "ukb_finemapped_nc")
+
 # Fig. 2 values, for checking the pipeline on the songlab baseline scores. Panel g is
 # not here: the paper's 103.7 is on all of gnomAD, `gnomad_balanced` is the ablation
 # set of Extended Data Table 1 (GPN-MSA: 41.4 mean / 43.1 max over three seeds).

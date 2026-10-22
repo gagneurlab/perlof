@@ -6,7 +6,7 @@ commands in `scripts/`, and the data-preparation pipelines in `utils/`.
 | folder | what |
 |---|---|
 | `_shared/` | modules the notebooks import: paper style and saving, calibration estimator, benchmark suite |
-| `benchmarks/` | PERLoF and DeepRVAT against other scores: UKBBGym, ProteinGym, ClinVar, OMIM, COSMIC, TraitGym, GPN-MSA sets |
+| `benchmarks/` | PERLoF and DeepRVAT against other scores: UKBBGym, ProteinGym, ClinVar, COSMIC, the coding GPN-MSA sets |
 | `calibration/` | is PERLoF the fraction of the gene's pLoF effect? Quantitative traits, Genebass disease, BRCA1/2 |
 | `gene_constraint/` | do the scores depend on the gene's constraint (s_het)? |
 | `rare_disease/` | Solve-RD: ranking the causal gene of rare-disease probands |
@@ -22,6 +22,10 @@ Local only (in `.gitignore`, not tracked): `model_search/`, `training_sweeps/`,
 
 ## Conventions
 
+* **Coding variants only.** PERLoF is trained on coding variants and reads every variant as one, so its
+  scores of other variants mean nothing. Every analysis works on the coding (variant, gene) rows: a coding
+  consequence or a LOFTEE call (`perlof.release.CODING_COLUMNS`, `perlof.release.is_coding`). There are no
+  non-coding benchmarks.
 * Run every notebook from its own folder: paths are relative to it, and the notebooks put
   `_shared/` on `sys.path` themselves.
 * `*_data.ipynb` runs on the cluster (it reads `${PERLOF_DATA}/project`) and writes small tables;

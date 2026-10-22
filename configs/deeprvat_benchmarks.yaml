@@ -57,7 +57,7 @@ paths:
   # noise of the variance-explained benchmark
   genebass_unassociated: ${PERLOF_DATA}/project/ukbbgym/data/genebass_unassociated.parquet
   clinvar: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/clinvar_annotated.parquet
-  # songlab Hugging Face sets (analysis/benchmarks/gpn_msa/download.py); OMIM = songlab/omim
+  # songlab Hugging Face sets (analysis/benchmarks/gpn_msa/download.py)
   gpn_msa_data_dir: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/gpn_msa
   # annotation of the union of the songlab sets (analysis/benchmarks/gpn_msa/prepare_variants.py)
   gpn_star_anno: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/benchmark_vars_gpn_star/vep_annotations_processed_cadd_fill_na.parquet
@@ -70,11 +70,8 @@ paths:
 # scores. A section's own selected_categories narrows this for that benchmark.
 selected_categories: [deeprvat, plof, missense, genetic_diversity, conservation, splicing, expression]
 
-# Scores compared on a stratum, whatever the benchmark (replaces the benchmark's
-# selected_categories). Non-coding variants: only the splicing scores, the GPN scores, AVI,
-# CADD and AbExp; no missense and pLoF scores.
-stratum_categories:
-  non_coding: &non_coding [deeprvat, splicing, conservation, genetic_diversity, expression]
+# Every benchmark is on coding variants only (benchmarks.py: CODING), the variants PERLoF is
+# trained on and scores meaningfully.
 
 ci_width: 1.96      # CIs: mean over units +- ci_width x s.e.m.
 min_units: 5        # a (benchmark, stratum) with fewer units (genes, gene-trait pairs, assays) is skipped
@@ -103,10 +100,6 @@ clinvar:
   min_pos: 5
   min_neg: 5
 
-omim:
-  min_pos: 5
-  min_neg: 5
-
 cosmic:
   only_snps: true     # the negatives (ClinVar B/LB, gnomAD common) are SNVs only
   min_pos: 5
@@ -121,12 +114,6 @@ ukbbgym_plddt:
   constant_score_as_zero: true  # a score constant on one side of a pair (its NA fill value) gets rho 0 there, as in proteingym
   plddt_threshold: 70  # structured: AlphaFold pLDDT >= this (the master table's `plddt`)
   min_variants: 50     # (gene, trait, score) need more variants than this on each side
-
-# TraitGym (songlab/omim_traitgym, songlab/ukb_finemapped_nc_traitgym in gpn_msa_data_dir):
-# AUPRC over all variants per score, as in GPN-Star Fig. 2e, 2g
-traitgym:
-  selected_categories: *non_coding   # non-coding sets
-  n_boot: 1000   # class-stratified bootstrap resamples for the 95% CI
 
 # UKBBGym variance explained (ukbbgym noise_ceiling_one_region.ipynb): detectable variance of
 # the singleton (AC = 1) carrier mean phenotypes and the part each score captures

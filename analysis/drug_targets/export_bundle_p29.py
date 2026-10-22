@@ -78,7 +78,7 @@ def progress(message):
 
 
 def collect_big(lf):
-    """`lf` collected with the streaming engine: the coding scores have ~460M rows (all exonic SNVs),
+    """`lf` collected with the streaming engine: the coding scores have ~104M rows (all coding SNVs),
     too many to hold in memory at once."""
     try:
         return lf.collect(engine="streaming")
@@ -91,7 +91,7 @@ def collect_big(lf):
 
 def coding_annotation(path):
     """The coding rows of `path`: a coding_subset.py output as it is, or a full processed
-    annotation (e.g. of all exonic SNVs) with `cls` computed and filtered as coding_subset.py does."""
+    annotation (e.g. of all exonic SNVs) reduced to its coding rows with `cls`, as coding_subset.py does."""
     lf = pl.scan_parquet(path)
     present = set(lf.collect_schema().names())
     if "cls" in present:
@@ -99,9 +99,7 @@ def coding_annotation(path):
     sys.path.insert(0, str(REPO / "utils" / "precompute_coding_SNVs"))
     import coding_subset  # noqa: E402
 
-    return lf.with_columns(coding_subset.consequence_class(present).alias("cls")).filter(
-        pl.col("cls").is_in(coding_subset.CLASSES)
-    )
+    return coding_subset.coding_rows(lf)
 
 
 def coding_snvs(args):
@@ -443,7 +441,7 @@ def main():
         f"- date: {datetime.datetime.now().isoformat(timespec='seconds')}, host: {socket.getfqdn()}",
         f"- repo commit: {commit}",
         f"- model: `{MODEL}` ({EXP_DIR}); score column `{SCORE_COL}`; `scored_by` fold<k> = held out, full = not a training gene",
-        "- `cls`: the classes of coding_subset.py (LOFTEE HC, LOFTEE LC, missense / inframe, synonymous)",
+        "- `cls`: the classes of coding_subset.py (LOFTEE HC, LOFTEE LC, PTV not LOFTEE, missense / inframe, splice region, synonymous, other coding)",
         "- `in_anchor_half`: `id.hash(seed=0) % 2 == 0`, computed on the remote",
         "- summary-level only: no individual ID columns", "",
     ]

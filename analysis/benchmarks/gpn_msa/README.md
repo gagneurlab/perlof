@@ -12,16 +12,17 @@ the scores in `configs/benchmarks.yaml`. Paths are set in
 | GPN-MSA 2d, GPN-Star 2a | ClinVar pathogenic vs. benign (missense) | AUROC, AUPRC |
 | GPN-MSA 2e, GPN-Star 2b | COSMIC frequent vs. gnomAD common (missense) | AUPRC |
 | GPN-Star 2c | UKB GWAS fine-mapped PIP > 0.9 vs. < 0.01 (missense) | AUPRC |
-| GPN-MSA 2f | OMIM pathogenic vs. gnomAD common (regulatory), + per category | AUPRC |
-| GPN-Star 2e, 2h | OMIM pathogenic vs. matched gnomAD common (non-coding), + promoter | AUPRC |
-| GPN-Star 2g, 2h | UKB GWAS fine-mapped vs. matched non-causal (non-coding), + promoter | AUPRC |
 | GPN-MSA 2g, GPN-Star 4b,c | gnomAD singletons vs. common, balanced per consequence, + per consequence | odds ratio at 30 false discoveries |
 | GPN-MSA 2b, GPN-Star 4a | mean MAF per score-quantile bin (gnomAD variants) | |
 | GPN-MSA 2h | DepMap essential vs. non-essential genes | gene-level AUPRC |
 
 AUROC and AUPRC get 95% CIs from class-stratified bootstrap resamples (`N_BOOT`), as in
-GPN-Star; not for the two sets with millions of variants (GPN-MSA OMIM, gnomAD). The
-promoter subsets of GPN-Star 2h are the variants within 500 bp of a TSS.
+GPN-Star; not for the set with millions of variants (gnomAD).
+
+Coding variants only: PERLoF is trained on coding variants and its scores of other variants mean
+nothing, so every benchmark keeps the variants coding in some gene (`perlof.release.CODING_COLUMNS`),
+and the papers' non-coding benchmarks (GPN-MSA 2f, OMIM regulatory; GPN-Star 2e, 2g, 2h, OMIM and
+GWAS non-coding and their promoter subsets) are left out.
 
 Not implemented: GPN-MSA 2a (an illustration), GPN-Star 2d (ProteinGym, see
 `analysis/benchmarks/proteingym_correlations.ipynb`), 2f (HGMD, not public), 2j (DeepRVAT with
@@ -67,13 +68,10 @@ python depmap_variants.py             # -> depmap.annotation_dir, then the annot
 The precomputed baseline scores (CADD, phyloP, ESM-1b, …) that come with the benchmark
 files on Hugging Face reproduce the papers; the plots label them "(precomputed)":
 
-- **GPN-MSA 2c, 2e, 2f, and the OMIM categories in its Ext. Data Fig. 2:** exact to three decimals, with the same n.
+- **GPN-MSA 2c, 2e:** exact to three decimals, with the same n.
 - **GPN-MSA 2d:** matches, except GPN-MSA (0.882 vs. 0.907). The newer `clinvar_vs_benign` predictions for GPN-MSA are not the paper's run.
 - **gnomAD balanced:** GPN-MSA gets 44.3, vs. GPN-MSA Ext. Data Table 1's 41.4 mean / 43.1 max over three seeds.
-- **GPN-Star 2e (OMIM non-coding):** exactly 286 vs. 2,529 variants as in its Ext. Data Fig. 1, GPN-Star (M) first with 0.76.
-- **GPN-Star 2g (GWAS non-coding):** 1,113 vs. 10,030 (paper 10,036), GPN-Star (M) first with 0.26.
 - **GPN-Star 2c (GWAS coding):** GPN-Star (M) first with 0.31. There are 222 vs. 1,889 variants instead of 215 vs. 1,793, because the paper also required PrimateAI-3D and ESM-2 scores, which are not in these files.
-- **GPN-Star 2h:** the TSS ± 500 bp rule gives the paper's positive counts (OMIM 225, GWAS 121 vs. 119) and slightly more negatives.
 - **DepMap:** the precomputed GPN-MSA gene score gets AUPRC 0.506 and pLI 0.296, vs. the paper's 0.518 / 0.316. The gene set is slightly larger (524 vs. 3,146 genes instead of 508 vs. 2,815) because the paper also dropped genes that any of its methods lacked scores for.
 
 The notebook's first section re-runs these checks.
