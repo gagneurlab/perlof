@@ -188,3 +188,113 @@ def test_apply_ensemble_is_the_members_mean(experiments, tmp_path):
     got = total.join(mean, on=["id", "region"], suffix="_m")
     np.testing.assert_allclose(got["score"], (got["score_m"] + got["other"]) / 2, rtol=1e-6)
     assert (got["model"] == got["model_m"]).all()
+
+
+# --- the portable bundle (perlof.release) --------------------------------------------------
+@pytest.fixture(scope="module")
+def bundle(experiments):
+    from perlof.release import export
+
+    return export(experiments.members, experiments.root / "bundle", experiments.table)
+
+
+def test_bundle_scores_as_the_ensemble(experiments, bundle, tmp_path):
+    from perlof.release import load_bundle, score
+
+    path, _ = _new_variants(experiments.table, tmp_path)
+    out = tmp_path / "ensemble" / "scores.parquet"
+    out.parent.mkdir()
+    ensemble = crossfit.apply_ensemble(experiments.members, "crossfit", path, out)
+    scores = score(load_bundle(bundle), path)
+    # in the input's order, with the columns of --apply
+    assert scores.columns == ensemble.columns
+    assert scores.select("id", "region").equals(pl.read_parquet(path).select("id", "region"))
+    got = scores.join(ensemble, on=["id", "region"], suffix="_e")
+    assert got.height == scores.height
+    np.testing.assert_allclose(got["score"], got["score_e"], rtol=1e-6, atol=1e-7)
+    for c in ["model", "is_training_row", "in_training_gene", "id_in_training_data"]:
+        assert (got[c] == got[f"{c}_e"]).all(), c
+    # full_only: the full models' mean for every variant
+    full = score(load_bundle(bundle), path, full_only=True)
+    assert (full["model"] == "full").all()
+    novel = full.filter(pl.col("id") == 999_998)["score"].item()
+    assert novel == pytest.approx(scores.filter(pl.col("id") == 999_998)["score"].item())
+
+
+def test_bundle_is_self_contained(bundle):
+    """Plain-typed checkpoints (weights_only), no units' anchors, checksums in the manifest."""
+    import torch
+    import yaml
+
+    manifest = yaml.safe_load(open(bundle / "manifest.yaml"))
+    assert manifest["annotations"] == ANNOTATIONS and manifest["models"] == crossfit.model_names(N_FOLDS)
+    assert len(manifest["seeds"]) == 2 and set(manifest["files"]) >= {"routing.parquet", "seed0/full.ckpt"}
+    ckpt = torch.load(bundle / "seed1" / "fold2.ckpt", weights_only=True)
+    assert ckpt["hyper_parameters"]["n_genes"] == 0 and ckpt["state_dict"]["beta1"].numel() == 0
+    assert sorted(pl.read_parquet(bundle / "routing.parquet").columns) == ["fold", "id", "region"]
+
+
+def test_bundle_refuses_a_changed_file(bundle, tmp_path):
+    import shutil
+
+    from perlof.release import export, load_bundle
+
+    copy_ = tmp_path / "bundle"
+    shutil.copytree(bundle, copy_)
+    with open(copy_ / "seed0" / "full.ckpt", "ab") as f:
+        f.write(b"\0")
+    with pytest.raises(ValueError, match="seed0/full.ckpt"):
+        load_bundle(copy_)
+    with pytest.raises(FileExistsError):
+        export([], copy_, bundle / "routing.parquet")
+
+
+def test_predict_cli(experiments, bundle, tmp_path):
+    from perlof.release import main
+
+    path, _ = _new_variants(experiments.table, tmp_path)
+    tsv = tmp_path / "variants.tsv"
+    pl.read_parquet(path).write_csv(tsv, separator="\t")
+    main(["--model", str(bundle), "--annotations", str(tsv), "--output", str(tmp_path / "out.tsv")])
+    main(["--model", str(bundle), "--annotations", str(path), "--output", str(tmp_path / "out.parquet")])
+    a, b = pl.read_csv(tmp_path / "out.tsv", separator="\t"), pl.read_parquet(tmp_path / "out.parquet")
+    assert a.height == b.height == 6
+    np.testing.assert_allclose(a["score"], b["score"], rtol=1e-6)
+    # a missing annotation column is an error that names it
+    pl.read_parquet(path).drop("cadd_raw").write_parquet(tmp_path / "bad.parquet")
+    with pytest.raises(ValueError, match="cadd_raw"):
+        main(["--model", str(bundle), "--annotations", str(tmp_path / "bad.parquet"), "--output", str(tmp_path / "x.parquet")])
+
+
+def test_missing_scores_as_nulls(experiments, bundle, tmp_path):
+    """A missing score given as null (without its _is_na flag) scores as the pipeline's fill + flag."""
+    import yaml
+
+    from perlof.release import load_bundle, score
+
+    manifest = yaml.safe_load(open(bundle / "manifest.yaml"))
+    assert manifest["missing_values"]["gpn_score_is_na"] == {"columns": ["gpn_score"], "fill": [pytest.approx(-1.41)]}
+    path, _ = _new_variants(experiments.table, tmp_path)
+    filled = pl.read_parquet(path).with_columns(
+        gpn_score=pl.when(pl.col("gpn_score_is_na") == 1).then(pl.lit(-1.41, dtype=pl.Float32).cast(pl.Float64)).otherwise("gpn_score")
+    )
+    nulls = filled.with_columns(gpn_score=pl.when(pl.col("gpn_score_is_na") == 1).then(None).otherwise("gpn_score")).drop("gpn_score_is_na")
+    assert nulls["gpn_score"].null_count() > 0
+    b = load_bundle(bundle)
+    np.testing.assert_array_equal(score(b, nulls)["score"], score(b, filled)["score"])
+
+
+def test_non_coding_rows(experiments, bundle, tmp_path, caplog):
+    """Rows without a coding consequence or LOFTEE call are scored with a warning, or dropped."""
+    from perlof.release import CODING_COLUMNS, load_bundle, score
+
+    path, _ = _new_variants(experiments.table, tmp_path)
+    flags = [c for c in CODING_COLUMNS if c in ANNOTATIONS]
+    d = pl.read_parquet(path)
+    d = d.with_columns(pl.when(pl.col("id") == 999_998).then(0.0).otherwise(pl.col(c)).alias(c) for c in flags)
+    b = load_bundle(bundle)
+    with caplog.at_level("WARNING"):
+        all_rows = score(b, d)
+    assert all_rows.height == d.height and "1 rows are not coding" in caplog.text
+    coding = score(b, d, coding_only=True)
+    assert coding.height == d.height - 1 and 999_998 not in coding["id"]

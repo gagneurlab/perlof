@@ -26,6 +26,8 @@ ANNOTATIONS = [
     "loftee_hc",
 ]
 MONO = ["am_pathogenicity", "cadd_raw", "gpn_score"]
+# the annotation pipeline's fill values of the flagged scores
+FILL_VALUES = {"am_pathogenicity": 0.0, "gpn_score": -1.41}
 SCORE_SIGNS = {"am_pathogenicity": 1.0, "cadd_raw": -1.0, "gpn_score": 1.0}
 N_FOLDS = 3
 
@@ -69,13 +71,16 @@ TRAINING_CONFIG = {
 
 
 def random_annotations(V=300, seed=0):
-    """[V, len(ANNOTATIONS)]: random scores, NA flags set for 30% of the variants, each variant
-    missense, stop_gained (LOFTEE HC) or synonymous."""
+    """[V, len(ANNOTATIONS)]: random scores, NA flags set for 30% of the variants (the score then at
+    its fill value), each variant missense, stop_gained (LOFTEE HC) or synonymous."""
     g = torch.Generator().manual_seed(seed)
     x = 2 * torch.randn(V, len(ANNOTATIONS), generator=g)
     for i, a in enumerate(ANNOTATIONS):
         if a.endswith("_is_na"):
             x[:, i] = (torch.rand(V, generator=g) < 0.3).float()
+            # the annotation pipeline's fill value where the flag is set
+            base = ANNOTATIONS.index(a.removesuffix("_is_na"))
+            x[x[:, i] == 1, base] = FILL_VALUES[ANNOTATIONS[base]]
     kind = torch.randint(3, (V,), generator=g)
     for k, c in enumerate(["consequence_missense_variant", "consequence_stop_gained", "consequence_synonymous_variant"]):
         x[:, ANNOTATIONS.index(c)] = (kind == k).float()

@@ -14,6 +14,7 @@ src/perlof/
   models/                PerlofModel (perlof.py), the shared base class and annotation classes
   sumstats_data.py       the training table, gene splits, batches, annotation scaling
   train.py               training of one model (train_once) and its callbacks
+  release.py             the portable model bundle and scoring with it (CLI: perlof-predict)
   scoring.py             scoring variants with a trained model (CLI: perlof-score)
   vep_benchmarks.py      benchmark metrics used by analysis/
 scripts/                 the training table (build_training_table.py), crossfit training and
@@ -49,9 +50,11 @@ python scripts/build_training_table.py --output training_table.parquet
 python scripts/sumstats_crossfit.py --help
 # an ensemble over seeds
 scripts/sumstats_ensemble.sh EXP_DIR 4
-# score variants with a trained model
-perlof-score --help
+# score new variants with the released model (a bundle directory)
+perlof-predict --model perlof_model --annotations variants.parquet --output scores.parquet
 ```
+
+What a bundle holds, the input columns and the precomputed exonic scores: [scoring.md](scoring.md).
 
 Full example in [docs/training.md](training.md).
 

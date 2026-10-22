@@ -66,16 +66,22 @@ def load_model(checkpoint) -> SumStatModelBase:
     # the hparams hold numpy scalars (standardization factors), which torch>=2.6's
     # weights_only default refuses
     ckpt = torch.load(checkpoint, map_location="cpu", weights_only=False)
+    return model_from_checkpoint(ckpt, checkpoint)
+
+
+def model_from_checkpoint(ckpt: dict, source="checkpoint") -> SumStatModelBase:
+    """The model of a loaded checkpoint ({"hyper_parameters", "state_dict"}), in eval mode;
+    `source` names it in errors."""
     hparams = _current_hparams(ckpt["hyper_parameters"])
     name = hparams.get("model_class", "perlof")
     if name not in MODEL_REGISTRY:
-        raise KeyError(f"{checkpoint}: unknown model_class {name!r}; one of {list(MODEL_REGISTRY)}")
+        raise KeyError(f"{source}: unknown model_class {name!r}; one of {list(MODEL_REGISTRY)}")
     model = MODEL_REGISTRY[name](**hparams)
     state = dict(ckpt["state_dict"])
     # the per-unit bias of earlier versions, always 0
     b_j = state.pop("b_j", None)
     if b_j is not None and b_j.any():
-        raise ValueError(f"{checkpoint}: a non-zero per-unit bias b_j, which PERLoF no longer has")
+        raise ValueError(f"{source}: a non-zero per-unit bias b_j, which PERLoF no longer has")
     model.load_state_dict(state)
     return model.eval()
 
@@ -90,5 +96,6 @@ __all__ = [
     "PerlofModel",
     "SumStatModelBase",
     "load_model",
+    "model_from_checkpoint",
     "score_variants",
 ]

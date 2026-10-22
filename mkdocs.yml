@@ -12,6 +12,7 @@ nav:
   - Method: method.md
   - Data: data.md
   - Training: training.md
+  - Scoring variants: scoring.md
   - API: api.md
 
 markdown_extensions:

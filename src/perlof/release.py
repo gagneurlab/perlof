@@ -1,0 +1,443 @@
+"""The released PERLoF model as a portable bundle, and scoring new variants with it.
+
+    perlof-predict --model perlof_model --annotations variants.parquet --output scores.parquet
+
+A bundle is a directory that needs nothing else: no training data, no config, no paths of the
+cluster it was trained on.
+
+    perlof_model/
+      manifest.yaml          format, the annotation columns in order, seeds, models, checksums
+      routing.parquet        id, region, fold of every training variant
+      seed0/{fold0..fold4,full}.ckpt   ... seed3/
+
+Every checkpoint holds only what scoring needs: the hyperparameters (the annotation list, the
+annotation scaling fitted on its training variants, the score signs and ranges) and the weights,
+all plain types, so it loads with `torch.load(weights_only=True)`. The units' pLoF anchors are left
+out: they enter the training loss, not the score.
+
+Routing (`route`): every variant is scored by a model that has seen neither its gene nor, where
+possible, its variant id. A variant of a training gene by the fold model that held out that gene;
+a variant of another gene whose id is a training variant by a fold model that held out that id;
+everything else by the `full` model, trained on all genes. The score is the mean over the seeds;
+column `model` says which model of each seed scored it. `full_only` scores every variant with the
+full models instead (scores of training variants are then fitted, not held out).
+
+Coding variants only: PERLoF is trained on coding variants (missense, synonymous, pLoF) and reads
+every variant as one, so its scores of UTR, intronic or non-coding-transcript variants mean
+nothing. `CODING_COLUMNS` defines the coding rows; `score` warns about the others and drops them
+with `coding_only`.
+
+`export` writes a bundle from crossfit experiments (scripts/export_release.py);
+`scripts/sumstats_crossfit.py --apply` routes with the same `route`.
+"""
+
+import argparse
+import datetime
+import hashlib
+import logging
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import polars as pl
+import torch
+import yaml
+
+from perlof.models import _current_hparams, load_model, model_from_checkpoint, score_variants
+from perlof.sumstats_data import smart_standardize
+
+logger = logging.getLogger(__name__)
+
+FORMAT = "perlof-model/1"
+FULL = "full"
+KEY = ["id", "region"]
+# the output columns, as those of `sumstats_crossfit.py --apply`
+OUTPUT_COLUMNS = ["id", "region", "score", "model", "is_training_row", "in_training_gene", "id_in_training_data"]
+CHUNK_SIZE = 1_000_000
+# a row (variant x gene) is coding if one of these is set: a consequence in the coding sequence of
+# the annotated transcript, or a LOFTEE call (which includes the essential splice sites)
+CODING_COLUMNS = [
+    "consequence_missense_variant", "consequence_synonymous_variant",
+    "consequence_start_lost", "consequence_stop_lost", "consequence_stop_gained",
+    "consequence_stop_retained_variant", "consequence_start_retained_variant",
+    "consequence_incomplete_terminal_codon_variant", "consequence_coding_sequence_variant",
+    "consequence_frameshift_variant", "consequence_inframe_insertion", "consequence_inframe_deletion",
+    "consequence_protein_altering_variant",
+    "loftee_hc", "loftee_lc",
+]
+
+
+def model_names(n_folds):
+    return [f"fold{k}" for k in range(n_folds)] + [FULL]
+
+
+# --------------------------------------------------------------------------
+# routing
+# --------------------------------------------------------------------------
+def route(keys, rows):
+    """Which model scores each (id, region) of `keys`: one that has seen neither the gene
+    nor, where possible, the variant id. `rows` are the training variants (id, region, fold).
+
+    * region is a training gene -> the fold that held out that gene, for every variant
+      of it, in the training table or not (e.g. above the allele-count threshold). That
+      fold also dropped the gene's training ids under every other gene (`drop_heldout`).
+    * region is not a training gene, but the id is in the training table under some
+      gene -> the lowest fold that held out one of its genes; any such fold has dropped
+      all copies of the id.
+    * everything else -> the full model, which has seen neither.
+
+    The one case no model covers: a variant of training gene A that is not a training
+    row of A, but is one of another gene B in a different fold. A's fold still wins
+    (never seen the gene), but it has trained on the id through B; these rows are
+    counted in the log.
+    """
+    gene_fold = rows.select("region", pl.col("fold").alias("gene_fold")).unique()
+    by_id = rows.group_by("id").agg(pl.col("fold").min().alias("id_fold"))
+    routed = (
+        keys.join(rows, on=["id", "region"], how="left", validate="1:1")
+        .join(gene_fold, on="region", how="left", validate="m:1")
+        .join(by_id, on="id", how="left", validate="m:1")
+        .with_columns(
+            is_training_row=pl.col("fold").is_not_null(),
+            in_training_gene=pl.col("gene_fold").is_not_null(),
+            id_in_training_data=pl.col("id_fold").is_not_null(),
+            model=pl.when(pl.col("gene_fold").is_not_null() | pl.col("id_fold").is_not_null())
+            .then(pl.lit("fold") + pl.coalesce("gene_fold", "id_fold").cast(pl.String))
+            .otherwise(pl.lit(FULL)),
+        )
+    )
+    # fold k trained on an id unless one of the id's training genes is in fold k
+    id_seen = (
+        routed.filter(pl.col("in_training_gene") & ~pl.col("is_training_row"))
+        .select("id", "region", "gene_fold")
+        .join(rows.select("id", "fold"), on="id")
+        .group_by("id", "region")
+        .agg((pl.col("fold") != pl.col("gene_fold")).all().alias("id_seen"))
+        .filter("id_seen")
+    )
+    if id_seen.height:
+        logger.warning(
+            "%d rows of a training gene are training rows of another gene in a "
+            "different fold: their gene's fold model has trained on the variant id",
+            id_seen.height,
+        )
+    return routed.drop("fold", "gene_fold", "id_fold")
+
+
+def fill_annotations(annotations: pl.LazyFrame, anno_cols, source="the annotations") -> pl.LazyFrame:
+    """`annotations` with the consequence one-hots it lacks (no variant has that consequence) as 0
+    and nulls in the annotation columns as 0 (older files left the protein domain flags null for
+    variants outside any gene). Any other missing annotation is an error."""
+    present = set(annotations.collect_schema().names())
+    absent = [c for c in anno_cols if c not in present and c.startswith("consequence_")]
+    if absent:
+        logger.warning("Filling absent consequence columns with 0: %s", absent)
+        annotations = annotations.with_columns(pl.lit(0, dtype=pl.Float32).alias(c) for c in absent)
+    missing = [c for c in [*KEY, *anno_cols] if c not in annotations.collect_schema().names()]
+    if missing:
+        raise ValueError(f"{source} lacks {len(missing)} column(s) the model needs: {missing}")
+    schema = annotations.collect_schema()
+    n_null = annotations.select(pl.col(anno_cols).null_count()).collect().row(0, named=True)
+    n_null = {c: n for c, n in n_null.items() if n}
+    if n_null:
+        logger.warning("Filling nulls with 0 in %s (null counts: %s)", source, n_null)
+        annotations = annotations.with_columns(pl.col(c).fill_null(pl.lit(0).cast(schema[c])) for c in n_null)
+    return annotations
+
+
+def is_coding(columns) -> pl.Expr:
+    """True for the coding rows (`CODING_COLUMNS`) of a frame with `columns`."""
+    present = [c for c in CODING_COLUMNS if c in columns]
+    if not present:
+        raise ValueError(f"none of the coding consequence columns {CODING_COLUMNS} is present")
+    return pl.any_horizontal([pl.col(c).cast(pl.Float64).fill_null(0) == 1 for c in present])
+
+
+def missing_value_specs(training_table, anno_cols) -> dict:
+    """{flag: {"columns": [...], "fill": [...]}} for every `<name>_is_na` flag among `anno_cols`:
+    the columns it flags (`<name>`, or the `<name>_*` columns when there is no `<name>`, as
+    loftee2_is_na for loftee2_relaxed / loftee2_strict) and the one value each holds where the flag
+    is set in the training table, the annotation pipeline's fill value."""
+    table = pl.read_parquet(training_table, columns=list(anno_cols))
+    specs = {}
+    for flag in [c for c in anno_cols if c.endswith("_is_na")]:
+        name = flag.removesuffix("_is_na")
+        columns = [name] if name in anno_cols else [c for c in anno_cols if c.startswith(f"{name}_") and c != flag]
+        flagged = table.filter(pl.col(flag) == 1)
+        fills = []
+        for c in columns:
+            values = flagged[c].unique().to_list() if flagged.height else []
+            if len(values) > 1:
+                raise ValueError(f"{c} holds {len(values)} values where {flag} is set, not one fill value")
+            # never missing in the training data: the pipeline's fill is unknown, 0 as for the others
+            fills.append(float(values[0]) if values else 0.0)
+        specs[flag] = {"columns": columns, "fill": fills}
+    return specs
+
+
+def fill_missing(annotations: pl.LazyFrame, specs) -> pl.LazyFrame:
+    """Nulls in the flagged columns of `specs` (`missing_value_specs`) as the annotation pipeline
+    writes them: the column's fill value, and its `_is_na` flag set (made if absent). Rows without
+    nulls keep their flags, so an already filled file is unchanged."""
+    names = set(annotations.collect_schema().names())
+    exprs = []
+    for flag, spec in specs.items():
+        columns = [c for c in spec["columns"] if c in names]
+        if not columns:
+            continue
+        any_null = pl.any_horizontal([pl.col(c).is_null() for c in columns])
+        old = pl.col(flag).cast(pl.Int8) if flag in names else pl.lit(0, dtype=pl.Int8)
+        exprs.append(pl.when(any_null).then(pl.lit(1, dtype=pl.Int8)).otherwise(old).alias(flag))
+        exprs += [pl.col(c).fill_null(fill) for c, fill in zip(spec["columns"], spec["fill"]) if c in names]
+    return annotations.with_columns(exprs) if exprs else annotations
+
+
+# --------------------------------------------------------------------------
+# the bundle
+# --------------------------------------------------------------------------
+def _plain(x):
+    """`x` with numpy scalars as Python numbers and tuples as lists, for weights_only loading."""
+    if isinstance(x, dict):
+        return {str(k): _plain(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_plain(v) for v in x]
+    if isinstance(x, np.generic):
+        return x.item()
+    return x
+
+
+def slim_checkpoint(checkpoint) -> dict:
+    """A training checkpoint reduced to what scoring needs: {"hyper_parameters", "state_dict"},
+    the options the model has dropped removed, plain types only, and no units (n_genes 0, no
+    anchors β1, no per-unit bias)."""
+    ckpt = torch.load(checkpoint, map_location="cpu", weights_only=False)
+    hparams = _plain(_current_hparams(ckpt["hyper_parameters"]))
+    hparams["n_genes"] = 0
+    state = {k: v for k, v in ckpt["state_dict"].items() if k not in ("b_j", "beta1")}
+    state["beta1"] = torch.zeros(0)
+    return {"format": FORMAT, "hyper_parameters": hparams, "state_dict": state}
+
+
+def _sha256(path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _routing_rows(crossfit_dir):
+    return (
+        pl.read_parquet(Path(crossfit_dir) / "training_variant_scores.parquet", columns=["id", "region", "fold"])
+        .unique()
+        .sort("region", "id")
+    )
+
+
+def export(members, output, training_table, name="crossfit", label="PERLoF") -> Path:
+    """Write the bundle of an ensemble to `output` (a new directory): `members` are its crossfit
+    experiments (each with <member>/<name>/{fold0..,full}/best_model.ckpt and
+    training_variant_scores.parquet), trained on `training_table` with different seeds. Each
+    slimmed checkpoint is checked to score as its original. The manifest records the annotation
+    pipeline's fill values (`missing_value_specs`), so that `score` can fill nulls as it does."""
+    members, output = [Path(m) for m in members], Path(output)
+    if output.exists():
+        raise FileExistsError(f"{output} exists")
+    rows = _routing_rows(members[0] / name)
+    for m in members[1:]:
+        if not _routing_rows(m / name).equals(rows):
+            raise ValueError(f"{m}: other training variants or folds than {members[0]}")
+    names = model_names(int(rows["fold"].max()) + 1)
+    output.mkdir(parents=True)
+    rows.write_parquet(output / "routing.parquet")
+    annotations, seeds = None, []
+    for k, member in enumerate(members):
+        seed = f"seed{k}"
+        (output / seed).mkdir()
+        seeds.append({"name": seed, "source": member.name})
+        for model_name in names:
+            original = member / name / model_name / "best_model.ckpt"
+            slim = slim_checkpoint(original)
+            cols = slim["hyper_parameters"]["annotations"]
+            if annotations is None:
+                annotations = list(cols)
+            elif list(cols) != annotations:
+                raise ValueError(f"{original}: other annotations than the other models")
+            path = output / seed / f"{model_name}.ckpt"
+            torch.save(slim, path)
+            # standardised-scale random annotations
+            x = torch.randn(2000, len(cols), generator=torch.Generator().manual_seed(0))
+            with torch.no_grad():
+                a = score_variants(load_model(original), x)
+                b = score_variants(model_from_checkpoint(torch.load(path, weights_only=True), path), x)
+            if not torch.equal(a, b):
+                raise AssertionError(f"{path} scores differently from {original}")
+    files = sorted(p.relative_to(output).as_posix() for p in output.rglob("*") if p.is_file())
+    manifest = {
+        "format": FORMAT,
+        "label": label,
+        "created": datetime.date.today().isoformat(),
+        "annotations": annotations,
+        "n_folds": len(names) - 1,
+        "models": names,
+        "seeds": seeds,
+        "n_training_variants": rows.height,
+        "missing_values": missing_value_specs(training_table, annotations),
+        "files": {f: _sha256(output / f) for f in files},
+    }
+    with open(output / "manifest.yaml", "w") as f:
+        yaml.safe_dump(manifest, f, sort_keys=False)
+    logger.info("Wrote %s: %d seeds x %d models, %d training variants", output, len(seeds), len(names), rows.height)
+    return output
+
+
+@dataclass
+class Bundle:
+    path: Path
+    manifest: dict
+    # {seed: {model name: model}}
+    models: dict
+    # id, region, fold of the training variants
+    rows: pl.DataFrame
+
+    @property
+    def annotations(self) -> list:
+        return list(self.manifest["annotations"])
+
+
+def load_bundle(path, device=None, check=True) -> Bundle:
+    """The bundle at `path`, its models on `device` (default: the GPU if there is one) in eval mode.
+    With `check`, every file's checksum is compared with the manifest's."""
+    path = Path(path)
+    with open(path / "manifest.yaml") as f:
+        manifest = yaml.safe_load(f)
+    if manifest.get("format") != FORMAT:
+        raise ValueError(f"{path}: format {manifest.get('format')!r}, not {FORMAT!r}")
+    if check:
+        bad = [f for f, digest in manifest["files"].items() if _sha256(path / f) != digest]
+        if bad:
+            raise ValueError(f"{path}: files that do not match the manifest's checksums: {bad}")
+    device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
+    models = {}
+    for seed in manifest["seeds"]:
+        models[seed["name"]] = {}
+        for name in manifest["models"]:
+            ckpt_path = path / seed["name"] / f"{name}.ckpt"
+            ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+            models[seed["name"]][name] = model_from_checkpoint(ckpt, ckpt_path).to(device)
+    rows = pl.read_parquet(path / "routing.parquet")
+    return Bundle(path=path, manifest=manifest, models=models, rows=rows)
+
+
+# --------------------------------------------------------------------------
+# scoring
+# --------------------------------------------------------------------------
+def _scan(annotations) -> pl.LazyFrame:
+    if isinstance(annotations, pl.LazyFrame):
+        return annotations
+    if isinstance(annotations, pl.DataFrame):
+        return annotations.lazy()
+    path = Path(annotations)
+    if path.suffix in (".csv", ".tsv") or path.name.endswith((".csv.gz", ".tsv.gz")):
+        return pl.scan_csv(path, separator="\t" if ".tsv" in path.name else ",")
+    return pl.scan_parquet(path)
+
+
+def _phi(model, x_raw: np.ndarray) -> np.ndarray:
+    """φ of `model` for raw annotations [V, A] (scaled with the model's own factors), float32."""
+    cols = list(model.hparams.annotations)
+    x, _ = smart_standardize(x_raw, cols, model.hparams.annotation_standardize_dict)
+    device = next(model.parameters()).device
+    with torch.no_grad():
+        return score_variants(model, torch.tensor(x, dtype=torch.float32, device=device)).cpu().numpy()
+
+
+def score(bundle, annotations, full_only=False, coding_only=False, chunk_size=CHUNK_SIZE) -> pl.DataFrame:
+    """The PERLoF score of every row of `annotations` (a DataFrame, LazyFrame, or a parquet / csv /
+    tsv path with `id`, `region` and the bundle's raw annotation columns; one row per (id, region)),
+    in their order: id, region, score (the mean over the seeds), model (see `route`), and whether
+    the variant is a training row, of a training gene, or its id a training variant.
+
+    A missing score may be given as null: it gets the annotation pipeline's fill value and its
+    `_is_na` flag set (`fill_missing`; the flag columns may then be left out). Absent consequence
+    columns and any other null are 0 (`fill_annotations`).
+
+    Rows that are not coding (`is_coding`) get a score that means nothing: they are counted in a
+    warning, and dropped with `coding_only`."""
+    bundle = bundle if isinstance(bundle, Bundle) else load_bundle(bundle)
+    cols = bundle.annotations
+    lf = fill_missing(_scan(annotations), bundle.manifest.get("missing_values", {}))
+    lf = fill_annotations(lf, cols)
+    coding = is_coding(lf.collect_schema().names())
+    n_other = lf.select((~coding).sum()).collect().item()
+    if n_other and coding_only:
+        logger.info("Dropping %d rows that are not coding (--coding-only)", n_other)
+        lf = lf.filter(coding)
+    elif n_other:
+        logger.warning(
+            "%d rows are not coding (no coding consequence, no LOFTEE call): PERLoF is trained on coding "
+            "variants and their scores mean nothing; --coding-only drops them", n_other,
+        )
+    id_dtype = bundle.rows.schema["id"]
+    n_rows = lf.select(pl.len()).collect().item()
+    parts = []
+    for start in range(0, n_rows, chunk_size):
+        chunk = lf.slice(start, chunk_size).select(*KEY, *cols).collect()
+        keys = chunk.select(pl.col("id").cast(id_dtype), pl.col("region").cast(pl.String))
+        routed = route(keys, bundle.rows)
+        if full_only:
+            routed = routed.with_columns(model=pl.lit(FULL))
+        total = np.zeros(chunk.height, dtype=np.float32)
+        model_col = routed["model"]
+        for name in model_col.unique().sort():
+            rows = (model_col == name).to_numpy()
+            x_raw = chunk.filter(pl.Series(rows)).select(cols).to_numpy()
+            subtotal = None
+            for seed_models in bundle.models.values():
+                phi = _phi(seed_models[name], x_raw)
+                subtotal = phi if subtotal is None else subtotal + phi
+            total[rows] = subtotal
+        n_seeds = np.float32(len(bundle.models))
+        parts.append(routed.with_columns(score=pl.Series(total / n_seeds, dtype=pl.Float32)).select(OUTPUT_COLUMNS))
+        logger.info("Scored %d of %d variants", min(start + chunk_size, n_rows), n_rows)
+    if not parts:
+        return pl.DataFrame(schema={c: pl.Float32 if c == "score" else None for c in OUTPUT_COLUMNS})
+    return pl.concat(parts)
+
+
+def build_parser():
+    p = argparse.ArgumentParser(
+        prog="perlof-predict",
+        description="Score variants with the released PERLoF model (a bundle directory).",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=__doc__,
+    )
+    p.add_argument("--model", required=True, help="the bundle directory (manifest.yaml, routing.parquet, seed*/)")
+    p.add_argument("--annotations", required=True,
+                   help="parquet / csv / tsv with id, region and the raw annotation columns of manifest.yaml")
+    p.add_argument("--output", required=True, help="output parquet (or .csv / .tsv)")
+    p.add_argument("--full-only", action="store_true",
+                   help="score every variant with the full models, also training variants (no held-out routing)")
+    p.add_argument("--coding-only", action="store_true",
+                   help="drop the rows that are not coding (their scores mean nothing; by default kept, with a warning)")
+    p.add_argument("--device", default=None, help="torch device (default: cuda if available, else cpu)")
+    return p
+
+
+def main(argv=None):
+    logging.basicConfig(format="[%(asctime)s] %(levelname)s:%(name)s: %(message)s", stream=sys.stderr, level=logging.INFO)
+    args = build_parser().parse_args(argv)
+    scores = score(load_bundle(args.model, device=args.device), args.annotations, full_only=args.full_only,
+                   coding_only=args.coding_only)
+    out = Path(args.output)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if out.suffix in (".csv", ".tsv"):
+        scores.write_csv(out, separator="\t" if out.suffix == ".tsv" else ",")
+    else:
+        scores.write_parquet(out)
+    logger.info("Wrote %s: %d variants, %d by a held-out fold model", out, scores.height, (scores["model"] != FULL).sum())
+
+
+if __name__ == "__main__":
+    main()

@@ -93,6 +93,9 @@ out that id, everything else by the `full` model (column `model`). With `ensembl
 the mean over the seeds. `--apply` reads only the experiment dir: the checkpoints and
 `training_variant_scores.parquet`.
 
+For anyone without the experiment dirs, `scripts/export_release.py` writes the ensemble as a
+1 MB bundle that `perlof-predict` scores with, see [Scoring variants](scoring.md).
+
 One model alone scores with `perlof-score`. A checkpoint (`<model dir>/best_model.ckpt`) carries
 the model class, the annotation list and the annotation scaling fitted on its training variants,
 so `load_model(path)` needs nothing else:

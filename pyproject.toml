@@ -33,6 +33,7 @@ optional-dependencies.dev = [ "huggingface-hub>=2.2", "pre-commit", "pytest" ]
 optional-dependencies.docs = [ "mkdocs<2", "mkdocs-material", "mkdocstrings[python]" ]
 optional-dependencies.genebass = [ "hail>=0.2.130", "ipykernel" ]
 optional-dependencies.notebooks = [ "ipykernel", "plotnine", "statsmodels" ]
+scripts.perlof-predict = "perlof.release:main"
 scripts.perlof-score = "perlof.scoring:main"
 
 [tool.hatch.build.targets.wheel]

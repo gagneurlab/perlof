@@ -21,7 +21,7 @@ With `ensemble_of` in the config (a list of crossfit experiment dirs, the same d
 seeds; scripts/sumstats_ensemble.sh writes it), `--apply` gives every variant the mean score of the
 members.
 
-Routing (`route`, used by --apply): every variant of a training gene -- a training row or not,
+Routing (`perlof.release.route`, used by --apply): every variant of a training gene -- a training row or not,
 e.g. one above the allele-count threshold -- is scored by the fold model that held out that gene;
 a variant of another gene whose id is in the training data by a fold model that held out that id;
 everything else by the full model. `model` in the output says which. --apply needs only the
@@ -48,6 +48,7 @@ import torch
 import yaml
 
 from perlof.models import load_model, score_variants
+from perlof.release import fill_annotations, route
 from perlof.scoring import cmd_vep
 from perlof.sumstats_data import (
     drop_heldout,
@@ -252,56 +253,6 @@ def routing_rows(crossfit_dir):
     )
 
 
-def route(keys, rows):
-    """Which model scores each (id, region) of `keys`: one that has seen neither the gene
-    nor, where possible, the variant id. `rows` are the training variants (`routing_rows`).
-
-    * region is a training gene -> the fold that held out that gene, for every variant
-      of it, in the training table or not (e.g. above the allele-count threshold). That
-      fold also dropped the gene's training ids under every other gene (`drop_heldout`).
-    * region is not a training gene, but the id is in the training table under some
-      gene -> the lowest fold that held out one of its genes; any such fold has dropped
-      all copies of the id.
-    * everything else -> the full model, which has seen neither.
-
-    The one case no model covers: a variant of training gene A that is not a training
-    row of A, but is one of another gene B in a different fold. A's fold still wins
-    (never seen the gene), but it has trained on the id through B; these rows are
-    counted in the log.
-    """
-    gene_fold = rows.select("region", pl.col("fold").alias("gene_fold")).unique()
-    by_id = rows.group_by("id").agg(pl.col("fold").min().alias("id_fold"))
-    routed = (
-        keys.join(rows, on=["id", "region"], how="left", validate="1:1")
-        .join(gene_fold, on="region", how="left", validate="m:1")
-        .join(by_id, on="id", how="left", validate="m:1")
-        .with_columns(
-            is_training_row=pl.col("fold").is_not_null(),
-            in_training_gene=pl.col("gene_fold").is_not_null(),
-            id_in_training_data=pl.col("id_fold").is_not_null(),
-            model=pl.when(pl.col("gene_fold").is_not_null() | pl.col("id_fold").is_not_null())
-            .then(pl.lit("fold") + pl.coalesce("gene_fold", "id_fold").cast(pl.String))
-            .otherwise(pl.lit(FULL)),
-        )
-    )
-    # fold k trained on an id unless one of the id's training genes is in fold k
-    id_seen = (
-        routed.filter(pl.col("in_training_gene") & ~pl.col("is_training_row"))
-        .select("id", "region", "gene_fold")
-        .join(rows.select("id", "fold"), on="id")
-        .group_by("id", "region")
-        .agg((pl.col("fold") != pl.col("gene_fold")).all().alias("id_seen"))
-        .filter("id_seen")
-    )
-    if id_seen.height:
-        logger.warning(
-            "%d rows of a training gene are training rows of another gene in a "
-            "different fold: their gene's fold model has trained on the variant id",
-            id_seen.height,
-        )
-    return routed.drop("fold", "gene_fold", "id_fold")
-
-
 def model_annotations(crossfit_dir):
     """The annotations the models of a crossfit experiment take, from its full model's checkpoint."""
     ckpt = torch.load(Path(crossfit_dir) / FULL / "best_model.ckpt", map_location="cpu", weights_only=False)
@@ -320,22 +271,7 @@ def apply_models(crossfit_dir, annotation_file, output, rows=None):
         raise FileNotFoundError(f"No best_model.ckpt for {missing} in {crossfit_dir}")
     anno_cols = model_annotations(crossfit_dir)
 
-    annotations = pl.scan_parquet(annotation_file)
-    # consequence one-hots absent from the file (no variant has that consequence)
-    # are all-zero; any other missing annotation is still an error in cmd_vep
-    present = set(annotations.collect_schema().names())
-    absent = [c for c in anno_cols if c not in present and c.startswith("consequence_")]
-    if absent:
-        logger.warning("Filling absent consequence columns with 0: %s", absent)
-        annotations = annotations.with_columns(pl.lit(0, dtype=pl.Float32).alias(c) for c in absent)
-    # the annotation file should be NA-filled, but older files left the protein
-    # domain flags null for variants outside any gene (region = null)
-    schema = annotations.collect_schema()
-    n_null = annotations.select(pl.col(anno_cols).null_count()).collect().row(0, named=True)
-    n_null = {c: n for c, n in n_null.items() if n}
-    if n_null:
-        logger.warning("Filling nulls with 0 in %s (null counts: %s)", annotation_file, n_null)
-        annotations = annotations.with_columns(pl.col(c).fill_null(pl.lit(0).cast(schema[c])) for c in n_null)
+    annotations = fill_annotations(pl.scan_parquet(annotation_file), anno_cols, annotation_file)
     routed = route(annotations.select("id", "region").collect(), rows)
     logger.info(
         "Routing %s: %s", annotation_file, dict(routed.group_by("model").len().sort("model").iter_rows())

@@ -20,4 +20,6 @@
 
 ## Scoring
 
+::: perlof.release
+
 ::: perlof.scoring
