@@ -21,7 +21,7 @@ snakemake --snakefile ~/deeprvat2_sumstats/utils/annotation/Snakefile \
 (`write_run_config` of `analysis/benchmarks/gpn_msa/prepare_variants.py`).
 
 Then run `brca_calibration.ipynb`. PERLoF is scored inside the notebook with
-`score_variants` from `analysis/_shared/deeprvat_scoring.py`, cached in the experiment dir as
+`score_variants` from `analysis/_shared/scoring.py`, cached in the experiment dir as
 `benchmark_scores/zanti_brca.parquet`.
 
 ## What the sheet has

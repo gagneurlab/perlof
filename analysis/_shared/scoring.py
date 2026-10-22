@@ -1,4 +1,4 @@
-"""DeepRVAT scores for the benchmark notebooks, via ``sumstats_crossfit.py --apply``.
+"""PERLoF scores for the benchmark notebooks, via ``sumstats_crossfit.py --apply``.
 
 Every (id, region) is scored by a model of the crossfit experiment that has not seen it: its
 held-out fold model if it is in the training data, the full model otherwise.
@@ -10,14 +10,24 @@ import sys
 from pathlib import Path
 
 import polars as pl
+import torch
 import yaml
 
 CROSSFIT = Path(__file__).resolve().parents[2] / "scripts" / "sumstats_crossfit.py"
 
 
+def model_inputs(exp_dir):
+    """The annotations the models of a crossfit experiment (or of the first member of an
+    ensemble, `ensemble_of`) take, from the full model's checkpoint."""
+    config = yaml.safe_load(open(f"{exp_dir}/config.yaml"))
+    crossfit = Path(config["ensemble_of"][0] if config.get("ensemble_of") else exp_dir) / "crossfit"
+    ckpt = torch.load(crossfit / "full" / "best_model.ckpt", map_location="cpu", weights_only=False)
+    return list(ckpt["hyper_parameters"]["annotations"])
+
+
 def missing_inputs(exp_dir, variant_file):
     """The experiment's model inputs that `variant_file` lacks."""
-    inputs = yaml.safe_load(open(f"{exp_dir}/config.yaml"))["rare_variant_annotations"]
+    inputs = model_inputs(exp_dir)
     columns = pl.scan_parquet(variant_file).collect_schema().names()
     return [a for a in inputs if a not in columns]
 

@@ -328,11 +328,10 @@ def panel_2a(benchmark_means, xlab="ClinVar coding (pLoF, missense, synonymous),
         + geom_linerange(aes(ymin="proteingym_low", ymax="proteingym_high"), color="#B3B3B3", size=0.3)
         + geom_segment(aes(x="clinvar_low", xend="clinvar_high", yend="proteingym_rho"), color="#B3B3B3", size=0.3)
         + geom_point(aes(color="color", fill="fill"), size=1.6, stroke=0.4)
-        # labels towards the middle of the x axis, where there is room; overlapping ones are moved apart vertically
-        + geom_text(aes(x="label_x", label="label"), data=labels.filter("label_left"), size=5.5, ha="right", adjust_text=LABEL_SPREAD)
-        + geom_text(aes(x="label_x", label="label"), data=labels.filter(~pl.col("label_left")), size=5.5, ha="left", adjust_text=LABEL_SPREAD)
+        + geom_text(aes(x="label_x", label="label"), data=labels.filter("label_left"), size=8.5, ha="right", adjust_text=LABEL_SPREAD)
+        + geom_text(aes(x="label_x", label="label"), data=labels.filter(~pl.col("label_left")), size=8.5, ha="left", adjust_text=LABEL_SPREAD)
         + geom_segment(aes(x="label_x", y="label_y", xend="clinvar_auroc", yend="proteingym_rho"), data=perlof_label, color="#808080", size=0.3)
-        + geom_text(aes(x="label_x", y="label_y", label="label"), data=perlof_label, size=5.5, ha="right", va="bottom")
+        + geom_text(aes(x="label_x", y="label_y", label="label"), data=perlof_label, size=8.5, ha="right", va="bottom")
         + scale_y_continuous(expand=(0.08, 0))
         + scale_color_identity(guide=None)
         + scale_fill_identity(guide=None)
@@ -343,7 +342,7 @@ def panel_2a(benchmark_means, xlab="ClinVar coding (pLoF, missense, synonymous),
     if missense_only.height:
         plot += annotate(
             "text", x=missense_only["clinvar_low"].min(), y=missense_only["proteingym_high"].max() + 0.015,
-            label="missense only", size=5.5, fontstyle="italic", color="#666666", ha="left", va="bottom",
+            label="missense only", size=8.5, fontstyle="italic", color="#666666", ha="left", va="bottom",
         )
     return plot
 
@@ -479,7 +478,7 @@ def panel_2e(plddt_means, rows=STRUCTURE_ROWS, figure_size=mm(DOUBLE_COLUMN_MM, 
     by their value outside structured regions in the first facet."""
     plddt_means = relabel(plddt_means)  # tables exported before the renaming say "PerLoF"
     df = _facet_enum(plddt_means.filter(pl.col("annotation").is_in(rows)), "benchmark")
-    first = df.filter(pl.col("facet") == df["facet"].cat.get_categories()[0]).sort("outside_mean")["label"].to_list()
+    first = df.filter(pl.col("facet") == df["facet"].dtype.categories[0]).sort("outside_mean")["label"].to_list()
     label_order = [*[lab for lab in df["label"].unique().sort().to_list() if lab not in first], *first]
     df = df.with_columns(row=pl.col("label").replace_strict({label: i for i, label in enumerate(label_order)}, return_dtype=pl.Float64))
     df = df.with_columns(inside_y=pl.col("row") + REGION_OFFSET, outside_y=pl.col("row") - REGION_OFFSET)
@@ -512,14 +511,16 @@ def _facet_enum(df, facet_col, facet_titles=None):
 
 
 def panel_score_points(summary, xlab, ref=None, facet_col=None, facet_titles=None, free_x=False, ncol=None,
-                       figure_size=mm(SINGLE_COLUMN_MM, 80)):
+                       bracket=None, figure_size=mm(SINGLE_COLUMN_MM, 80)):
     """One row per score with its value and CI: `summary` (annotation, label, color, mean, ci_low,
     ci_high, and `facet_col` if given). Scores are sorted by their value in the first facet, in the
-    same order in every facet. `ref`: a dashed reference line."""
+    same order in every facet. `ref`: a dashed reference line. `bracket`: a label (e.g. the
+    p-value of PERLoF against each of them) for a bracket on the right spanning every score
+    but PERLoF; one facet only."""
     summary = relabel(summary)  # tables exported before the renaming say "PerLoF"
     summary = summary.with_columns(facet_value=pl.lit("") if facet_col is None else pl.col(facet_col))
     summary = _with_fill(_facet_enum(summary, "facet_value", facet_titles))
-    first = summary.filter(pl.col("facet") == summary["facet"].cat.get_categories()[0]).sort("mean")["label"].to_list()
+    first = summary.filter(pl.col("facet") == summary["facet"].dtype.categories[0]).sort("mean")["label"].to_list()
     label_order = [*[lab for lab in summary["label"].unique().sort().to_list() if lab not in first], *first]
     summary = summary.with_columns(pl.col("label").cast(pl.Enum(label_order)))
     plot = ggplot(summary, aes("mean", "label", color="color"))
@@ -536,7 +537,29 @@ def panel_score_points(summary, xlab, ref=None, facet_col=None, facet_titles=Non
     )
     if facet_col is not None:
         plot += facet_wrap("facet", ncol=ncol or summary["facet"].n_unique(), scales="free_x" if free_x else "fixed")
+    if bracket is not None:
+        if facet_col is not None:
+            raise ValueError("bracket: one facet only")
+        plot += _bracket(summary, label_order, bracket)
     return plot
+
+
+def _bracket(summary, label_order, label):
+    """The layers of a bracket right of the CIs over the rows of every score but PERLoF, with
+    `label` beside it, running along it."""
+    others = summary.filter(pl.col("annotation") != PERLOF)["label"].cast(pl.String).to_list()
+    rows = [label_order.index(lab) + 1 for lab in others]  # positions on the discrete y axis
+    low, high = min(rows) - 0.3, max(rows) + 0.3
+    span = summary["ci_high"].max() - min(summary["ci_low"].min(), 0)
+    x = summary["ci_high"].max() + 0.06 * span
+    tick = 0.02 * span
+    return [
+        annotate("segment", x=x, xend=x, y=low, yend=high, color="black", size=0.4),
+        annotate("segment", x=x - tick, xend=x, y=low, yend=low, color="black", size=0.4),
+        annotate("segment", x=x - tick, xend=x, y=high, yend=high, color="black", size=0.4),
+        annotate("text", x=x + 0.025 * span, y=(low + high) / 2, label=label, angle=-90, size=6, va="center", ha="center"),
+        annotate("blank", x=x + 0.07 * span, y=high),  # room for the label
+    ]
 
 
 # ── S1: calibration per model ────────────────────────────────────────────
@@ -836,7 +859,7 @@ def panel_s6(plddt_means, figure_size=mm(DOUBLE_COLUMN_MM, 95)):
     label, color, inside_mean, outside_mean). Scores sorted by their inside value in the first facet."""
     plddt_means = relabel(plddt_means)  # tables exported before the renaming say "PerLoF"
     df = _with_fill(_facet_enum(plddt_means, "benchmark"))
-    first = df.filter(pl.col("facet") == df["facet"].cat.get_categories()[0]).sort("inside_mean")["label"].to_list()
+    first = df.filter(pl.col("facet") == df["facet"].dtype.categories[0]).sort("inside_mean")["label"].to_list()
     label_order = [*[lab for lab in df["label"].unique().sort().to_list() if lab not in first], *first]
     df = df.with_columns(pl.col("label").cast(pl.Enum(label_order)))
     inside, outside = list(REGION_SHAPES)
@@ -855,6 +878,35 @@ def panel_s6(plddt_means, figure_size=mm(DOUBLE_COLUMN_MM, 95)):
         + labs(x="", y="")
         + theme_paper(figure_size=figure_size, legend_position="bottom", legend_title=element_blank(), axis_title_x=element_blank(),
                       strip_text=element_text(size=6))
+    )
+
+
+# adjustText settings of the scatter of many scores: labels move freely, with a leader line when moved
+SCATTER_LABEL_SPREAD = {"expand": (1.1, 1.3), "force_text": (0.6, 1.2), "force_static": (0.4, 0.8), "force_explode": (0.3, 1.0),
+                        "arrowprops": {"arrowstyle": "-", "color": "#B3B3B3", "lw": 0.3}}
+
+
+def panel_plddt_scatter(plddt_means, metric, title=None, subtitle=None, inside="pLDDT > 70", outside="pLDDT ≤ 70",
+                        show_ci=True, figure_size=mm(SINGLE_COLUMN_MM, 80)):
+    
+    df = _with_fill(relabel(plddt_means))  # tables exported before the renaming say "PerLoF"
+    plot = (
+        ggplot(df, aes("inside_mean", "outside_mean")) 
+        # + geom_abline(intercept=0, slope=1, linetype="dashed", color="grey", size=0.4)
+    )
+    if show_ci:
+        plot += geom_linerange(aes(ymin="outside_ci_low", ymax="outside_ci_high"), color="#B3B3B3", size=0.3)
+        plot += geom_segment(aes(x="inside_ci_low", xend="inside_ci_high", yend="outside_mean"), color="#B3B3B3", size=0.3)
+    return (
+        plot
+        + geom_point(aes(color="color", fill="fill"), size=1.6, stroke=0.4)
+        + geom_text(aes(label="label"), size=7, adjust_text=SCATTER_LABEL_SPREAD, ha="right", va="bottom")
+        + scale_x_continuous(expand=(0.15, 0))
+        + scale_y_continuous(expand=(0.18, 0))
+        + scale_color_identity(guide=None)
+        + scale_fill_identity(guide=None)
+        + labs(x=f"{metric}, {inside}", y=f"{metric}, {outside}", title=title, subtitle=subtitle)
+        + theme_paper(figure_size=figure_size, plot_subtitle=element_text(size=9))
     )
 
 

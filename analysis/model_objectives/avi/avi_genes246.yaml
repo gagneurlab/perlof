@@ -1,0 +1,56 @@
+# PERLoF's model trained on AVI's objective and training strategy (AlphaGenome Atlas, Methods),
+# arm B (control): the same, restricted to the variants of PERLoF's 246 training genes. See ../README.md.
+#
+# Features and architecture: base_config's annotations (its training table's) and model (the current
+# PERLoF model), with only the overrides below. The training table comes from make_avi_labels.py.
+
+base_config: configs/genebass_sumstats.yaml   # relative to the repo root
+base_seed: 1000                                # global seed = base_seed + 100 * dataset + seed
+
+data:
+  table: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/model_objective/avi/avi_training.parquet
+  label_column: label            # 1 rare (FAF95_GRPMAX < 0.001), 0 common
+  train_column: b_d{dataset}     # the resample k, balanced within PERLoF's training genes
+  val_column: val_balanced       # the validation chromosomes, balanced once (seed 0)
+
+model:
+  model_class: perlof_binary
+  # the monotone directions PERLoF p29 learned (identical in all 24 checkpoints of
+  # p29_permask_balanced_hcz3_r0..r3), so only the objective differs
+  score_signs:
+    am_pathogenicity: 1.0
+    pangolin_score: 1.0
+    gpn_score: -1.0
+    gpn-star-hg38-v100-200m: -1.0
+    gpn-star-hg38-p243-200m: -1.0
+    gpn-star-hg38-m447-200m: -1.0
+    absplice2_max: 1.0
+    cpt1_llr: 1.0
+    esmc_llr: -1.0
+    vesm3b: -1.0
+  # no genes: no anchors, no anchor penalty (φ is a log-odds)
+  beta1_free: false
+  beta1_warmup_epochs: 0
+  anchor_penalty: null
+  # AVI: linear warm-up over 75 steps, then x0.99 every 300 steps. lr and weight decay are not
+  # in AVI's paper text (Tables S1/S2), so PERLoF's.
+  warmup_steps: 75
+  optimizer:
+    lr: 0.001
+    weight_decay: 0.01
+    lr_decay: 0.99
+    lr_decay_every: 300
+
+training:
+  batch_size: 1024               # not in AVI's paper text; fixed before training
+  monitor: val_auprc             # AVI checkpoints on validation AUPRC (there: of benchmarks)
+  mode: max
+  patience: 150                  # AVI: stop after 150 epochs without improvement
+  min_delta: 0.0
+  pl_trainer:
+    accelerator: auto
+    devices: 1
+    max_epochs: 2000
+    precision: bf16-mixed
+    gradient_clip_val: 0.5
+    check_val_every_n_epoch: 1

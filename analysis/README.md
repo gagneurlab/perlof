@@ -13,6 +13,8 @@ commands in `scripts/`, and the data-preparation pipelines in `utils/`.
 | `drug_targets/` | PERLoF on drug-target genes (GCK, PCSK9) |
 | `perlof_atlas/` | PERLoF on every possible coding SNV |
 | `score_monotonicity/` | how PERLoF responds when one input score is varied |
+| `feature_correlations/` | how PERLoF depends on its inputs: monotonicity of the current model (p29) in every input |
+| `model_objectives/` | the same model trained on other objectives (AVI's rare vs common, CADD's): is PERLoF's objective the better one? |
 
 Local only (in `.gitignore`, not tracked): `model_search/`, `training_sweeps/`,
 `extra_features/` and `paper_figures/` (`data/`: the panel tables the notebooks write,

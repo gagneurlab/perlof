@@ -79,13 +79,13 @@ def theme_pub(**kwargs):
         panel_grid_major=element_line(color="#EBEBEB", size=0.3),
         panel_border=element_rect(color="black", size=0.4),
         strip_background=element_blank(),
-        strip_text=element_text(size=7),
+        strip_text=element_text(size=9),
         axis_ticks=element_line(color="black", size=0.3),
-        axis_text=element_text(color="black", size=6),
+        axis_text=element_text(color="black", size=9),
         legend_key=element_blank(),
-        legend_title=element_text(size=6.5),
-        legend_text=element_text(size=6),
-        plot_title=element_text(size=9, weight="bold", ha="left"),
+        legend_title=element_text(size=9),
+        legend_text=element_text(size=9),
+        plot_title=element_text(size=11, weight="bold", ha="left"),
     ) + theme(**kwargs)  # per-plot settings on top, so they can override the ones above
 
 
@@ -93,15 +93,15 @@ def theme_paper(**kwargs):
     """`theme_pub` in the paper's font and sizes: 7 pt text, 6 pt axis and legend text, an 8 pt
     bold panel letter (`labs(tag=...)`) at the top left, white background."""
     return theme_pub(
-        text=element_text(family=FONT_FAMILY, size=7),
-        axis_title=element_text(size=7),
-        axis_text=element_text(color="black", size=6),
+        text=element_text(family=FONT_FAMILY, size=9),
+        axis_title=element_text(size=9),
+        axis_text=element_text(color="black", size=8),
         axis_ticks=element_line(color="black", size=0.4),
-        strip_text=element_text(size=7),
-        legend_title=element_text(size=6),
-        legend_text=element_text(size=6),
-        plot_title=element_text(size=7, weight="bold", ha="left"),
-        plot_tag=element_text(size=8, weight="bold"),
+        strip_text=element_text(size=9),
+        legend_title=element_text(size=8),
+        legend_text=element_text(size=8),
+        plot_title=element_text(size=9, weight="bold", ha="left"),
+        plot_tag=element_text(size=10, weight="bold"),
         plot_tag_location="margin",
         plot_tag_position="topleft",
         panel_background=element_rect(fill="white"),

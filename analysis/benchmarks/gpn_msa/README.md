@@ -45,7 +45,7 @@ snakemake --snakefile ~/deeprvat2_sumstats/utils/annotation/Snakefile \
 overwrites a run config that is already there.
 
 Then run `fig2.ipynb`. DeepRVAT is scored inside the notebook with `score_variants` from
-`analysis/_shared/deeprvat_scoring.py`, and its scores are cached in each experiment dir.
+`analysis/_shared/scoring.py`, and its scores are cached in each experiment dir.
 `INCLUDE_DEEPRVAT = False` runs the notebook without it.
 
 **DepMap (GPN-MSA 2h)** is implemented but off by default (`RUN_DEPMAP = False`),

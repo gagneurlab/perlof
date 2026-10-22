@@ -1,4 +1,4 @@
-"""DeepRVAT benchmark suite: every benchmark for every DeepRVAT version in one place.
+"""PERLoF benchmark suite: every benchmark for every PERLoF version in one place.
 
 Benchmarks (per unit, then mean +- `ci_width` s.e.m. over units):
 
@@ -26,11 +26,11 @@ configs/benchmarks.yaml). For the auROCs, a score without a value for a variant 
 least deleterious value (penalized, not dropped), so every score is rated on the same
 variants of each gene.
 
-DeepRVAT versions are scored with ``sumstats_crossfit.py --apply``
-(`deeprvat_scoring.score_variants`): each (id, region) by a model that has not seen it.
+PERLoF versions are scored with ``sumstats_crossfit.py --apply``
+(`scoring.score_variants`): each (id, region) by a model that has not seen it.
 
-    python analysis/_shared/deeprvat_benchmarks.py --out-dir figures/deeprvat_benchmarks
-    python analysis/_shared/deeprvat_benchmarks.py --models deeprvat=<exp_dir> --benchmarks clinvar --no-rerun
+    python analysis/_shared/benchmarks.py --out-dir figures/benchmarks
+    python analysis/_shared/benchmarks.py --models deeprvat=<exp_dir> --benchmarks clinvar --no-rerun
 """
 
 import argparse
@@ -73,7 +73,7 @@ from scipy import stats
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
-from deeprvat_scoring import score_variants  # noqa: E402
+from scoring import score_variants  # noqa: E402
 
 from perlof.vep_benchmarks import (  # noqa: E402
     COORDS,
@@ -91,7 +91,7 @@ BENCHMARKS = [
     "ukbbgym", "proteingym", "clinvar", "pg_vs_clinvar", "omim_vs_clinvar_benign", "omim_vs_gnomad",
     "cosmic_vs_clinvar_benign", "cosmic_vs_gnomad",
 ]
-# the variant sets each benchmark needs DeepRVAT scores for
+# the variant sets each benchmark needs PERLoF scores for
 NEEDS = {
     "ukbbgym": ["genebass"],
     "proteingym": ["proteingym"],
@@ -164,8 +164,8 @@ def load_config(path=DEFAULT_CONFIG):
 
 def anno_config(scores_config, categories, models):
     """annotation, category, label, color, annotation_dir of every score of `categories`
-    in configs/benchmarks.yaml, plus the DeepRVAT versions `models` (always; labelled with
-    their name if the config doesn't list them). The config's other DeepRVAT-category
+    in configs/benchmarks.yaml, plus the PERLoF versions `models` (always; labelled with
+    their name if the config doesn't list them). The config's other `deeprvat`-category
     entries (versions not benchmarked, elastic nets) are left out."""
     variant_scores = yaml.safe_load(open(scores_config))["variant_scores"]
     rows = [
@@ -183,8 +183,9 @@ def anno_config(scores_config, categories, models):
     return pl.DataFrame(rows).with_columns(pl.col("annotation_dir").cast(pl.Int8))
 
 
-# the variant sets every benchmark scores come from; a score is compared only if all have it
-SCORE_FILES = ("genebass_anno", "proteingym", "clinvar", "gpn_star_anno", "cosmic_anno")
+# the files every benchmark reads its scores from (the ukbbgym ones: the master table, not the
+# training annotation genebass_anno); a score is compared only if all have it
+SCORE_FILES = ("genebass_master", "proteingym", "clinvar", "gpn_star_anno", "cosmic_anno")
 
 
 def shared_scores(cfg):
@@ -197,7 +198,7 @@ def shared_scores(cfg):
 
 
 def benchmark_anno_config(cfg, models, section=None, stratum=None):
-    """anno_config of the shared scores (`shared_scores`) and the DeepRVAT versions
+    """anno_config of the shared scores (`shared_scores`) and the PERLoF versions
     `models`, of the categories of the stratum (cfg["stratum_categories"], e.g. non_coding:
     no missense scores), else of the section (its `selected_categories`, e.g. proteingym),
     else cfg["selected_categories"]."""
@@ -211,7 +212,7 @@ def directions(anno_cfg):
     return dict(anno_cfg.select("annotation", "annotation_dir").iter_rows())
 
 
-# ── DeepRVAT scores ───────────────────────────────────────────────────────
+# ── PERLoF scores ───────────────────────────────────────────────────────
 
 
 def _reruns(models, rerun):
@@ -325,7 +326,7 @@ def _traitgym_rows(cfg):
 def score_all(
     cfg, models, rerun=True, sets=("genebass", "proteingym", "clinvar", "omim", "cosmic", "gnomad_common", "traitgym")
 ):
-    """DeepRVAT scores of every variant set in `sets`: {set: (id, region, <model>...)}.
+    """PERLoF scores of every variant set in `sets`: {set: (id, region, <model>...)}.
     `rerun`: True re-scores every model, False only scores those without a cached score,
     and a list of model names re-scores just those.
 
@@ -379,7 +380,7 @@ def score_all(
                 raise ValueError(f"unknown variant set {s!r}")
             scores[s] = _score_models(models, variant_file, s, rerun)
             n_null = scores[s].select(pl.col(list(models)).null_count()).sum_horizontal().item()
-            assert n_null == 0, f"{s}: {n_null} (id, region) without a DeepRVAT score"
+            assert n_null == 0, f"{s}: {n_null} (id, region) without a PERLoF score"
     return scores
 
 
@@ -485,13 +486,15 @@ def filter_covered(df, group_col, annotation_col="annotation", n_variants_col=No
     return df.join(covered, on=group_col, how="semi")
 
 
-def gene_trait_correlations(lf, mac, annos, anno_cfg, min_variants, extra_group_cols=()):
+def gene_trait_correlations(lf, mac, annos, anno_cfg, min_variants, extra_group_cols=(), constant_as_zero=False):
     """Per (gene, trait, score) Spearman rho between the score and the carrier mean
     phenotype over the variants with MAC <= `mac` (AF <= mac / (2 n_cases)), as `value`,
     corrected by the trait's direction (`loftee_corr_dir`) and the score's (higher = more
     deleterious); only gene-trait pairs every score rates, with more than `min_variants`
     variants (`filter_covered`). `extra_group_cols` (per-variant columns, e.g. whether the
-    variant is in a structured region) split each gene-trait pair further."""
+    variant is in a structured region) split each gene-trait pair further. With
+    `constant_as_zero`, a score constant over a group (e.g. its NA fill value on every
+    variant of a gene it does not cover) gets rho 0 instead of leaving the pair out."""
     extra = list(extra_group_cols)
     melted = (
         lf.select("id", "region", *extra, *annos)
@@ -513,6 +516,8 @@ def gene_trait_correlations(lf, mac, annos, anno_cfg, min_variants, extra_group_
             n_variants=pl.col("id").count(),
             correlation=pl.when((pl.col("annotation_score_rank").n_unique() > 1) & (pl.col("mean_pheno_value_rank").n_unique() > 1))
             .then(pl.corr("annotation_score_rank", "mean_pheno_value_rank", propagate_nans=True))
+            .when(pl.lit(constant_as_zero) & (pl.col("mean_pheno_value_rank").n_unique() > 1))
+            .then(pl.lit(0.0))
             .otherwise(None),
         )
         .drop_nans()
@@ -628,7 +633,8 @@ def _finish(per_unit, anno_cfg, name, stratum, min_units):
 def ukbbgym_benchmark(cfg, models, genebass_scores, strata=DEFAULT_STRATA, anno_cfg=None, master=None):
     """{stratum: per (gene, trait, score) direction-corrected Spearman rho (`value`)}
     (`gene_trait_correlations`: MAC <= mac, gene-trait pairs with more than min_variants
-    variants that every score rates). `strata`: STRATA names or {name: filter}. `anno_cfg`
+    variants that every score rates; with constant_score_as_zero, a score constant over a pair
+    gets rho 0 there). `strata`: STRATA names or {name: filter}. `anno_cfg`
     (default: the shared scores of each stratum, `benchmark_anno_config`) and `master` (default:
     paths.genebass_master) override the scores compared and the table they come from."""
     s, given = cfg["ukbbgym"], anno_cfg
@@ -642,7 +648,8 @@ def ukbbgym_benchmark(cfg, models, genebass_scores, strata=DEFAULT_STRATA, anno_
     for st in strata:
         anno_cfg = benchmark_anno_config(cfg, models, "ukbbgym", st) if given is None else given
         annos = sorted(a for a in anno_cfg["annotation"] if a in names)
-        corr = gene_trait_correlations(lf.filter(strata[st]), s["mac"], annos, anno_cfg, s["min_variants"])
+        corr = gene_trait_correlations(lf.filter(strata[st]), s["mac"], annos, anno_cfg, s["min_variants"],
+                                       constant_as_zero=s.get("constant_score_as_zero", False))
         corr = corr.drop_nans().drop_nulls(subset=["value"]).select("region", "phenotype", "annotation", "value")
         out[st] = _finish(corr, anno_cfg, "ukbbgym", st, cfg["min_units"])
     return out
@@ -653,9 +660,11 @@ def ukbbgym_plddt_benchmark(cfg, models, genebass_scores):
     in structured regions (`inside`, AlphaFold pLDDT >= plddt_threshold) and over those
     outside (`outside`), as in ukbbgym's genebass/analysis/protein_domains_correlations.ipynb
     (DOMAIN_TYPE plddt_structured). Variants without a pLDDT are left out; only gene-trait
-    pairs with more than min_variants variants on both sides, for every score, are kept."""
+    pairs with more than min_variants variants on both sides, for every score, are kept. The
+    scores are those of ukbbgym_plddt.selected_categories (no splicing scores); with
+    ukbbgym_plddt.constant_score_as_zero, a score constant on one side gets rho 0 there."""
     s, p = cfg["ukbbgym"], cfg["ukbbgym_plddt"]
-    anno_cfg = benchmark_anno_config(cfg, models, "ukbbgym")
+    anno_cfg = benchmark_anno_config(cfg, models, "ukbbgym_plddt")
     lf = (
         pl.scan_parquet(cfg["paths"]["genebass_master"])
         .join(genebass_scores.lazy(), on=["id", "region"], how="left")
@@ -665,7 +674,8 @@ def ukbbgym_plddt_benchmark(cfg, models, genebass_scores):
     )
     names = lf.collect_schema().names()
     annos = sorted(a for a in anno_cfg["annotation"] if a in names)
-    corr = gene_trait_correlations(lf, s["mac"], annos, anno_cfg, p["min_variants"], extra_group_cols=["inside"])
+    corr = gene_trait_correlations(lf, s["mac"], annos, anno_cfg, p["min_variants"], extra_group_cols=["inside"],
+                                   constant_as_zero=p.get("constant_score_as_zero", False))
     per_unit = _inside_vs_outside(
         corr.drop_nans().drop_nulls(subset=["value"]).select("region", "phenotype", "annotation", "inside", "value"),
         ["region", "phenotype"],
@@ -895,7 +905,7 @@ def ukbbgym_variance_benchmark(
         )
         if missing == "penalize":
             n_filled = df.select(pl.col(tools).null_count()).row(0, named=True)
-            assert all(n_filled[m] == 0 for m in models), "singletons without a DeepRVAT score"
+            assert all(n_filled[m] == 0 for m in models), "singletons without a PERLoF score"
             tools = [a for a in tools if n_filled[a] < df.height]  # a score that rates no variant is left out
             df = orient_and_penalize(df, tools, directions(anno_cfg))
             print(f"ukbbgym_variance / {st}: penalized values per score: "
@@ -1004,7 +1014,7 @@ def _stratum_cols(tools):
 def load_clinvar(cfg, models, clinvar_scores):
     """ClinVar SNPs (id, region) that are P/LP (label True) or B/LB (label False), with
     STRATUM_COLS, PLDDT_COLS, every configs/benchmarks.yaml score in the file and the
-    DeepRVAT scores."""
+    PERLoF scores."""
     s, path = cfg["clinvar"], cfg["paths"]["clinvar"]
     tools = _tools_in(path, cfg["scores_config"], models)
     sig = pl.col("clinical_significance").fill_null("")
@@ -1018,14 +1028,14 @@ def load_clinvar(cfg, models, clinvar_scores):
         .join(clinvar_scores.lazy(), on=["id", "region"], how="left")
         .collect()
     )
-    assert df.select(pl.col(list(models)).null_count()).sum_horizontal().item() == 0, "ClinVar variants without a DeepRVAT score"
+    assert df.select(pl.col(list(models)).null_count()).sum_horizontal().item() == 0, "ClinVar variants without a PERLoF score"
     return df
 
 
 def load_omim(cfg, models, omim_scores):
     """The songlab/omim variants (label True: OMIM pathogenic, False: gnomAD common) with
     their (id, region) rows in the annotation of the songlab sets (only rows in a gene): STRATUM_COLS, every
-    configs/benchmarks.yaml score in the annotation and the DeepRVAT scores."""
+    configs/benchmarks.yaml score in the annotation and the PERLoF scores."""
     path = cfg["paths"]["gpn_star_anno"]
     tools = _tools_in(path, cfg["scores_config"], models)
     bench = load_benchmark(cfg["paths"]["gpn_msa_data_dir"], "omim", "chr")[0].select("id", "label")
@@ -1040,20 +1050,20 @@ def load_omim(cfg, models, omim_scores):
     n_pos = bench["label"].sum()
     print(f"OMIM: {df.filter('label')['id'].n_unique()} of {n_pos} pathogenic and "
           f"{df.filter(~pl.col('label'))['id'].n_unique()} of {bench.height - n_pos} common variants are in a gene")
-    assert df.select(pl.col(list(models)).null_count()).sum_horizontal().item() == 0, "OMIM variants without a DeepRVAT score"
+    assert df.select(pl.col(list(models)).null_count()).sum_horizontal().item() == 0, "OMIM variants without a PERLoF score"
     return df
 
 
 def load_cosmic(cfg, models, cosmic_scores):
     """The COSMIC variants (label True) with their (id, region) rows (`_cosmic_rows`):
-    STRATUM_COLS, every configs/benchmarks.yaml score in the annotation and the DeepRVAT
+    STRATUM_COLS, every configs/benchmarks.yaml score in the annotation and the PERLoF
     scores."""
     return _load_rows(cfg, models, _cosmic_rows(cfg), cfg["paths"]["cosmic_anno"], cosmic_scores, True, "COSMIC")
 
 
 def load_gnomad_common(cfg, models, gnomad_scores):
     """The gnomAD common variants (label False) in the genes with a COSMIC variant
-    (`_gnomad_common_rows`), with STRATUM_COLS, the scores and the DeepRVAT scores."""
+    (`_gnomad_common_rows`), with STRATUM_COLS, the scores and the PERLoF scores."""
     return _load_rows(cfg, models, _gnomad_common_rows(cfg), cfg["paths"]["gpn_star_anno"], gnomad_scores, False, "gnomAD common")
 
 
@@ -1066,7 +1076,7 @@ def _load_rows(cfg, models, rows, path, scores, label, name):
         .collect()
     )
     print(f"{name}: {df['id'].n_unique()} variants, {df.height} (id, region) rows, {df['region'].n_unique()} genes")
-    assert df.select(pl.col(list(models)).null_count()).sum_horizontal().item() == 0, f"{name} variants without a DeepRVAT score"
+    assert df.select(pl.col(list(models)).null_count()).sum_horizontal().item() == 0, f"{name} variants without a PERLoF score"
     return df
 
 
@@ -1179,9 +1189,9 @@ def cosmic_vs_gnomad_benchmark(cfg, models, cosmic, gnomad_common, strata=DEFAUL
 
 
 def load_traitgym(cfg, models, traitgym_scores):
-    """{benchmark: one row per TraitGym variant (id, label, scores, DeepRVAT versions)}.
+    """{benchmark: one row per TraitGym variant (id, label, scores, PERLoF versions)}.
     Each score is oriented (higher = more deleterious) and takes its most deleterious
-    value over the variant's genes. A variant in no gene has no DeepRVAT score (null)."""
+    value over the variant's genes. A variant in no gene has no PERLoF score (null)."""
     anno_cfg = benchmark_anno_config(cfg, models, "traitgym")
     dirs = directions(anno_cfg)
     tools = [a for a in anno_cfg["annotation"] if a not in models]
@@ -1209,7 +1219,7 @@ def traitgym_benchmark(cfg, models, traitgym):
             .sort("mean", descending=True)
         )
         print(f"{name}: {res['n_pos'][0]} vs. {res['n_neg'][0]} variants, {out[name].height} scores; "
-              f"without a DeepRVAT score: {df.select(pl.col(list(models)[0]).is_null().mean()).item():.1%}")
+              f"without a PERLoF score: {df.select(pl.col(list(models)[0]).is_null().mean()).item():.1%}")
     return out
 
 
@@ -1602,7 +1612,7 @@ def ukbbgym_figure(cfg, ukbbgym, plddt, stratum="coding", plddt_plot="scatter", 
 
 
 def run(cfg, models=None, rerun=True, benchmarks=BENCHMARKS, strata=DEFAULT_STRATA, out_dir=None, kind="barplot"):
-    """Score the DeepRVAT versions `models` (default: the config's) on every variant set
+    """Score the PERLoF versions `models` (default: the config's) on every variant set
     `benchmarks` need, compute each benchmark for each stratum, and make the figures
     (`kind`: "boxplot" or "barplot" for the per-unit benchmarks, see `figures`).
     Returns (results {benchmark: {stratum: per_unit or None}}, figures {(benchmark, kind):
@@ -1658,8 +1668,8 @@ def main():
     parser.add_argument("--config", default=DEFAULT_CONFIG)
     parser.add_argument("--out-dir", required=True)
     parser.add_argument("--models", nargs="+", metavar="NAME=EXP_DIR",
-                        help="DeepRVAT versions to benchmark instead of the config's deeprvat_models")
-    parser.add_argument("--no-rerun", action="store_true", help="reuse the DeepRVAT scores in <exp_dir>/benchmark_scores")
+                        help="PERLoF versions to benchmark instead of the config's deeprvat_models")
+    parser.add_argument("--no-rerun", action="store_true", help="reuse the PERLoF scores in <exp_dir>/benchmark_scores")
     parser.add_argument("--rerun", nargs="+", metavar="NAME", help="re-score only these models (the others: as --no-rerun)")
     parser.add_argument("--benchmarks", nargs="+", default=BENCHMARKS, choices=BENCHMARKS)
     parser.add_argument("--strata", nargs="+", default=list(DEFAULT_STRATA), choices=list(STRATA))
