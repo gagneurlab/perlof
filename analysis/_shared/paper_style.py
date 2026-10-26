@@ -47,7 +47,8 @@ FONT_FAMILIES = ["Arial", "Helvetica", "DejaVu Sans"]
 _installed_fonts = {font.name for font in font_manager.fontManager.ttflist}
 FONT_FAMILY = next(family for family in FONT_FAMILIES if family in _installed_fonts)
 
-PERLOF = "p29_permask_balanced_hcz3_ens4"  # the one PERLoF model (PERLoF+ is dropped)
+# PERLOF = "p29_permask_balanced_hcz3_ens4"  # the one PERLoF model (PERLoF+ is dropped)
+PERLOF = "perlof_af_free"
 
 _variant_scores = yaml.safe_load((REPO / "configs" / "benchmarks.yaml").read_text())["variant_scores"]
 # score (column name) -> color / label, as in configs/benchmarks.yaml

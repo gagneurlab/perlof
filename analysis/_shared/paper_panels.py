@@ -51,6 +51,8 @@ from plotnine import (
 )
 
 from mizani.breaks import breaks_extended
+from mizani.transforms import trans
+from scipy.special import expit, logit
 
 from calibration_plots import (
     COARSE_BIN_EDGES,
@@ -74,6 +76,23 @@ from paper_style import (
 )
 
 AM_PLUS_LOFTEE = "am_plus_loftee"  # the baseline: 1 for LOFTEE HC, AlphaMissense for missense, 0 otherwise
+
+
+class _logit_trans(trans):
+    """The logit axis transform. mizani 0.14.6's own (trans='logit') never sets its breaks and label
+    functions (its __init__ skips the dataclass one) and fails when the axis is drawn."""
+
+    domain = (0, 1)
+    transform = staticmethod(logit)
+    inverse = staticmethod(expit)
+
+
+def _logit(x):
+    return (x / (1 - x)).log()
+
+
+def _expit(z):
+    return 1 / (1 + (-z).exp())
 
 
 def _with_fill(df, score_col="annotation"):
@@ -311,16 +330,20 @@ def panel_2a(benchmark_means, xlab="ClinVar coding,\nmean per-gene AUROC",
     benchmark_means = relabel(benchmark_means)  # tables exported before the renaming say "PerLoF"
     benchmark_means = _with_fill(benchmark_means)
     labels = benchmark_means
-    auroc_range = benchmark_means["clinvar_high"].max() - benchmark_means["clinvar_low"].min()
+    # the x offsets in logit units, as the axis draws them (a step in AUROC is much wider near 1)
+    low, high = logit(benchmark_means["clinvar_low"].min()), logit(benchmark_means["clinvar_high"].max())
+    auroc_range = high - low
     if "label_left" not in labels.columns:  # the side of each label; a given label_left column overrides it
-        labels = labels.with_columns(label_left=pl.col("clinvar_auroc") > benchmark_means["clinvar_low"].min() + auroc_range / 2)
+        labels = labels.with_columns(label_left=_logit(pl.col("clinvar_auroc")) > low + auroc_range / 2)
     labels = labels.with_columns(
-        label_x=pl.when("label_left").then(pl.col("clinvar_low") - 0.035 * auroc_range).otherwise(pl.col("clinvar_high") + 0.035 * auroc_range)
+        label_x=pl.when("label_left")
+        .then(_expit(_logit(pl.col("clinvar_low")) - 0.05 * auroc_range))
+        .otherwise(_expit(_logit(pl.col("clinvar_high")) + 0.05 * auroc_range))
     )
     # the PERLoF label: further left and up, with a leader line to its marker
     rho_range = benchmark_means["proteingym_high"].max() - benchmark_means["proteingym_low"].min()
     perlof_label = labels.filter(pl.col("annotation") == PERLOF).with_columns(
-        label_x=pl.col("clinvar_auroc") - 0.07 * auroc_range, label_y=pl.col("proteingym_rho") + 0.11 * rho_range
+        label_x=_expit(_logit(pl.col("clinvar_auroc")) - 0.07 * auroc_range), label_y=pl.col("proteingym_rho") + 0.11 * rho_range
     )
     labels = labels.filter(pl.col("annotation") != PERLOF)
     plot = (
@@ -333,6 +356,7 @@ def panel_2a(benchmark_means, xlab="ClinVar coding,\nmean per-gene AUROC",
         + geom_segment(aes(x="label_x", y="label_y", xend="clinvar_auroc", yend="proteingym_rho"), data=perlof_label, color="#808080", size=0.3)
         + geom_text(aes(x="label_x", y="label_y", label="label"), data=perlof_label, size=8.5, ha="right", va="bottom")
         + scale_y_continuous(expand=(0.08, 0))
+        + scale_x_continuous(trans=_logit_trans(), breaks=[0.7, 0.9, 0.95, 0.99])
         + scale_color_identity(guide=None)
         + scale_fill_identity(guide=None)
         + labs(x=xlab, y="ProteinGym, mean Spearman ρ")
