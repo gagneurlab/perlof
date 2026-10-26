@@ -4,14 +4,19 @@ training variants held out, route and score new variants, the ensemble mean)."""
 
 import copy
 import importlib.util
+import os
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import polars as pl
 import pytest
+import yaml
 
 from perlof.scoring import cmd_vep
+from perlof.sumstats_data import check_training_table, table_recipe
 
 from conftest import ANNOTATIONS, MODEL_CONFIG, N_FOLDS, TRAINING_CONFIG, random_annotations, training_table
 
@@ -100,6 +105,110 @@ def test_training_table(recipe):
     # all units of a gene in one fold, every fold used
     assert df.group_by("region").agg(pl.col("fold").n_unique())["fold"].max() == 1
     assert sorted(df["fold"].unique()) == [0, 1, 2]
+
+
+def test_training_table_other_anchor_columns(recipe):
+    """With `anchor_columns`, the anchor is the IVW mean effect of the variants with any of the
+    columns 1."""
+    columns = ["consequence_stop_gained", "consequence_missense_variant"]
+    path = recipe["annotation_file"]
+    pl.read_parquet(path).with_columns((pl.col(c) > 0).cast(pl.Float64) for c in columns).write_parquet(path)
+    df = build_training_table.build({**recipe, "anchor_columns": columns, "min_plof_variants": 1})
+    anchors = df.filter(pl.any_horizontal(pl.col(c) == 1 for c in columns)).group_by("unit").agg(
+        ((pl.col("w") * pl.col("beta")).sum() / pl.col("w").sum()).alias("expected"), pl.col("beta1").first()
+    )
+    assert anchors.height == df["unit"].n_unique()
+    np.testing.assert_allclose(anchors["beta1"], anchors["expected"])
+
+
+def test_training_table_min_abs_z_plof(recipe):
+    """min_abs_z_plof keeps the units whose anchor variants of AC 2-20 have an IVW mean effect with
+    |z| at least it: here every 4th variant has AC 2, so a unit has one LOFTEE HC variant of AC 2."""
+    ss = pl.read_parquet(recipe["sumstats_file"])
+    hc = pl.read_parquet(recipe["annotation_file"]).filter(pl.col("loftee_hc") == 1).select("id", "region")
+    ac2 = ss.join(hc, on=["id", "region"]).filter(pl.col("AC_proxy") == 2)
+    z = ac2.with_columns(z=(pl.col("mean_pheno_value") / pl.col("SE")).abs(), unit=pl.col("region") + "|" + pl.col("phenocode"))
+    threshold = float(z["z"].median())
+    df = build_training_table.build({**recipe, "min_abs_z_plof": threshold, "z_plof_allele_counts": [2, 20]})
+    full = build_training_table.build(recipe)
+    kept = set(z.filter(pl.col("z") >= threshold)["unit"])
+    assert set(df["unit"]) == set(full["unit"]) & kept and 0 < df["unit"].n_unique() < full["unit"].n_unique()
+
+
+def test_training_table_balance_plof_only(recipe):
+    """balance_plof_only: as many pLoF-only units as units significant for another mask, the same
+    ones for the same seed. Here the even genes are significant for pLoF with one trait and for
+    missense with another, so the missense units are subsampled to the pLoF-only ones."""
+    path = recipe["mask_pairs_file"]
+    pairs = pl.read_parquet(path)
+    # genes 0 and 4 lose their missense association: 6 pLoF-only units, 4 missense ones
+    pairs.filter(~((pl.col("annotation") == "missense|LC") & pl.col("region").is_in(["ENSG00000", "ENSG00004"]))).write_parquet(path)
+    full = build_training_table.build(recipe)
+    units = []
+    for seed in [0, 0, 1]:
+        df = build_training_table.build({**recipe, "balance_plof_only": {"seed": seed}})
+        units.append(sorted(df["unit"].unique()))
+    masks = pl.read_parquet(path).with_columns(unit=pl.col("region") + "|" + pl.col("phenocode"))
+    missense = set(masks.filter(pl.col("annotation") == "missense|LC")["unit"])
+    plof = set(masks.filter(pl.col("annotation") == "pLoF")["unit"]) - missense
+    kept = set(units[0])
+    assert len(kept & plof) == len(kept & missense) == len(set(full["unit"]) & missense)
+    assert kept - plof - missense == set(full["unit"]) - plof - missense  # no mask: kept
+    assert units[0] == units[1] and units[0] != units[2]
+
+
+def test_training_table_records_its_data(recipe, tmp_path, monkeypatch, caplog):
+    """The table records the `data` it was built from; training refuses it under another `data`. A
+    table without the record (built before it) gets it if the rows are the same, and is only replaced
+    with --overwrite."""
+    table = tmp_path / "training_table.parquet"
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml.safe_dump({"data": recipe, "training_table": str(table)}))
+
+    def main(*args):
+        monkeypatch.setattr("sys.argv", ["build_training_table.py", "--config", str(config_path), *args])
+        build_training_table.main()
+
+    build_training_table.build(recipe).write_parquet(table)  # an old table, no record
+    assert table_recipe(table) is None
+    with caplog.at_level("WARNING"):
+        check_training_table({"data": recipe, "training_table": str(table)})
+    assert "records no recipe" in caplog.text
+    main()
+    assert table_recipe(table) == recipe
+    check_training_table({"data": recipe, "training_table": str(table)})
+
+    changed = {**recipe, "min_variants_per_gene": 12}
+    with pytest.raises(ValueError, match="min_variants_per_gene"):
+        check_training_table({"data": changed, "training_table": str(table)})
+    config_path.write_text(yaml.safe_dump({"data": changed, "training_table": str(table)}))
+    with pytest.raises(SystemExit, match="--overwrite"):
+        main()
+    main("--overwrite")
+    assert table_recipe(table) == changed
+
+
+def test_ensemble_script(recipe, tmp_path):
+    """sumstats_ensemble.sh EXP_DIR: from the hand-written EXP_DIR/config.yaml it builds the table,
+    writes the seed configs and appends `ensemble_of`, keeping the config's comments; run again, it
+    changes nothing."""
+    exp = tmp_path / "exp"
+    exp.mkdir()
+    config = {"seed": 7, "n_seeds": 2, "data": recipe, "model": MODEL_CONFIG, "training": TRAINING_CONFIG}
+    (exp / "config.yaml").write_text("# my experiment\n" + yaml.safe_dump(config, sort_keys=False))
+    env = {**os.environ, "DRY_RUN": "1", "PYTHON": sys.executable}
+    for _ in range(2):
+        out = subprocess.run([str(SCRIPTS / "sumstats_ensemble.sh"), str(exp)], env=env, capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+    root = (exp / "config.yaml").read_text()
+    assert root.startswith("# my experiment\n") and root.count("ensemble_of") == 1
+    assert yaml.safe_load(root)["ensemble_of"] == [str(exp / "seed0"), str(exp / "seed1")]
+    assert table_recipe(exp / "training_table.parquet") == recipe
+    for k in range(2):
+        member = yaml.safe_load(open(exp / f"seed{k}" / "config.yaml"))
+        run = {key: v for key, v in config.items() if key != "n_seeds"}
+        assert member == {**run, "seed": 7 + k, "training_table": str(exp / "training_table.parquet")}
+    assert sum(line.startswith("sbatch ") for line in out.stdout.splitlines()) == 2
 
 
 # --- the crossfit models -----------------------------------------------------------------------

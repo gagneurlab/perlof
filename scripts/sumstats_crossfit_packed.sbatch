@@ -9,7 +9,7 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=12
 #SBATCH --mem=96G
-#SBATCH --partition=standard
+#SBATCH --partition=highperformance
 #SBATCH --gres=gpu:1
 #SBATCH --exclude=<cluster>
 #SBATCH --time=12:00:00

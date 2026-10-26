@@ -45,12 +45,12 @@ monotone has to pay for itself; `val_free_rms` shows its size. Its output layer 
 out_scale · N(0, 1/d_in), as H's.
 
 Free anchors (`beta1_free`): β1_j is a parameter, initialised at the anchor (the IVW mean β̂ of
-the unit's LOFTEE HC variants) and trained with φ (no weight decay; the weight EMA averages it
+the unit's anchor variants, by default its LOFTEE HC calls; `anchor_columns`) and trained with φ (no weight decay; the weight EMA averages it
 too). With `beta1_warmup_epochs` β1 stays at the anchor for that many epochs, so φ is fitted
 first and β1 freed after. ŷ = β1 · φ then only fixes φ up to a common factor (φ·c with β1/c fits
 as well), so the scale comes from `anchor_penalty` λ,
 
-    λ · (φ̄ − 1)²      φ̄ = Σ_k w_k φ_k / Σ_k w_k over all LOFTEE HC variants k of the batch,
+    λ · (φ̄ − 1)²      φ̄ = Σ_k w_k φ_k / Σ_k w_k over all anchor variants k of the batch,
                        whatever their unit
 
 `val_beta1_rel_change` (mean |β1_j / β1_j^init − 1|) shows how far the anchors moved.
@@ -75,8 +75,9 @@ from perlof.models.base import SumStatModelBase
 logger = logging.getLogger(__name__)
 
 NA_SUFFIX = "_is_na"
-# the anchor variants of `anchor_penalty`: the LOFTEE HC calls
-ANCHOR_COLUMN = "loftee_hc"
+# the default anchor variants (of the pLoF anchor β1 and of `anchor_penalty`): the LOFTEE HC calls.
+# `data.anchor_columns` replaces it: a variant is an anchor variant if any of the columns is 1
+ANCHOR_COLUMNS = ("loftee_hc",)
 # H's output weights and φ_free's start at out_scale · N(0, 1/d_in): φ ≈ 0 at init
 # instead of a sum of positive terms of order one (not exactly 0: |w| has no gradient there)
 HEAD_OUT_SCALE = 0.01
@@ -252,6 +253,7 @@ class PerlofModel(SumStatModelBase):
         score_transform_stats: Optional[Mapping[str, Sequence[float]]] = None,
         annotation_standardize_dict: Optional[dict] = None,
         model_class: str = "perlof",
+        anchor_columns: Sequence[str] = ANCHOR_COLUMNS,
     ):
         """
         annotations: names of the annotation columns, in batch order.
@@ -271,7 +273,7 @@ class PerlofModel(SumStatModelBase):
         free_skip: {"hidden": widths, "l2": λ_free}: the unconstrained φ_free([x, g]) added to φ (see the module docstring).
         beta1_free: learn β1_j, starting at `betas` (see the module docstring); needs `anchor_penalty` to fix the scale of φ.
         beta1_warmup_epochs: with beta1_free, keep β1 at the anchors (no gradient) for the first this many epochs.
-        anchor_penalty: λ of the penalty pulling the mean φ of the LOFTEE HC variants to 1 (`train_anchor_penalty`), or None.
+        anchor_penalty: λ of the penalty pulling the mean φ of the anchor variants to 1 (`train_anchor_penalty`), or None.
         optimizer: AdamW settings: "lr", "weight_decay", and the schedule: the lr is multiplied by "lr_decay" every "lr_decay_every" steps.
         betas: the training units' pLoF anchors β1_j ([n_genes]). Only needed for training; a loaded checkpoint restores them from its weights.
         sign_batch: the training batch, for the signs and lo / hi of the monotone scores where `score_signs` / `score_transform_stats` are not given. Not stored; the signs and lo / hi are.
@@ -279,6 +281,7 @@ class PerlofModel(SumStatModelBase):
         score_transform_stats: {score: [lo, hi]} of the oriented score; None: from `sign_batch`.
         annotation_standardize_dict: the annotation scaling the model was trained with, stored so that `perlof.scoring` can apply the same one.
         model_class: the registry name, stored so `perlof.models.load_model` picks this class.
+        anchor_columns: the 0/1 annotations of the anchor variants of `anchor_penalty` (any of them 1), as `data.anchor_columns` of the training table.
         """
         super().__init__()
         # everything but the anchors and the training batch goes into the checkpoint,
@@ -294,9 +297,10 @@ class PerlofModel(SumStatModelBase):
         annotations = list(annotations)
         self._anchor_idx = None
         if anchor_penalty is not None:
-            if ANCHOR_COLUMN not in annotations:
-                raise ValueError(f"anchor_penalty needs {ANCHOR_COLUMN!r} among the annotations")
-            self._anchor_idx = annotations.index(ANCHOR_COLUMN)
+            missing = [c for c in anchor_columns if c not in annotations]
+            if missing:
+                raise ValueError(f"anchor_penalty needs the anchor columns {missing} among the annotations")
+            self._anchor_idx = [annotations.index(c) for c in anchor_columns]
         # the context columns are partitioned with the scores (so that their NA flags
         # are paired with them) and told apart by name below
         part = partition_annotations(annotations, consequence_columns, [*score_columns, *context_columns], NA_SUFFIX)
@@ -394,6 +398,9 @@ class PerlofModel(SumStatModelBase):
         anchor = args["anchor_penalty"]
         if anchor is not None and (isinstance(anchor, bool) or not isinstance(anchor, (int, float)) or anchor < 0):
             raise ValueError(f"anchor_penalty must be null or a number >= 0, not {anchor!r}")
+        columns = args["anchor_columns"]
+        if isinstance(columns, str) or not columns or not all(isinstance(c, str) for c in columns):
+            raise ValueError(f"anchor_columns must be a non-empty list of column names, not {columns!r}")
         if args["beta1_free"] and not anchor:
             logger.warning("beta1_free without anchor_penalty: the scale of φ is not identified")
 
@@ -498,11 +505,11 @@ class PerlofModel(SumStatModelBase):
         return t["phi"], penalties, {"phi_free": t["phi_free"]}
 
     def _batch_penalties(self, phi: torch.Tensor, batch: dict) -> dict:
-        """`anchor_penalty`: (φ̄ − 1)², φ̄ the w-weighted mean φ of all the batch's LOFTEE HC
+        """`anchor_penalty`: (φ̄ − 1)², φ̄ the w-weighted mean φ of all the batch's anchor
         variants; 0 if the batch has none."""
         if self._anchor_idx is None:
             return {}
-        w = batch["weight"].float() * (batch["annotations"][:, self._anchor_idx] > 0.5).float()
+        w = batch["weight"].float() * (batch["annotations"][:, self._anchor_idx] > 0.5).any(1).float()
         if not (w > 0).any():
             value = phi.float().sum() * 0.0
         else:

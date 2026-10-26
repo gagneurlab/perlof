@@ -25,6 +25,7 @@ from pytorch_lightning.callbacks import Callback, EarlyStopping, ModelCheckpoint
 from pytorch_lightning.loggers import CSVLogger, WandbLogger
 
 from perlof.models import PerlofModel
+from perlof.models.perlof import ANCHOR_COLUMNS
 from perlof.models.base import OBJECTIVE
 from perlof.sumstats_data import make_gene_batch_dataloader, make_single_batch_dataloader
 
@@ -160,6 +161,8 @@ def train_once(config, batch_dict, betas, annotations, standardize_dict, model_d
         betas=betas,
         sign_batch=batch_dict["train"],
         annotation_standardize_dict=standardize_dict,
+        # the anchor variants of the training table
+        anchor_columns=list(config.get("data", {}).get("anchor_columns", ANCHOR_COLUMNS)),
         **copy.deepcopy(config["model"]),
     )
 

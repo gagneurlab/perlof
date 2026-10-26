@@ -2,12 +2,36 @@
 
 The released PERLoF model is `p29_permask_balanced_hcz3` of the model search: a `PerlofModel`
 trained on the AC 1 variants of 264 gene-trait units of 246 genes, cross-fitted over 5 gene folds,
-and the mean of 4 such runs that differ only in their seed. Two files describe it:
+and the mean of 4 such runs that differ only in their seed. One file describes it,
+`configs/genebass_sumstats.yaml`, which is also the template of an experiment's config:
 
-* `configs/training_table.yaml` says how the training data is made (see [Data](data.md));
-  `scripts/build_training_table.py` builds it into one parquet file, the training table.
-* `configs/genebass_sumstats.yaml` is the run config: the seed, the path of the training table,
-  `model` (the arguments of `PerlofModel`, the only place they are set) and `training`.
+* `seed` and `n_seeds`: the ensemble's members train with `seed` + 0 .. `n_seeds` - 1;
+* `data`: how the training data is made (see [Data](data.md)); `scripts/build_training_table.py`
+  builds it into one parquet file, the training table, at `training_table`;
+* `model`: the arguments of `PerlofModel`, the only place they are set;
+* `training`: batches, EMA, checkpointing, early stopping and the Lightning trainer.
+
+## An experiment
+
+```text
+EXP_DIR/
+  config.yaml                  hand-written: data, model, training, seed, n_seeds (+ ensemble_of, appended)
+  training_table.parquet       built from `data` (unless `training_table` points elsewhere)
+  seed<k>/config.yaml          generated: config.yaml with seed + k
+  seed<k>/crossfit/<model>/    fold0 .. fold4, full: the checkpoint and train_config.yaml,
+                               the config that model trained with
+```
+
+```bash
+mkdir EXP_DIR && cp configs/genebass_sumstats.yaml EXP_DIR/config.yaml   # then edit it
+scripts/sumstats_ensemble.sh EXP_DIR
+```
+
+Edit only `EXP_DIR/config.yaml`; the seed configs are rewritten from it. A seed that has trained
+already is not submitted again, with a warning if its config is no longer the one
+`EXP_DIR/config.yaml` gives. A change of `data` needs a new table: give `training_table` a new path
+(or drop it, for `EXP_DIR/training_table.parquet`); training refuses a table built from another
+`data`.
 
 | Piece | Module |
 |---|---|
@@ -70,12 +94,13 @@ variant, and the per-unit correlations. `--config` defaults to `configs/genebass
 ## The ensemble
 
 ```bash
-scripts/sumstats_ensemble.sh /path/to/experiments/perlof 4
+scripts/sumstats_ensemble.sh /path/to/experiments/perlof
 ```
 
-writes `seed0/ .. seed3/config.yaml` (the config with `seed` + k), submits one GPU job per seed
-(`scripts/sumstats_crossfit_packed.sbatch`: the six models in parallel, then `--score`) and writes
-the ensemble's `config.yaml`, which lists the seed dirs under `ensemble_of`. `DRY_RUN=1` prints the
+builds the training table if needed, writes `seed0/ .. seed<n_seeds - 1>/config.yaml` (the config
+with `seed` + k), submits one GPU job per seed (`scripts/sumstats_crossfit_packed.sbatch`: the six
+models in parallel, then `--score`) and appends `ensemble_of`, the seed dirs, to the experiment's
+`config.yaml`. `DRY_RUN=1` prints the
 `sbatch` calls instead of submitting. Single runs differ between seeds on non-coding variants;
 ensembles of 4 or more do not.
 

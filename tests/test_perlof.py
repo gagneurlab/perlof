@@ -135,6 +135,22 @@ def test_anchor_penalty_by_hand():
     assert _perlof(anchor_penalty=None)._batch_penalties(phi, {"annotations": x, "weight": w}) == {}
 
 
+def test_anchor_penalty_over_other_anchor_columns():
+    """With `anchor_columns`, the anchor variants are those with any of the columns 1; loftee_hc
+    then needn't be an annotation."""
+    annotations = [a for a in ANNOTATIONS if a != "loftee_hc"]
+    columns = ["consequence_stop_gained", "consequence_synonymous_variant"]
+    model = PerlofModel(annotations=annotations, n_genes=5, anchor_columns=columns, **{**GIVEN, "consequence_columns": ["consequence_"]})
+    x = random_annotations(V=6)[:, [ANNOTATIONS.index(a) for a in annotations]]
+    x[:, annotations.index(columns[0])] = torch.tensor([1, 0, 0, 1, 0, 0], dtype=torch.float32)
+    x[:, annotations.index(columns[1])] = torch.tensor([1, 1, 0, 0, 0, 0], dtype=torch.float32)
+    w = torch.tensor([1.0, 2.0, 1.0, 1.0, 1.0, 1.0])
+    phi = torch.tensor([0.5, 2.0, 9.0, 1.0, 9.0, 9.0])
+    ((_, value),) = model._batch_penalties(phi, {"annotations": x, "weight": w}).values()
+    pooled = (0.5 + 2 * 2.0 + 1.0) / 4
+    assert torch.isclose(value, torch.tensor((pooled - 1) ** 2))
+
+
 def test_avg_correlation_by_hand():
     """Pearson r per unit of the effect, sign-aligned with the unit's anchor, and φ; a unit with
     fewer than 2 variants is left out."""
@@ -161,6 +177,8 @@ def test_avg_correlation_by_hand():
     ({"beta1_warmup_epochs": -1}, "beta1_warmup_epochs must be"),
     ({"anchor_penalty": {"weight": 1.0}}, "anchor_penalty must be"),
     ({"anchor_penalty": -1.0}, "anchor_penalty must be"),
+    ({"anchor_columns": "loftee_hc"}, "anchor_columns must be"),
+    ({"anchor_columns": []}, "anchor_columns must be"),
 ])
 def test_invalid_options(overrides, match):
     with pytest.raises(ValueError, match=match):
@@ -240,12 +258,12 @@ def test_load_model_refuses(tmp_path, hparams, state, match):
 def test_default_config_is_the_models_arguments():
     """configs/genebass_sumstats.yaml: `model` sets every argument of PerlofModel that has no default
     and that a config can set, and only arguments of it; it builds the model over the annotations of
-    configs/training_table.yaml (every one in a class)."""
+    its `data` (every one in a class)."""
     config = yaml.safe_load(open(REPO / "configs" / "genebass_sumstats.yaml"))
     params = inspect.signature(PerlofModel.__init__).parameters
     required = {n for n, p in params.items() if p.default is inspect.Parameter.empty} - {"self", "annotations", "n_genes"}
     assert required <= set(config["model"]) <= set(params)
-    annotations = yaml.safe_load(open(REPO / "configs" / "training_table.yaml"))["annotations"]
+    annotations = config["data"]["annotations"]
     model = PerlofModel(
         annotations=annotations, n_genes=3, **config["model"],
         score_signs={s: 1.0 for s in config["model"]["score_columns"]},

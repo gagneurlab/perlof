@@ -4,9 +4,11 @@ The training table (scripts/build_training_table.py) has one row per (variant, g
 id, region (the gene), unit, phenotype, Pvalue, beta, SE, w, beta1, fold, and then the model's
 annotations, raw, in the model's order. `load_training_table` reads it; per model, `drop_heldout`
 removes its held-out fold, `split_train_val` splits the rest and `make_batches` lays out the
-batches `SumStatModelBase` trains on.
+batches `SumStatModelBase` trains on. The table records the config's `data` section it was built
+from (`table_recipe`); `check_training_table` compares it with a config's.
 """
 
+import json
 import logging
 
 import numpy as np
@@ -19,6 +21,8 @@ logger = logging.getLogger(__name__)
 TABLE_COLUMNS = ("id", "region", "unit", "phenotype", "Pvalue", "beta", "SE", "w", "beta1", "fold")
 # the suffix of an annotation's missing-value flag
 NA_SUFFIX = "_is_na"
+# the parquet metadata key of the `data` section a training table was built from (JSON)
+RECIPE_KEY = "perlof_data"
 
 
 def annotation_columns(training_table) -> list:
@@ -28,6 +32,29 @@ def annotation_columns(training_table) -> list:
     if missing:
         raise ValueError(f"{training_table} lacks the columns {missing}")
     return [c for c in columns if c not in TABLE_COLUMNS]
+
+
+def table_recipe(training_table):
+    """The `data` section the training table was built from (build_training_table.py stores it in
+    the parquet metadata), or None for a table built before it did."""
+    recipe = pl.read_parquet_metadata(training_table).get(RECIPE_KEY)
+    return None if recipe is None else json.loads(recipe)
+
+
+def check_training_table(config):
+    """Raise if `config["training_table"]` was built from another `data` section than the config's.
+    A table without a recorded recipe can't be checked: a warning."""
+    if "data" not in config:
+        return
+    recipe = table_recipe(config["training_table"])
+    if recipe is None:
+        logger.warning("%s records no recipe: can't check it against the config's `data`", config["training_table"])
+    elif recipe != config["data"]:
+        changed = sorted(k for k in set(recipe) | set(config["data"]) if recipe.get(k) != config["data"].get(k))
+        raise ValueError(
+            f"{config['training_table']} was built from another `data` section (differs in {changed}): "
+            "rebuild it (scripts/build_training_table.py) or point training_table at a new path"
+        )
 
 
 def load_training_table(training_table):

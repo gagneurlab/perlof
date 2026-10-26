@@ -29,6 +29,9 @@ variant_scores:
     p29_permask_balanced_hcz3_ens4:
       color: "#713E72"
       label: "PERLoF"
+    perlof_af_free:
+      color: "#B07AA1"
+      label: "PERLoF (AF-free)"
 
   plof:
     loftee_hc:
@@ -101,6 +104,14 @@ variant_scores:
       color: "#E5A82D"
       label: "popEVE"
       direction: -1
+
+    misfit_d:
+      color: "#E5A82D"
+      label: "MisFit_D"
+
+    misfit_s:
+      color: "#E5A82D"
+      label: "MisFit_S"
 
   genetic_diversity:
     cadd_raw:

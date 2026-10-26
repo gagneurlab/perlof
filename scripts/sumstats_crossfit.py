@@ -1,7 +1,7 @@
 """Cross-fitted PERLoF models, their held-out scores, and scoring new variants with them.
 
-The training table (scripts/build_training_table.py, `training_table` in the config) assigns
-every gene to one of N cross-fitting folds (`fold`).
+The training table (scripts/build_training_table.py from the config's `data`, `training_table` in
+the config) assigns every gene to one of N cross-fitting folds (`fold`).
 
 * `fold{k}`: trained on every gene outside fold k, split into train and val units
   (`split_train_val`), so it has seen none of fold k's variants, neither as a training target
@@ -18,7 +18,7 @@ every gene to one of N cross-fitting folds (`fold`).
     python sumstats_crossfit.py --exp-dir EXP --apply new_variants.parquet --output new_scores.parquet
 
 With `ensemble_of` in the config (a list of crossfit experiment dirs, the same data with different
-seeds; scripts/sumstats_ensemble.sh writes it), `--apply` gives every variant the mean score of the
+seeds; scripts/sumstats_ensemble.sh adds it to the experiment's config.yaml), `--apply` gives every variant the mean score of the
 members.
 
 Routing (`perlof.release.route`, used by --apply): every variant of a training gene -- a training row or not,
@@ -51,6 +51,7 @@ from perlof.models import load_model, score_variants
 from perlof.release import fill_annotations, route
 from perlof.scoring import cmd_vep
 from perlof.sumstats_data import (
+    check_training_table,
     drop_heldout,
     load_training_table,
     make_batches,
@@ -104,6 +105,7 @@ def gene_split(df, name):
 
 
 def train(config, out_dir, name):
+    check_training_table(config)
     df, annotations = load_training_table(config["training_table"])
     names = model_names(n_folds_of(df))
     if name not in names:
