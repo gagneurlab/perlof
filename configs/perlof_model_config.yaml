@@ -1,0 +1,188 @@
+seed: 1000
+n_seeds: 4
+
+# How the training data is made, the recipe of scripts/build_training_table.py.
+data:
+  sumstats_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/genebass/genebass_variant_effects_more_genes_allburdens_burden_P6.7e-7.parquet
+  annotation_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/genebass_more_vars/vep_annotations_processed_cadd_fill_na.parquet
+  mask_pairs_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/genebass/genebass_gene_trait_pairs_pLoF_missense_P0.05_20missingness.parquet
+  masks:
+  - pLoF
+  - missense|LC
+  gene_pval_threshold: 6.7e-07
+  max_allele_count: 1
+  min_plof_variants: 3
+  min_abs_beta1: 0.02
+  min_variants_per_gene: 10
+  n_folds: 5
+  # only units whose anchor variants of AC 2-20 have an IVW mean effect with |z| >= 3
+  min_abs_z_plof: 3
+  z_plof_allele_counts:
+  - 2
+  - 20
+  # the anchor variants (of beta1, min_plof_variants, min_abs_z_plof and the anchor penalty): any of these 1
+  anchor_columns:
+  - consequence_stop_gained
+  - consequence_frameshift_variant
+  - consequence_splice_donor_variant
+  - consequence_splice_acceptor_variant
+  # the model's inputs, in this order
+  annotations:
+  - consequence_frameshift_variant
+  - consequence_inframe_deletion
+  - consequence_inframe_insertion
+  - consequence_missense_variant
+  - consequence_protein_altering_variant
+  - consequence_splice_acceptor_variant
+  - consequence_splice_donor_variant
+  - consequence_splice_region_variant
+  - consequence_start_lost
+  - consequence_stop_gained
+  - consequence_stop_lost
+  - pangolin_score
+  - pangolin_score_is_na
+  - relative_cds_position
+  - relative_cds_position_is_na
+  - variant_length
+  - variant_length_is_na
+  - next_in_frame_relative
+  - next_in_frame_relative_is_na
+  - nmdetective_ai
+  - nmdetective_ai_is_na
+  - nmdetective_bplus
+  - nmdetective_bplus_is_na
+  - gpn_score
+  - gpn_score_is_na
+  - gpn-star-hg38-v100-200m
+  - gpn-star-hg38-v100-200m_is_na
+  - gpn-star-hg38-p243-200m
+  - gpn-star-hg38-p243-200m_is_na
+  - gpn-star-hg38-m447-200m
+  - gpn-star-hg38-m447-200m_is_na
+  - is_insertion
+  - is_deletion
+  - ted_domain
+  - low_complexity_domain
+  - absplice2_max
+  - absplice2_max_is_na
+  - cpt1_llr
+  - cpt1_llr_is_na
+  - consequence_coding_sequence_variant
+  - consequence_intron_variant
+  - consequence_splice_donor_region_variant
+  - consequence_start_retained_variant
+  - consequence_stop_retained_variant
+  - consequence_synonymous_variant
+  - plddt_ordered
+  - esmc_llr
+  - esmc_llr_is_na
+  - plddt_ordered_is_na
+  - vesm3b
+  - vesm3b_is_na
+  # gene|phenocode units left out: none, the filters above select the units
+  units_to_exclude: []
+
+# The training table built from `data`, the only data file training reads. The table records the
+# `data` it was built from, and training refuses a table built from another one. sumstats_ensemble.sh
+# builds it if it doesn't exist; without this key (as here: `data` differs from the released model's)
+# it is EXP_DIR/training_table.parquet.
+
+# PerlofModel's arguments (see its docstring): the scores enter monotonically, range-scaled onto
+# [0, 1] and clamped to score_clamp ([0, .inf]: the top open), a missing score at 0 (the benign end);
+# each is scaled by a context gate. Plus a small unconstrained part (free_skip, shrunk by its l2
+# penalty), anchors learned from the pLoF anchor after beta1_warmup_epochs, and the anchor penalty
+# that pulls the mean score of the anchor variants (the PTVs) to 1, which fixes the scale of the score.
+# Every annotation of the training table must be in one class: a consequence flag, a monotone score,
+# a context feature, or the `_is_na` flag of a score or context feature.
+model:
+  consequence_columns:
+  - consequence_
+  - is_insertion
+  - is_deletion
+  - ted_domain
+  - low_complexity_domain
+  - plddt_ordered
+  score_columns:
+  - cpt1_llr
+  - esmc_llr
+  - pangolin_score
+  - absplice2_max
+  - gpn_score
+  - gpn-star-hg38-v100-200m
+  - gpn-star-hg38-p243-200m
+  - gpn-star-hg38-m447-200m
+  - vesm3b
+  context_columns:
+  - relative_cds_position
+  - variant_length
+  - nmdetective_ai
+  - nmdetective_bplus
+  - next_in_frame_relative
+  score_clamp:
+  - 0.0
+  - .inf
+  score_hidden:
+  - 32
+  score_activation: tanh
+  score_dim: 4
+  ctx_hidden:
+  - 8
+  - 8
+  - 8
+  - 8
+  ctx_dropout: 0.2
+  head_hidden:
+  - 32
+  - 32
+  head_activation:
+  - tanh
+  - mono_gelu
+  mono_dropout: 0.2
+  free_skip:
+    hidden:
+    - 16
+    l2: 10.0
+  beta1_free: true
+  beta1_warmup_epochs: 100
+  anchor_penalty: 1.0
+  optimizer:
+    lr: 0.001
+    lr_decay: 1.0
+    lr_decay_every: 1000
+    weight_decay: 0.01
+
+# Training (perlof.train): batches of gene_batch_size units; the checkpoint is the best
+# val_avg_correlation from epoch checkpoint.start_epoch on, of an exponential moving average of the
+# weights (ema_decay). Early stopping counts from the same epoch, against the best since.
+training:
+  gene_batch_size: 16
+  ema_decay: 0.995
+  checkpoint:
+    start_epoch: 200
+  early_stopping:
+    start_epoch: 200
+    patience: 50
+    min_delta: 1.0e-07
+    mode: max
+    verbose: true
+  pl_trainer:
+    accelerator: auto
+    devices: 1
+    check_val_every_n_epoch: 1
+    enable_progress_bar: false
+    gradient_clip_val: 0.5
+    log_every_n_steps: 50
+    max_epochs: 2000
+    min_epochs: 500
+    precision: bf16-mixed
+  # metrics go to <model dir>/logs/metrics.csv; to log to wandb instead:
+  # wandb:
+  #   project: deeprvat_sumstats
+  #   entity: deeprvat2
+
+# Written by scripts/sumstats_ensemble.sh: the members, whose mean score is this experiment's.
+ensemble_of:
+- ~/projects/perlof/s_deeprvat2_sumstats/experiments/perlof_af_free/seed0
+- ~/projects/perlof/s_deeprvat2_sumstats/experiments/perlof_af_free/seed1
+- ~/projects/perlof/s_deeprvat2_sumstats/experiments/perlof_af_free/seed2
+- ~/projects/perlof/s_deeprvat2_sumstats/experiments/perlof_af_free/seed3
