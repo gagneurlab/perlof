@@ -10,45 +10,7 @@ functions.
 """
 
 import polars as pl
-from plotnine import (
-    aes,
-    annotate,
-    coord_cartesian,
-    coord_flip,
-    element_blank,
-    element_text,
-    facet_grid,
-    facet_wrap,
-    geom_abline,
-    geom_blank,
-    geom_hline,
-    geom_line,
-    geom_linerange,
-    geom_path,
-    geom_point,
-    geom_rect,
-    geom_ribbon,
-    geom_segment,
-    geom_text,
-    geom_tile,
-    geom_vline,
-    ggplot,
-    guide_legend,
-    guides,
-    labs,
-    position_dodge,
-    scale_color_identity,
-    scale_color_manual,
-    scale_fill_gradient2,
-    scale_fill_identity,
-    scale_fill_manual,
-    scale_linetype_identity,
-    scale_linetype_manual,
-    scale_shape_manual,
-    scale_x_continuous,
-    scale_y_continuous,
-    scale_y_log10,
-)
+from plotnine import *
 
 from mizani.breaks import breaks_extended
 from mizani.transforms import trans
@@ -320,13 +282,11 @@ LABEL_SPREAD = {"only_move": {"text": "y", "static": "y", "explode": "y", "pull"
                 "arrowprops": {"arrowstyle": "-", "color": "#B3B3B3", "lw": 0.3}}
 
 
-def panel_2a(benchmark_means, xlab="ClinVar coding,\nmean per-gene AUROC",
-             figure_size=mm(SINGLE_COLUMN_MM, 75)):
+def panel_2a(benchmark_means, figure_size=mm(SINGLE_COLUMN_MM, 75)):
     """One point per score: ClinVar coding mean per-gene AUROC (x) vs. ProteinGym mean Spearman ρ
     (y) with both CIs, from `benchmark_means` (annotation, label, color, missense_only,
     clinvar_auroc, clinvar_low, clinvar_high, proteingym_rho, proteingym_low, proteingym_high).
-    PERLoF's label is set off from its marker with a leader line. `xlab`: the ClinVar stratum, for
-    the same scatter on another one."""
+    PERLoF's label is set off from its marker with a leader line."""
     benchmark_means = relabel(benchmark_means)  # tables exported before the renaming say "PerLoF"
     benchmark_means = _with_fill(benchmark_means)
     labels = benchmark_means
@@ -359,7 +319,7 @@ def panel_2a(benchmark_means, xlab="ClinVar coding,\nmean per-gene AUROC",
         + scale_x_continuous(trans=_logit_trans(), breaks=[0.7, 0.9, 0.95, 0.99])
         + scale_color_identity(guide=None)
         + scale_fill_identity(guide=None)
-        + labs(x=xlab, y="ProteinGym, mean Spearman ρ")
+        + labs(x="ClinVar coding, mean per-gene AUROC", y="ProteinGym, mean Spearman ρ")
         + theme_paper(figure_size=figure_size, axis_title_x=element_text(linespacing=1.4))
     )
     missense_only = benchmark_means.filter("missense_only")
@@ -925,8 +885,8 @@ def panel_plddt_scatter(plddt_means, metric, title=None, subtitle=None, inside="
         plot
         + geom_point(aes(color="color", fill="fill"), size=1.6, stroke=0.4)
         + geom_text(aes(label="label"), size=7, adjust_text=SCATTER_LABEL_SPREAD, ha="right", va="bottom")
-        + scale_x_continuous(expand=(0.15, 0))
-        + scale_y_continuous(expand=(0.18, 0))
+        # + scale_x_continuous(expand=(0.15, 0))
+        # + scale_y_continuous(expand=(0.18, 0))
         + scale_color_identity(guide=None)
         + scale_fill_identity(guide=None)
         + labs(x=f"{metric}, {inside}", y=f"{metric}, {outside}", title=title, subtitle=subtitle)
