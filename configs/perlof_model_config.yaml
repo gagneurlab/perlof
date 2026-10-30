@@ -182,7 +182,7 @@ training:
 
 # Written by scripts/sumstats_ensemble.sh: the members, whose mean score is this experiment's.
 ensemble_of:
-- ~/projects/perlof/s_deeprvat2_sumstats/experiments/perlof_af_free/seed0
-- ~/projects/perlof/s_deeprvat2_sumstats/experiments/perlof_af_free/seed1
-- ~/projects/perlof/s_deeprvat2_sumstats/experiments/perlof_af_free/seed2
-- ~/projects/perlof/s_deeprvat2_sumstats/experiments/perlof_af_free/seed3
+  - ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_af_free/seed0
+  - ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_af_free/seed1
+  - ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_af_free/seed2
+  - ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_af_free/seed3
