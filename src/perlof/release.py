@@ -35,6 +35,7 @@ import argparse
 import datetime
 import hashlib
 import logging
+import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -55,6 +56,11 @@ KEY = ["id", "region"]
 # the output columns, as those of `sumstats_crossfit.py --apply`
 OUTPUT_COLUMNS = ["id", "region", "score", "model", "is_training_row", "in_training_gene", "id_in_training_data"]
 CHUNK_SIZE = 1_000_000
+# a member collapsed in training (`collapse`): φ varies less than this (SD) over its training variants (a healthy
+# one: ~0.3), or for more than this share of them the last head layer is flat (`head_dead_fraction`; a healthy
+# one: <= 0.1, a collapsed tanh head 1, also where the free part still spreads φ to an SD of ~0.12)
+MIN_PHI_SD = 0.05
+MAX_HEAD_DEAD = 0.5
 # a row (variant x gene) is coding if one of these is set: a consequence in the coding sequence of
 # the annotated transcript, or a LOFTEE call (which includes the essential splice sites)
 CODING_COLUMNS = [
@@ -235,11 +241,29 @@ def _routing_rows(crossfit_dir):
     )
 
 
-def export(members, output, training_table, name="crossfit", label="PERLoF") -> Path:
+def collapse(model, x_raw: np.ndarray) -> dict:
+    """phi_sd, head_dead (`head_dead_fraction`) of `model` over raw annotations [V, A] (its training variants), and
+    collapsed: phi_sd < MIN_PHI_SD or head_dead > MAX_HEAD_DEAD."""
+    cols = list(model.hparams.annotations)
+    x, _ = smart_standardize(x_raw, cols, model.hparams.annotation_standardize_dict)
+    a = torch.tensor(x, dtype=torch.float32, device=next(model.parameters()).device)
+    with torch.no_grad():
+        sd = float(score_variants(model, a).std())
+    dead = model.head_dead_fraction(a) if hasattr(model, "head_dead_fraction") else 0.0
+    return {"phi_sd": sd, "head_dead": dead, "collapsed": sd < MIN_PHI_SD or dead > MAX_HEAD_DEAD}
+
+
+def training_annotations(training_table, cols) -> np.ndarray:
+    """The raw annotations `cols` of the training table's rows, NaN as 0 (for `collapse`)."""
+    return np.nan_to_num(pl.read_parquet(training_table, columns=list(cols)).to_numpy().astype(np.float64))
+
+
+def export(members, output, training_table, name="crossfit", label="PERLoF", check_collapse=True) -> Path:
     """Write the bundle of an ensemble to `output` (a new directory): `members` are its crossfit
     experiments (each with <member>/<name>/{fold0..,full}/best_model.ckpt and
     training_variant_scores.parquet), trained on `training_table` with different seeds. Each
-    slimmed checkpoint is checked to score as its original. The manifest records the annotation
+    slimmed checkpoint is checked to score as its original and, with `check_collapse`, not to have
+    collapsed in training (`collapse`). The manifest records the annotation
     pipeline's fill values (`missing_value_specs`), so that `score` can fill nulls as it does."""
     members, output = [Path(m) for m in members], Path(output)
     if output.exists():
@@ -250,46 +274,61 @@ def export(members, output, training_table, name="crossfit", label="PERLoF") -> 
             raise ValueError(f"{m}: other training variants or folds than {members[0]}")
     names = model_names(int(rows["fold"].max()) + 1)
     output.mkdir(parents=True)
-    rows.write_parquet(output / "routing.parquet")
-    annotations, seeds = None, []
-    for k, member in enumerate(members):
-        seed = f"seed{k}"
-        (output / seed).mkdir()
-        seeds.append({"name": seed, "source": member.name})
-        for model_name in names:
-            original = member / name / model_name / "best_model.ckpt"
-            slim = slim_checkpoint(original)
-            cols = slim["hyper_parameters"]["annotations"]
-            if annotations is None:
-                annotations = list(cols)
-            elif list(cols) != annotations:
-                raise ValueError(f"{original}: other annotations than the other models")
-            path = output / seed / f"{model_name}.ckpt"
-            torch.save(slim, path)
-            # standardised-scale random annotations
-            x = torch.randn(2000, len(cols), generator=torch.Generator().manual_seed(0))
-            with torch.no_grad():
-                a = score_variants(load_model(original), x)
-                b = score_variants(model_from_checkpoint(torch.load(path, weights_only=True), path), x)
-            if not torch.equal(a, b):
-                raise AssertionError(f"{path} scores differently from {original}")
-    files = sorted(p.relative_to(output).as_posix() for p in output.rglob("*") if p.is_file())
-    manifest = {
-        "format": FORMAT,
-        "label": label,
-        "created": datetime.date.today().isoformat(),
-        "annotations": annotations,
-        "n_folds": len(names) - 1,
-        "models": names,
-        "seeds": seeds,
-        "n_training_variants": rows.height,
-        "missing_values": missing_value_specs(training_table, annotations),
-        "files": {f: _sha256(output / f) for f in files},
-    }
-    with open(output / "manifest.yaml", "w") as f:
-        yaml.safe_dump(manifest, f, sort_keys=False)
-    logger.info("Wrote %s: %d seeds x %d models, %d training variants", output, len(seeds), len(names), rows.height)
-    return output
+    # a refused member (e.g. collapsed) leaves no partial bundle behind, which would look like one to load
+    try:
+        rows.write_parquet(output / "routing.parquet")
+        annotations, seeds, train_raw = None, [], None
+        for k, member in enumerate(members):
+            seed = f"seed{k}"
+            (output / seed).mkdir()
+            seeds.append({"name": seed, "source": member.name})
+            for model_name in names:
+                original = member / name / model_name / "best_model.ckpt"
+                slim = slim_checkpoint(original)
+                cols = slim["hyper_parameters"]["annotations"]
+                if annotations is None:
+                    annotations = list(cols)
+                elif list(cols) != annotations:
+                    raise ValueError(f"{original}: other annotations than the other models")
+                path = output / seed / f"{model_name}.ckpt"
+                torch.save(slim, path)
+                # standardised-scale random annotations
+                x = torch.randn(2000, len(cols), generator=torch.Generator().manual_seed(0))
+                with torch.no_grad():
+                    a = score_variants(load_model(original), x)
+                    b = score_variants(model_from_checkpoint(torch.load(path, weights_only=True), path), x)
+                if not torch.equal(a, b):
+                    raise AssertionError(f"{path} scores differently from {original}")
+                if check_collapse:
+                    if train_raw is None:
+                        train_raw = training_annotations(training_table, cols)
+                    c = collapse(load_model(original), train_raw)
+                    if c["collapsed"]:
+                        raise AssertionError(
+                            f"{original}: collapsed in training (φ SD {c['phi_sd']:.3g} over the training variants, last "
+                            f"head layer flat for {c['head_dead']:.0%} of them); leave this member out "
+                            "or train it again with another seed"
+                        )
+        files = sorted(p.relative_to(output).as_posix() for p in output.rglob("*") if p.is_file())
+        manifest = {
+            "format": FORMAT,
+            "label": label,
+            "created": datetime.date.today().isoformat(),
+            "annotations": annotations,
+            "n_folds": len(names) - 1,
+            "models": names,
+            "seeds": seeds,
+            "n_training_variants": rows.height,
+            "missing_values": missing_value_specs(training_table, annotations),
+            "files": {f: _sha256(output / f) for f in files},
+        }
+        with open(output / "manifest.yaml", "w") as f:
+            yaml.safe_dump(manifest, f, sort_keys=False)
+        logger.info("Wrote %s: %d seeds x %d models, %d training variants", output, len(seeds), len(names), rows.height)
+        return output
+    except BaseException:
+        shutil.rmtree(output, ignore_errors=True)
+        raise
 
 
 @dataclass

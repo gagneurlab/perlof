@@ -32,6 +32,20 @@ LEGACY_HPARAMS = {
 }
 # hparams of dropped validation metrics: removed on load, whatever their value
 DROPPED_HPARAMS = ("metrics", "val_top_k")
+# options of the experimental models (branch experiments/2026-10-30-gene-constraint), which this PERLoF
+# does not have: a checkpoint trained with that code (e.g. the released perlof_leakyt) is read if they
+# are at these values, which are its model's (removed on load); `zero_columns` only matters with a
+# zero_penalty
+EXPERIMENTAL_HPARAMS = {
+    "mono_init": None,
+    "anchor_mode": "pooled",
+    "anchor_min": None,
+    "score_na_in_context": True,
+    "zero_penalty": None,
+}
+# that code's `activation_version` 2 renamed this PERLoF's "mono_gelu" (the softplus pair) "mono_softplus"
+# and gave the name to a Gaussian one, which this PERLoF does not have
+V2_ACTIVATIONS = {"mono_softplus": "mono_gelu", "tanh": "tanh", "leaky_tanh": "leaky_tanh"}
 
 
 def _current_hparams(hparams: dict) -> dict:
@@ -46,6 +60,20 @@ def _current_hparams(hparams: dict) -> dict:
                 raise ValueError(f"checkpoint has {name}: {given!r}; PERLoF supports only {value!r}")
     for name in DROPPED_HPARAMS:
         hp.pop(name, None)
+    for name, value in EXPERIMENTAL_HPARAMS.items():
+        if name in hp:
+            given = hp.pop(name)
+            if given != value:
+                raise ValueError(f"checkpoint has {name}: {given!r}; PERLoF supports only {value!r}")
+    hp.pop("zero_columns", None)
+    if hp.pop("activation_version", 1) >= 2:
+        for name in ("score_activation", "head_activation"):
+            value = hp.get(name)
+            names = [value] if isinstance(value, str) else list(value or [])
+            unknown = [a for a in names if a not in V2_ACTIVATIONS]
+            if unknown:
+                raise ValueError(f"checkpoint has {name} {unknown!r} (activation_version 2); PERLoF supports {sorted(V2_ACTIVATIONS)}")
+            hp[name] = V2_ACTIVATIONS[value] if isinstance(value, str) else [V2_ACTIVATIONS[a] for a in names]
     if "free_skip" not in hp or hp["free_skip"] is None:
         raise ValueError("checkpoint has no free_skip: a model of an earlier release (p16, p19), no longer supported")
     free = dict(hp["free_skip"])

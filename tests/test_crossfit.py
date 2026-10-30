@@ -208,7 +208,8 @@ def test_ensemble_script(recipe, tmp_path):
         member = yaml.safe_load(open(exp / f"seed{k}" / "config.yaml"))
         run = {key: v for key, v in config.items() if key != "n_seeds"}
         assert member == {**run, "seed": 7 + k, "training_table": str(exp / "training_table.parquet")}
-    assert sum(line.startswith("sbatch ") for line in out.stdout.splitlines()) == 2
+    # the 2 seed jobs and the export of the bundle after them
+    assert sum(line.startswith("sbatch ") for line in out.stdout.splitlines()) == 3
 
 
 # --- the crossfit models -----------------------------------------------------------------------
@@ -304,7 +305,8 @@ def test_apply_ensemble_is_the_members_mean(experiments, tmp_path):
 def bundle(experiments):
     from perlof.release import export
 
-    return export(experiments.members, experiments.root / "bundle", experiments.table)
+    # the toy models train a few epochs: φ barely varies, so no collapse check
+    return export(experiments.members, experiments.root / "bundle", experiments.table, check_collapse=False)
 
 
 def test_bundle_scores_as_the_ensemble(experiments, bundle, tmp_path):
