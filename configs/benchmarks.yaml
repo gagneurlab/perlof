@@ -31,7 +31,7 @@ variant_scores:
       label: "PERLoF"
     perlof_af_free:
       color: "#B07AA1"
-      label: "PERLoF (AF-free)"
+      label: "PERLoF"
 
   plof:
     loftee_hc:
