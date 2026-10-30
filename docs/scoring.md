@@ -5,9 +5,9 @@ There are two ways to get PERLoF scores for your variants:
 | | needs | covers |
 |---|---|---|
 | **Look up** the precomputed scores | one parquet file | every coding SNV of the GENCODE 47 protein-coding genes, 103.75 M (id, gene) pairs |
-| **Score** with the model bundle | `pip install perlof`, the bundle (1 MB), your variants' 58 annotations | any coding variant: indels, other transcripts |
+| **Score** with the model bundle | `pip install perlof`, the bundle (1 MB), your variants' 47 annotations | any coding variant: indels, other transcripts |
 
-Both give the score of the released model (`p29_permask_balanced_hcz3`, the mean of 4 seeds), and
+Both give the score of the released model (`perlof_leakyt`, the mean of 4 seeds), and
 both score every variant with a model that has not seen it in training (see [Routing](#routing)).
 
 !!! warning "Coding variants only"
@@ -67,7 +67,7 @@ against the manifest's checksums.
 A parquet, csv or tsv file with one row per (variant, gene):
 
 * `id` and `region` (the Ensembl gene id; null for a variant outside any gene);
-* the model's 58 annotation columns, raw (not scaled), listed in `manifest.yaml`. A missing score
+* the model's 47 annotation columns, raw (not scaled), listed in `manifest.yaml`. A missing score
   can be **null**: it gets the value the annotation pipeline fills in and its `<score>_is_na` flag
   is set, so the flag columns can be left out (`manifest.yaml`, `missing_values`). Consequence
   columns (`consequence_*`) a file lacks are 0. Any other column a file lacks is an error that names

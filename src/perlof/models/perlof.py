@@ -97,7 +97,18 @@ def mono_gelu(z: torch.Tensor) -> torch.Tensor:
 
 
 # both increasing
-ACTIVATIONS = {"tanh": torch.tanh, "mono_gelu": mono_gelu}
+# the slope of `leaky_tanh` where tanh is flat
+LEAKY_TANH_SLOPE = 0.05
+
+
+def leaky_tanh(z: torch.Tensor) -> torch.Tensor:
+    """tanh(z) + LEAKY_TANH_SLOPE · z: tanh's flat ends, but a slope of at least LEAKY_TANH_SLOPE, so a unit
+    driven far into saturation still gets a gradient back (a tanh head can saturate for every variant and stay
+    there, φ then constant)."""
+    return torch.tanh(z) + LEAKY_TANH_SLOPE * z
+
+
+ACTIVATIONS = {"tanh": torch.tanh, "mono_gelu": mono_gelu, "leaky_tanh": leaky_tanh}
 
 
 def _range(values: torch.Tensor) -> list:
@@ -484,6 +495,27 @@ class PerlofModel(SumStatModelBase):
     def score_variants(self, annotations: torch.Tensor) -> torch.Tensor:
         """φ for every variant, [V]."""
         return self.forward_terms(annotations)["phi"]
+
+    @torch.no_grad()
+    def head_dead_fraction(self, annotations: torch.Tensor, min_slope: float = 0.05) -> float:
+        """The share of the variants for which every unit of H's last hidden layer is flat (activation slope
+        < `min_slope`), in eval mode: their φ does not respond to the scores and no gradient reaches the monotone
+        path. A model whose head has collapsed in saturation (tanh: φ about constant) has 1; a trained one ~0.1
+        or less. 0 for leaky_tanh, whose slope is at least LEAKY_TANH_SLOPE."""
+        training = self.training
+        self.eval()
+        s = annotations[:, self.s_idx]
+        g = self.ctx_tower(torch.cat([annotations[:, self.c_idx], annotations[:, self.m_idx], s[:, self.free_pos]], -1))
+        observed = self.mono_observed(annotations)
+        gate = F.softplus(self.gate(torch.cat([g, (~observed).to(g.dtype)], -1)))
+        h = self.score_tower(None, self.transform(s[:, self.mono_pos], observed) * gate)
+        for l, layer in enumerate(self.head.mono):
+            pre = F.linear(h, layer.weight.abs(), layer.bias) + (self.head.free[l](g) if self.head.free is not None else 0)
+            act = ACTIVATIONS[self.head.activations[l]]
+            h = act(pre)
+        slope = (act(pre + 1e-3) - act(pre)) / 1e-3
+        self.train(training)
+        return float((slope < min_slope).all(1).float().mean())
 
     def mono_grad(self, annotations: torch.Tensor) -> torch.Tensor:
         """sign_i · ∂φ/∂s_i with respect to the raw monotone score columns (the gate

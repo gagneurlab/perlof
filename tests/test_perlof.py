@@ -10,7 +10,9 @@ import pytorch_lightning as lt
 import torch
 import yaml
 
-from perlof.models import LEGACY_HPARAMS, PerlofModel, load_model
+from perlof.models import EXPERIMENTAL_HPARAMS, LEGACY_HPARAMS, PerlofModel, load_model
+from perlof.models.perlof import LEAKY_TANH_SLOPE, leaky_tanh
+from perlof.release import collapse
 from perlof.models.base import avg_correlation
 from perlof.sumstats_data import load_training_table, make_batches, split_train_val
 
@@ -252,6 +254,62 @@ def test_load_model_refuses(tmp_path, hparams, state, match):
     path = _save(_perlof(), tmp_path / "x.ckpt", hparams, state)
     with pytest.raises((ValueError, KeyError), match=match):
         load_model(path)
+
+
+def test_load_a_checkpoint_of_the_experiments_code(tmp_path):
+    """The experiments code (activation_version 2) saves its options at their values of the released model,
+    and calls this PERLoF's mono_gelu mono_softplus: read as this PERLoF's model."""
+    model = _shaken(_perlof(betas=torch.randn(5)))
+    v2 = {**EXPERIMENTAL_HPARAMS, "zero_columns": ["consequence_synonymous_variant"], "activation_version": 2,
+          "head_activation": ["tanh", "mono_softplus"]}
+    loaded = load_model(_save(model, tmp_path / "v2.ckpt", v2))
+    assert list(loaded.hparams.head_activation) == ["tanh", "mono_gelu"]
+    assert not set(EXPERIMENTAL_HPARAMS) & set(loaded.hparams)
+    x = random_annotations()
+    assert torch.equal(_scores(loaded, x), _scores(model, x))
+
+
+@pytest.mark.parametrize("hparams, match", [
+    ({"zero_penalty": 1.0}, "zero_penalty"),
+    ({"anchor_mode": "unit"}, "anchor_mode"),
+    ({"mono_init": "center"}, "mono_init"),
+    ({"activation_version": 2, "head_activation": ["tanh", "mono_gelu"]}, "activation_version 2"),
+])
+def test_load_refuses_experimental_options(tmp_path, hparams, match):
+    with pytest.raises(ValueError, match=match):
+        load_model(_save(_perlof(), tmp_path / "x.ckpt", hparams))
+
+
+# --- leaky tanh and the collapse check ------------------------------------------------------
+
+
+def test_leaky_tanh_is_monotone_with_a_least_slope():
+    z = torch.linspace(-50, 50, 100001, dtype=torch.float64)
+    y = leaky_tanh(z)
+    slope = (y[1:] - y[:-1]) / (z[1:] - z[:-1])
+    assert float(leaky_tanh(torch.zeros(1))) == 0.0
+    assert bool((slope > 0).all()) and float(slope.min()) >= LEAKY_TANH_SLOPE - 1e-4
+
+
+def _saturated(model, bias=50.0):
+    """`model` with its head's hidden biases pushed far up: every unit saturated for every variant."""
+    with torch.no_grad():
+        for layer in model.head.mono:
+            layer.bias.fill_(bias)
+    return model
+
+
+def test_head_dead_fraction_and_collapse():
+    x = random_annotations()
+    raw = x.numpy().astype("float64")  # no annotation_standardize_dict: used as they are
+    tanh = {"head_activation": ["tanh", "tanh"]}  # the softplus pair of mono_gelu is never flat on both sides
+    healthy = _shaken(_perlof(**tanh))
+    assert healthy.head_dead_fraction(x) < 0.5 and not collapse(healthy, raw)["collapsed"]
+    dead = _saturated(_shaken(_perlof(**tanh)))
+    assert dead.head_dead_fraction(x) == 1.0 and collapse(dead, raw)["collapsed"]
+    # leaky tanh never goes flat
+    leaky = _saturated(_shaken(_perlof(score_activation="leaky_tanh", head_activation=["leaky_tanh", "leaky_tanh"])))
+    assert leaky.head_dead_fraction(x) == 0.0
 
 
 # --- the shipped configs -----------------------------------------------------------------------
