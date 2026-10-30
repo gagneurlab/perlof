@@ -16,7 +16,7 @@ Each file is rewritten in place; the original is kept as <name>_before_rovher.pa
 the repo root on the cluster:
 
     python analysis/benchmarks/rovher/extract_rovher.py --all \
-        --scores ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/rovher/All_RovHer_Scores.txt.gz \
+        --scores ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/rovher/All_RovHer_Scores_final_80M.txt \
         --out ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/rovher/rovher_all.parquet
     python analysis/benchmarks/rovher/add_rovher.py \
         --rovher ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/rovher/rovher_all.parquet

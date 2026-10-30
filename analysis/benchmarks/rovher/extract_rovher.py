@@ -10,10 +10,6 @@ Output columns: id (chr-prefixed chr:pos:ref:alt), rovher_gene, rovher (as relea
 direction is checked downstream, see `rovher_vs_perlof.py`), plus any extra columns of the
 file (e.g. AF) lower-cased.
 
-    python analysis/benchmarks/rovher/extract_rovher.py \
-        --scores benchmarks/rovher/All_RovHer_Scores.txt.gz \
-        --ids analysis/paper_figures/data/all_scored_variants.parquet \
-        --out benchmarks/rovher/rovher_subset.parquet
 """
 
 import argparse
