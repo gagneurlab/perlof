@@ -113,6 +113,10 @@ variant_scores:
       color: "#E5A82D"
       label: "MisFit_S"
 
+    rovher:  # Pang et al. 2026; biobank-trained (Genebass height FDR); analysis/benchmarks/rovher/add_rovher.py
+      color: "#E5A82D"
+      label: "RovHer"
+
   genetic_diversity:
     cadd_raw:
       color: "#C27A45"
