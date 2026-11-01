@@ -1,7 +1,15 @@
+# PERLoF with leaky tanh (perlof_leakyt): perlof_af_free's recipe with
+#   * LOFTEE: the gene-trait units, their beta1 and the anchor penalty from the LOFTEE HC calls (anchor_columns
+#     loftee_hc), and loftee_hc / loftee_lc as consequence inputs;
+#   * of the GPN scores only GPN-Star M (gpn-star-hg38-m447-200m);
+#   * leaky_tanh (tanh + 0.05 z) on the whole monotone path, plain init: tanh's ceiling for the PTVs and floor for
+#     the synonymous variants, without tanh's collapse (in 2 of 8 seeds a tanh head saturated for every variant).
+# It is analysis/ablations' act_leakytanh_loftee_gpnm (variants.yaml), whose 8 seeds all trained healthily, as an
+# experiment of its own. Train it with
+#   mkdir -p EXP_DIR && cp configs/perlof_leakyt.yaml EXP_DIR/config.yaml && scripts/sumstats_ensemble.sh EXP_DIR
+# (the training table: EXP_DIR/training_table.parquet, built from `data`).
 seed: 1000
 n_seeds: 4
-
-# How the training data is made, the recipe of scripts/build_training_table.py.
 data:
   sumstats_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/genebass/genebass_variant_effects_more_genes_allburdens_burden_P6.7e-7.parquet
   annotation_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/genebass_more_vars/vep_annotations_processed_cadd_fill_na.parquet
@@ -15,18 +23,12 @@ data:
   min_abs_beta1: 0.02
   min_variants_per_gene: 10
   n_folds: 5
-  # only units whose anchor variants of AC 2-20 have an IVW mean effect with |z| >= 3
   min_abs_z_plof: 3
   z_plof_allele_counts:
   - 2
   - 20
-  # the anchor variants (of beta1, min_plof_variants, min_abs_z_plof and the anchor penalty): any of these 1
   anchor_columns:
-  - consequence_stop_gained
-  - consequence_frameshift_variant
-  - consequence_splice_donor_variant
-  - consequence_splice_acceptor_variant
-  # the model's inputs, in this order
+  - loftee_hc
   annotations:
   - consequence_frameshift_variant
   - consequence_inframe_deletion
@@ -51,12 +53,6 @@ data:
   - nmdetective_ai_is_na
   - nmdetective_bplus
   - nmdetective_bplus_is_na
-  - gpn_score
-  - gpn_score_is_na
-  - gpn-star-hg38-v100-200m
-  - gpn-star-hg38-v100-200m_is_na
-  - gpn-star-hg38-p243-200m
-  - gpn-star-hg38-p243-200m_is_na
   - gpn-star-hg38-m447-200m
   - gpn-star-hg38-m447-200m_is_na
   - is_insertion
@@ -79,21 +75,9 @@ data:
   - plddt_ordered_is_na
   - vesm3b
   - vesm3b_is_na
-  # gene|phenocode units left out: none, the filters above select the units
+  - loftee_hc
+  - loftee_lc
   units_to_exclude: []
-
-# The training table built from `data`, the only data file training reads. The table records the
-# `data` it was built from, and training refuses a table built from another one. sumstats_ensemble.sh
-# builds it if it doesn't exist; without this key (as here: `data` differs from the released model's)
-# it is EXP_DIR/training_table.parquet.
-
-# PerlofModel's arguments (see its docstring): the scores enter monotonically, range-scaled onto
-# [0, 1] and clamped to score_clamp ([0, .inf]: the top open), a missing score at 0 (the benign end);
-# each is scaled by a context gate. Plus a small unconstrained part (free_skip, shrunk by its l2
-# penalty), anchors learned from the pLoF anchor after beta1_warmup_epochs, and the anchor penalty
-# that pulls the mean score of the anchor variants (the PTVs) to 1, which fixes the scale of the score.
-# Every annotation of the training table must be in one class: a consequence flag, a monotone score,
-# a context feature, or the `_is_na` flag of a score or context feature.
 model:
   consequence_columns:
   - consequence_
@@ -102,14 +86,12 @@ model:
   - ted_domain
   - low_complexity_domain
   - plddt_ordered
+  - loftee_
   score_columns:
   - cpt1_llr
   - esmc_llr
   - pangolin_score
   - absplice2_max
-  - gpn_score
-  - gpn-star-hg38-v100-200m
-  - gpn-star-hg38-p243-200m
   - gpn-star-hg38-m447-200m
   - vesm3b
   context_columns:
@@ -123,7 +105,7 @@ model:
   - .inf
   score_hidden:
   - 32
-  score_activation: tanh
+  score_activation: leaky_tanh
   score_dim: 4
   ctx_hidden:
   - 8
@@ -135,8 +117,8 @@ model:
   - 32
   - 32
   head_activation:
-  - tanh
-  - mono_gelu
+  - leaky_tanh
+  - leaky_tanh
   mono_dropout: 0.2
   free_skip:
     hidden:
@@ -150,10 +132,6 @@ model:
     lr_decay: 1.0
     lr_decay_every: 1000
     weight_decay: 0.01
-
-# Training (perlof.train): batches of gene_batch_size units; the checkpoint is the best
-# val_avg_correlation from epoch checkpoint.start_epoch on, of an exponential moving average of the
-# weights (ema_decay). Early stopping counts from the same epoch, against the best since.
 training:
   gene_batch_size: 16
   ema_decay: 0.995
@@ -175,14 +153,10 @@ training:
     max_epochs: 2000
     min_epochs: 500
     precision: bf16-mixed
-  # metrics go to <model dir>/logs/metrics.csv; to log to wandb instead:
-  # wandb:
-  #   project: deeprvat_sumstats
-  #   entity: deeprvat2
 
 # Written by scripts/sumstats_ensemble.sh: the members, whose mean score is this experiment's.
 ensemble_of:
-  - ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_af_free/seed0
-  - ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_af_free/seed1
-  - ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_af_free/seed2
-  - ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_af_free/seed3
+- ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_leakyt/seed0
+- ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_leakyt/seed1
+- ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_leakyt/seed2
+- ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_leakyt/seed3
