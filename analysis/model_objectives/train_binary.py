@@ -67,7 +67,8 @@ def load_config(path) -> dict:
     base = yaml.safe_load(open(base_path))
     model = copy.deepcopy(base["model"])
     model.update(cfg.get("model", {}))
-    annotations = annotation_columns(base["training_table"])
+    # as scripts/sumstats_ensemble.sh: relative to the experiment dir, default its training_table.parquet
+    annotations = annotation_columns(base_path.parent / base.get("training_table", "training_table.parquet"))
     extra = list(cfg.get("extra_annotations") or [])
     if set(extra) & set(annotations):
         raise ValueError(f"extra_annotations already in base_config: {sorted(set(extra) & set(annotations))}")

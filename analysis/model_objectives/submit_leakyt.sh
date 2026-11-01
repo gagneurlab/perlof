@@ -1,0 +1,31 @@
+#!/bin/bash
+# Submits the AVI and CADD objective arms with perlof_leakyt's features and architecture
+# (*_leakyt*.yaml), coding variants only, as three GPU jobs on the highperformance queue, several
+# models per GPU:
+# - AVI arm A (all genes): 10 resamples x 5 seeds, 16 models at a time on one GPU;
+# - AVI arm B (perlof_leakyt's training genes): 10 resamples x 5 seeds, 16 at a time on one GPU;
+# - CADD arms B (all genes) and C (perlof_leakyt's training genes): 4 seeds each, all 8 at once.
+# The training tables with the leakyt-gene columns must exist (add_gene_arm.py, see the README).
+# Finished runs are skipped, so running this again resumes. Job logs: <EXP>/<job>_<jobid>.out.
+# DRY_RUN=1 prints the sbatch calls instead of submitting.
+#   bash analysis/model_objectives/submit_leakyt.sh
+set -euo pipefail
+DIR=~/projects/perlof/analysis/model_objectives
+OBJ=${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/model_objective
+AVI=$OBJ/avi/experiments
+CADD=$OBJ/cadd/experiments
+for t in "$OBJ/avi/avi_training_leakyt.parquet" "$OBJ/cadd/cadd_training_leakyt.parquet"; do
+    [[ -f $t ]] || { echo "$t is missing: build it with add_gene_arm.py (README, perlof_leakyt arms)" >&2; exit 1; }
+done
+SBATCH=sbatch
+[[ -n "${DRY_RUN:-}" ]] && SBATCH="echo sbatch"
+
+PARALLEL=16 $SBATCH --chdir "$AVI" --output "$AVI/avi_sweep_%j.out" "$DIR/avi/train_avi.sbatch" \
+    "$DIR/avi/avi_coding_leakyt.yaml" "$AVI/avi_coding_leakyt"
+
+PARALLEL=16 $SBATCH --chdir "$AVI" --output "$AVI/avi_sweep_%j.out" "$DIR/avi/train_avi.sbatch" \
+    "$DIR/avi/avi_leakyt_genes.yaml" "$AVI/avi_leakyt_genes"
+
+PARALLEL=8 $SBATCH --chdir "$CADD" --output "$CADD/cadd_sweep_%j.out" "$DIR/cadd/train_cadd.sbatch" \
+    "$DIR/cadd/cadd_coding_leakyt.yaml" "$CADD/cadd_coding_leakyt" \
+    "$DIR/cadd/cadd_leakyt_genes.yaml" "$CADD/cadd_leakyt_genes"

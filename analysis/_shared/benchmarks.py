@@ -42,29 +42,7 @@ import numpy as np
 import pandas as pd
 import polars as pl
 import yaml
-from plotnine import (
-    aes,
-    coord_flip,
-    element_blank,
-    element_rect,
-    element_text,
-    geom_abline,
-    geom_boxplot,
-    geom_col,
-    geom_errorbar,
-    geom_errorbarh,
-    geom_hline,
-    geom_point,
-    geom_text,
-    geom_tile,
-    geom_vline,
-    ggplot,
-    labs,
-    scale_fill_gradient2,
-    scale_fill_identity,
-    theme,
-    theme_minimal,
-)
+from plotnine import *
 from plotnine.composition import Beside, Stack, plot_spacer
 from scipy import stats
 

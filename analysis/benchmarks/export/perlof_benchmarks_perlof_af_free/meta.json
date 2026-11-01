@@ -1,0 +1,188 @@
+{
+ "model": "perlof_af_free",
+ "models": [
+  "perlof_af_free"
+ ],
+ "experiments": {
+  "perlof_af_free": "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_af_free"
+ },
+ "created": "2026-10-31 21:27",
+ "polars": "2.0.0",
+ "strata": {
+  "ukbbgym": [
+   "coding",
+   "missense"
+  ],
+  "variance": [
+   "coding",
+   "missense"
+  ],
+  "proteingym": "missense",
+  "clinvar": [
+   "coding"
+  ]
+ },
+ "ptv_columns": [
+  "consequence_splice_acceptor_variant",
+  "consequence_splice_donor_variant"
+ ],
+ "exported": {
+  "ukbbgym": {
+   "coding": true,
+   "missense": true
+  },
+  "ukbbgym_plddt": true,
+  "variance": {
+   "coding": true,
+   "missense": true
+  },
+  "variance_missing_values": true,
+  "variance_paper": {
+   "coding": true,
+   "missense": true
+  },
+  "variance_snv_drop": {
+   "coding": true,
+   "missense": true
+  },
+  "variance_snv_penalize": {
+   "coding": true,
+   "missense": true
+  },
+  "proteingym": {
+   "missense": true
+  },
+  "proteingym_plddt": true,
+  "clinvar": {
+   "coding": true
+  },
+  "clinvar_plddt": true,
+  "score_categories": true,
+  "clinvar_supp": {
+   "coding": true,
+   "missense": true,
+   "plof": false
+  }
+ },
+ "config": {
+  "scores_config": "~/projects/perlof/configs/benchmarks.yaml",
+  "deeprvat_models": {
+   "perlof_leakyt": "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_leakyt",
+   "perlof_af_free": "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_af_free",
+   "p29_permask_balanced_hcz3_ens4": "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p29_permask_balanced_hcz3_ens4",
+   "p16_rawema_ens8": "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p16_rawema_ens8",
+   "p19_feat_ens8": "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p19_feat_ens8",
+   "p25_rawema_feat_ens4": "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p25_rawema_feat_ens4",
+   "p25_mfree_l10_feat_ens4": "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p25_mfree_l10_feat_ens4",
+   "p27_mfree_l10_warm100_pooled1_oldpairs_ens4": "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p27_mfree_l10_warm100_pooled1_oldpairs_ens4",
+   "p27_mfree_l10_warm100_pooled0_oldpairs_ens4": "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p27_mfree_l10_warm100_pooled0_oldpairs_ens4",
+   "p27_rawema_warm100_pooled1_oldpairs_ens4": "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p27_rawema_warm100_pooled1_oldpairs_ens4",
+   "p27_rawema_warm100_pooled0_oldpairs_ens4": "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p27_rawema_warm100_pooled0_oldpairs_ens4"
+  },
+  "paths": {
+   "genebass_master": "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/ukbbgym_genebass_annotated.parquet",
+   "genebass_anno": "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/genebass/vep_annotations_processed_cadd_fill_na.parquet",
+   "proteingym": "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/proteingym_snv_annotated.parquet",
+   "genebass_unassociated": "${PERLOF_DATA}/project/ukbbgym/data/genebass_unassociated.parquet",
+   "clinvar": "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/clinvar_annotated.parquet",
+   "gpn_msa_data_dir": "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/gpn_msa",
+   "gpn_star_anno": "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/benchmark_vars_gpn_star/vep_annotations_processed_cadd_fill_na.parquet",
+   "cosmic_anno": "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/cosmic/vep_annotations_processed_cadd_fill_na.parquet"
+  },
+  "selected_categories": [
+   "deeprvat",
+   "plof",
+   "missense",
+   "genetic_diversity",
+   "conservation",
+   "splicing",
+   "expression"
+  ],
+  "ci_width": 1.96,
+  "min_units": 5,
+  "ukbbgym": {
+   "selected_categories": [
+    "deeprvat",
+    "missense",
+    "genetic_diversity",
+    "conservation",
+    "splicing",
+    "expression"
+   ],
+   "mac": 20,
+   "only_snps": true,
+   "min_variants": 99,
+   "constant_score_as_zero": true,
+   "alpha": 0.05
+  },
+  "proteingym": {
+   "selected_categories": [
+    "deeprvat",
+    "missense",
+    "genetic_diversity",
+    "conservation",
+    "expression"
+   ],
+   "min_variants": 100,
+   "constant_score_as_zero": true
+  },
+  "clinvar": {
+   "only_snps": true,
+   "patho_labels": [
+    "Pathogenic",
+    "Likely_pathogenic"
+   ],
+   "benign_labels": [
+    "Benign",
+    "Likely_benign"
+   ],
+   "min_pos": 5,
+   "min_neg": 5
+  },
+  "cosmic": {
+   "only_snps": true,
+   "min_pos": 5,
+   "min_neg": 5
+  },
+  "ukbbgym_plddt": {
+   "selected_categories": [
+    "deeprvat",
+    "missense",
+    "genetic_diversity",
+    "conservation",
+    "expression"
+   ],
+   "constant_score_as_zero": true,
+   "plddt_threshold": 70,
+   "min_variants": 50
+  },
+  "ukbbgym_variance": {
+   "selected_categories": [
+    "deeprvat",
+    "missense",
+    "genetic_diversity",
+    "conservation",
+    "splicing",
+    "expression"
+   ],
+   "only_snps": false,
+   "min_n_pair": 10,
+   "n_boot": 2000,
+   "seed": 1
+  },
+  "proteingym_plddt": {
+   "min_variants": 50
+  },
+  "clinvar_plddt": {
+   "selected_categories": [
+    "deeprvat",
+    "missense",
+    "genetic_diversity",
+    "conservation",
+    "expression"
+   ],
+   "min_pos": 5,
+   "min_neg": 5
+  }
+ }
+}
