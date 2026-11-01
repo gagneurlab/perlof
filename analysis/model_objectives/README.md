@@ -109,3 +109,30 @@ separates the two classes almost by itself (GPN-Star p243 alone: AUROC 0.954 on 
 set, 0.967 within synonymous variants; CADD v1.7's raw score: 0.742 and 0.648). The control measures
 how much of the CADD-objective models rests on that. Its features differ from PERLoF's, so it is not
 the main comparison.
+
+## perlof_leakyt arms
+
+The coding arms with the released model's features and architecture (`*_leakyt*.yaml`: `base_config`
+is the perlof_leakyt experiment, so its 47 annotations, with LOFTEE HC/LC and of the GPN scores only
+GPN-Star M, its `model` with leaky tanh, and its 6 score signs). The control arms are restricted to
+perlof_leakyt's own 259 training genes instead of PERLoF p29's 246:
+
+| arm | config | training variants |
+|---|---|---|
+| AVI A: all genes | `avi/avi_coding_leakyt.yaml` | 623k per resample |
+| AVI B: perlof_leakyt's genes (81 of them on AVI's training chromosomes) | `avi/avi_leakyt_genes.yaml` | 14.7k per resample |
+| CADD B: all genes | `cadd/cadd_coding_leakyt.yaml` | 677k |
+| CADD C: perlof_leakyt's genes (253 with CADD coding variants, none in validation) | `cadd/cadd_leakyt_genes.yaml` | 17.7k |
+
+The training tables are the AVI and CADD tables with the columns of the new arms (`add_gene_arm.py`:
+the rules of `b_d{k}` / `train_genes246` with the other genes; it checks that it rebuilds those):
+
+```bash
+G=${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_leakyt/training_table.parquet
+O=${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/model_objective
+python add_gene_arm.py avi --table $O/avi/avi_training.parquet --out $O/avi/avi_training_leakyt.parquet --genes-from $G --name leakyt
+python add_gene_arm.py cadd --table $O/cadd/cadd_training.parquet --out $O/cadd/cadd_training_leakyt.parquet --genes-from $G --name leakyt
+bash submit_leakyt.sh   # 3 GPU jobs: AVI A, AVI B (16 models at a time each), CADD B + C (8)
+```
+
+Runs go to `model_objective/{avi,cadd}/experiments/<arm>/`.

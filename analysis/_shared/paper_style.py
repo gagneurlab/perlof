@@ -16,17 +16,7 @@ import numpy as np
 import polars as pl
 import yaml
 from matplotlib import font_manager
-from plotnine import (
-    element_blank,
-    element_line,
-    element_rect,
-    element_text,
-    ggplot,
-    labs,
-    theme,
-    theme_bw,
-    theme_void,
-)
+from plotnine import *
 from plotnine.composition import Beside, Compose, Stack
 
 HERE = Path(__file__).resolve().parent
@@ -48,12 +38,13 @@ _installed_fonts = {font.name for font in font_manager.fontManager.ttflist}
 FONT_FAMILY = next(family for family in FONT_FAMILIES if family in _installed_fonts)
 
 # PERLOF = "p29_permask_balanced_hcz3_ens4"  # the one PERLoF model (PERLoF+ is dropped)
-PERLOF = "perlof_af_free"
+PERLOF = "perlof_leakyt"
 
 _variant_scores = yaml.safe_load((REPO / "configs" / "benchmarks.yaml").read_text())["variant_scores"]
 # score (column name) -> color / label, as in configs/benchmarks.yaml
 SCORE_COLORS = {score: settings["color"] for scores in _variant_scores.values() for score, settings in scores.items()}
 SCORE_LABELS = {score: settings["label"] for scores in _variant_scores.values() for score, settings in scores.items()}
+SCORE_GROUPS = {score: group for group, scores in _variant_scores.items() for score in scores}  # score -> its group (colour)
 PERLOF_COLOR = SCORE_COLORS[PERLOF]
 PERLOF_LABEL = SCORE_LABELS[PERLOF]  # "PERLoF": how every figure writes the model's name
 
@@ -112,6 +103,18 @@ def theme_paper(**kwargs):
         panel_grid_minor=element_blank(),
     ) + theme(**kwargs)
 
+
+
+# a value grid more visible than theme_panel's, still behind the data: for theme_panel(panel_grid_major_x=PANEL_GRID, ...)
+PANEL_GRID = element_line(color="#D9D9D9", size=0.35)
+
+
+def theme_panel(**kwargs):
+    """`theme_paper` as fig_calibration's scatter panels and fig_perlof_atlas: no border, axis lines, a very light grid,
+    no legend, a 7 pt bold title."""
+    return theme_paper(panel_border=element_blank(), axis_line=element_line(color="black", size=0.4),
+                       panel_grid_major=element_line(color="#F2F2F2", size=0.3), panel_grid_minor=element_blank(),
+                       legend_position="none", plot_title=element_text(size=7, weight="bold", ha="left")) + theme(**kwargs)
 
 def mm(width_mm, height_mm):
     """A `figure_size` (inches) from mm."""
