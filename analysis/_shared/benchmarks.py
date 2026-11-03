@@ -960,7 +960,8 @@ def load_clinvar(cfg, models, clinvar_scores):
         pl.scan_parquet(path)
         .filter(SNP if s["only_snps"] else pl.lit(True))
         .with_columns(label=sig.str.contains_any(s["patho_labels"]), benign=sig.str.contains_any(s["benign_labels"]))
-        .filter(pl.col("label") | pl.col("benign"))
+        # one of the two classes: neither (VUS, conflicting, ...) or both (P/LP and B/LB) are left out, as in UKBBGym
+        .filter(pl.col("label") != pl.col("benign"))
         .select("id", "region", "label", *_stratum_cols(tools, names), *PLDDT_COLS,
                 *[pl.col(a).cast(pl.Float64) for a in tools])
         .join(clinvar_scores.lazy(), on=["id", "region"], how="left")
