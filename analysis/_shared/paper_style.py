@@ -116,6 +116,22 @@ def theme_panel(**kwargs):
                        panel_grid_major=element_line(color="#F2F2F2", size=0.3), panel_grid_minor=element_blank(),
                        legend_position="none", plot_title=element_text(size=7, weight="bold", ha="left")) + theme(**kwargs)
 
+# the larger text of the benchmarks, ClinVar, model-objective and gene-constraint figures; it replaces the text sizes
+# the panel functions set (theme_panel's own, for the other figures, is unchanged)
+LARGE_TEXT = dict(
+    axis_text=element_text(color="black", size=9.5), axis_title=element_text(size=10.5),
+    strip_text=element_text(size=10, weight="normal"), legend_text=element_text(size=9.5), legend_title=element_text(size=9.5),
+    plot_title=element_text(size=10.5, weight="normal", ha="left"), plot_subtitle=element_text(size=9.5),
+)
+LARGE_TEXT_PT = 9  # the text inside their panels (score labels, notes, ρ, asterisks), for geom_text / annotate
+
+
+def theme_figure(text_scale=1, **kwargs):
+    """theme_panel with LARGE_TEXT (over the text sizes in `kwargs`), its sizes times `text_scale`."""
+    scaled = {name: element_text(**{**el.properties, "size": el.properties["size"] * text_scale}) for name, el in LARGE_TEXT.items()}
+    return theme_panel(**{**kwargs, **scaled})
+
+
 def mm(width_mm, height_mm):
     """A `figure_size` (inches) from mm."""
     return (width_mm / MM_PER_INCH, height_mm / MM_PER_INCH)
@@ -205,7 +221,9 @@ def save_figure(p, name, width_mm, height_mm, fig_dir=None):
     as text in pdf and svg."""
     fig_dir = OUTPUT_DIR if fig_dir is None else Path(fig_dir)
     fig_dir.mkdir(parents=True, exist_ok=True)
-    sized = p + theme(figure_size=mm(width_mm, height_mm))  # a composed figure takes its size from the theme
+    # a composed figure takes its size from the theme; `&` gives it to every plot (`+` only to the last, whose margins,
+    # scaled by its own width / height, then differ from the others')
+    sized = (p & theme(figure_size=mm(width_mm, height_mm))) if isinstance(p, Compose) else p + theme(figure_size=mm(width_mm, height_mm))
     with mpl.rc_context({"pdf.fonttype": 42, "svg.fonttype": "none"}):
         for ext in ["pdf", "png", "svg"]:
             if isinstance(p, Compose):

@@ -117,7 +117,7 @@ variant_scores:
       label: "MisFit_S"
 
     rovher:  # Pang et al. 2026; biobank-trained (Genebass height FDR); analysis/benchmarks/rovher/add_rovher.py
-      color: "#E5A82D"
+      color: "#B07AA1"  # PERLoF's: trained on phenotypes too ("Phenotype objective" in the figures' legend)
       label: "RovHer"
 
   genetic_diversity:

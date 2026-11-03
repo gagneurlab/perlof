@@ -288,13 +288,14 @@ LABEL_SPREAD = {"only_move": {"text": "y", "static": "y", "explode": "y", "pull"
 
 
 def panel_2a(benchmark_means, figure_size=mm(SINGLE_COLUMN_MM, 75), theme=theme_paper,
-             xlab="ClinVar coding, mean per-gene AUROC", ylab="ProteinGym, mean Spearman ρ", label_missense_only=True):
+             xlab="ClinVar coding, mean per-gene AUROC", ylab="ProteinGym, mean Spearman ρ", label_missense_only=True,
+             text_size=8.5):
     """One point per score: ClinVar coding mean per-gene AUROC (x) vs. ProteinGym mean Spearman ρ
     (y) with both CIs, from `benchmark_means` (annotation, label, color, missense_only,
     clinvar_auroc, clinvar_low, clinvar_high, proteingym_rho, proteingym_low, proteingym_high).
     PERLoF's label is set off from its marker with a leader line. `theme`: the plot's theme (a function of
     theme settings). `label_missense_only`: a "missense only" note above the scores defined only for missense
-    variants."""
+    variants. `text_size`: of the score labels."""
     benchmark_means = relabel(benchmark_means)  # tables exported before the renaming say "PerLoF"
     benchmark_means = _with_fill(benchmark_means)
     labels = benchmark_means
@@ -319,10 +320,10 @@ def panel_2a(benchmark_means, figure_size=mm(SINGLE_COLUMN_MM, 75), theme=theme_
         + geom_linerange(aes(ymin="proteingym_low", ymax="proteingym_high"), color="#B3B3B3", size=0.3)
         + geom_segment(aes(x="clinvar_low", xend="clinvar_high", yend="proteingym_rho"), color="#B3B3B3", size=0.3)
         + geom_point(aes(color="color", fill="fill"), size=1.6, stroke=0.4)
-        + geom_text(aes(x="label_x", label="label"), data=labels.filter("label_left"), size=8.5, ha="right", adjust_text=LABEL_SPREAD)
-        + geom_text(aes(x="label_x", label="label"), data=labels.filter(~pl.col("label_left")), size=8.5, ha="left", adjust_text=LABEL_SPREAD)
+        + geom_text(aes(x="label_x", label="label"), data=labels.filter("label_left"), size=text_size, ha="right", adjust_text=LABEL_SPREAD)
+        + geom_text(aes(x="label_x", label="label"), data=labels.filter(~pl.col("label_left")), size=text_size, ha="left", adjust_text=LABEL_SPREAD)
         + geom_segment(aes(x="label_x", y="label_y", xend="clinvar_auroc", yend="proteingym_rho"), data=perlof_label, color="#808080", size=0.3)
-        + geom_text(aes(x="label_x", y="label_y", label="label"), data=perlof_label, size=8.5, ha="right", va="bottom")
+        + geom_text(aes(x="label_x", y="label_y", label="label"), data=perlof_label, size=text_size, ha="right", va="bottom")
         + scale_y_continuous(expand=(0.08, 0))
         + scale_x_continuous(trans=_logit_trans(), breaks=[0.7, 0.9, 0.95, 0.99])
         + scale_color_identity(guide=None)
@@ -334,7 +335,7 @@ def panel_2a(benchmark_means, figure_size=mm(SINGLE_COLUMN_MM, 75), theme=theme_
     if label_missense_only and missense_only.height:
         plot += annotate(
             "text", x=missense_only["clinvar_low"].min(), y=missense_only["proteingym_high"].max() + 0.015,
-            label="missense only", size=8.5, fontstyle="italic", color="#666666", ha="left", va="bottom",
+            label="missense only", size=text_size, fontstyle="italic", color="#666666", ha="left", va="bottom",
         )
     return plot
 
@@ -498,30 +499,33 @@ def panel_2e(plddt_means, rows=STRUCTURE_ROWS, figure_size=mm(DOUBLE_COLUMN_MM, 
 NOTE_COLOR = "#808080"  # the grey of the notes inside a panel
 
 
-def _note(x, y, text, va="top"):
-    """Grey text inside a panel, its left edge at (x, y)."""
-    return annotate("text", x=x, y=y, label=text, color=NOTE_COLOR, size=7, family=FONT_FAMILY, ha="left", va=va)
+def _note(x, y, text, va="top", size=7, ha="left"):
+    """Grey text inside a panel at (x, y), its left edge there (or `ha`)."""
+    return annotate("text", x=x, y=y, label=text, color=NOTE_COLOR, size=size, family=FONT_FAMILY, ha=ha, va=va)
 
 
-# the score groups of configs/benchmarks.yaml (the scores' colours), as the legend names them, in its order
+# the score groups of configs/benchmarks.yaml (the scores' colours), as the legend names them, in its order; "deeprvat"
+# is PERLoF's colour, which every score trained on phenotypes has (PERLoF, RovHer)
 SCORE_GROUP_LABELS = {
-    "deeprvat": "PERLoF", "plof": "pLoF (LOFTEE)", "missense": "Missense", "genetic_diversity": "Genetic diversity",
+    "deeprvat": "Phenotype objective", "plof": "pLoF (LOFTEE)", "missense": "Missense", "genetic_diversity": "Genetic diversity",
     "conservation": "Conservation", "splicing": "Splicing", "expression": "Expression",
 }
 
 
-def panel_score_legend(annotations, ncol=None, figure_size=mm(DOUBLE_COLUMN_MM, 8)):
-    """The colour legend of the panels that colour scores by their group: a dot and the group's name for each group
-    of `annotations`, `ncol` per row (default: one row), as a plot of its own, to place once under a figure. The keys
-    are laid out in points (the labels' widths measured in the paper's font): equal gaps between them."""
+def panel_score_legend(annotations, ncol=None, figure_size=mm(DOUBLE_COLUMN_MM, 8), text_pt=7):
+    """The colour legend of the panels that colour scores by their group: a dot and the group's name for each colour
+    of `annotations` (the scores in PERLoF's colour, e.g. RovHer, are "Phenotype objective", whatever their group),
+    `ncol` per row (default: one row), as a plot of its own, to place once under a figure. The keys are laid out in
+    points (the labels' widths measured in the paper's font, `text_pt`): equal gaps between them."""
     colors = {}
     for annotation in annotations:
         if annotation in SCORE_GROUPS:
-            colors.setdefault(SCORE_GROUPS[annotation], SCORE_COLORS[annotation])
+            group = "deeprvat" if SCORE_COLORS[annotation] == PERLOF_COLOR else SCORE_GROUPS[annotation]
+            colors.setdefault(group, SCORE_COLORS[annotation])
     groups = [group for group in SCORE_GROUP_LABELS if group in colors]
     labels = [SCORE_GROUP_LABELS[g] for g in groups]
     ncol = ncol or len(groups)
-    text_pt, dot_gap, key_gap, row_pt = 7, 6, 14, 12  # font size; dot to label, label to next dot; row spacing (pt)
+    dot_gap, key_gap, row_pt = 6, 14, 1.7 * text_pt  # dot to label, label to next dot; row spacing (pt)
     font = FontProperties(family=FONT_FAMILY, size=text_pt)
     width = [TextPath((0, 0), label, prop=font).get_extents().width for label in labels]
     column = [max(width[k] for k in range(col, len(labels), ncol)) + dot_gap + key_gap for col in range(ncol)]
@@ -553,13 +557,14 @@ def _facet_enum(df, facet_col, facet_titles=None):
 
 
 def panel_score_points(summary, xlab, ref=None, facet_col=None, facet_titles=None, free_x=False, ncol=None,
-                       bracket=None, note=None, figure_size=mm(SINGLE_COLUMN_MM, 80), theme=theme_paper):
+                       bracket=None, note=None, figure_size=mm(SINGLE_COLUMN_MM, 80), theme=theme_paper, text_size=None):
     """One row per score with its value and CI: `summary` (annotation, label, color, mean, ci_low,
     ci_high, and `facet_col` if given). Scores are sorted by their value in the first facet, in the
     same order in every facet. `ref`: a dashed reference line. `bracket`: a label (e.g. the
     p-value of PERLoF against each of them) for a bracket on the right spanning every score
-    but PERLoF; one facet only. `note`: grey text in the top left, in the top row (e.g. the variants and the
-    number of genes). `theme`: the plot's theme (a function of theme settings)."""
+    but PERLoF; one facet only. `note`: grey text in the bottom right, in the bottom row (the lowest scores: empty
+    there; e.g. the variants and the number of genes). `theme`: the plot's theme (a function of theme settings). `text_size`: of the note and the
+    bracket's label (default: 7 and 6 pt)."""
     summary = relabel(summary)  # tables exported before the renaming say "PerLoF"
     summary = summary.with_columns(facet_value=pl.lit("") if facet_col is None else pl.col(facet_col))
     summary = _with_fill(_facet_enum(summary, "facet_value", facet_titles))
@@ -581,16 +586,15 @@ def panel_score_points(summary, xlab, ref=None, facet_col=None, facet_titles=Non
     if facet_col is not None:
         plot += facet_wrap("facet", ncol=ncol or summary["facet"].n_unique(), scales="free_x" if free_x else "fixed")
     if note is not None:
-        left = ref if ref is not None else summary["ci_low"].min()
-        plot += _note(left + 0.03 * (summary["ci_high"].max() - left), len(label_order), note, va="center")
+        plot += _note(summary["ci_high"].max(), 1, note, va="center", ha="right", size=text_size or 7)
     if bracket is not None:
         if facet_col is not None:
             raise ValueError("bracket: one facet only")
-        plot += _bracket(summary, label_order, bracket)
+        plot += _bracket(summary, label_order, bracket, size=text_size or 6)
     return plot
 
 
-def _bracket(summary, label_order, label):
+def _bracket(summary, label_order, label, size=6):
     """The layers of a bracket right of the CIs over the rows of every score but PERLoF, with
     `label` beside it, running along it."""
     others = summary.filter(pl.col("annotation") != PERLOF)["label"].cast(pl.String).to_list()
@@ -603,8 +607,9 @@ def _bracket(summary, label_order, label):
         annotate("segment", x=x, xend=x, y=low, yend=high, color="black", size=0.4),
         annotate("segment", x=x - tick, xend=x, y=low, yend=low, color="black", size=0.4),
         annotate("segment", x=x - tick, xend=x, y=high, yend=high, color="black", size=0.4),
-        annotate("text", x=x + 0.025 * span, y=(low + high) / 2, label=label, angle=-90, size=6, va="center", ha="center"),
-        annotate("blank", x=x + 0.07 * span, y=high),  # room for the label
+        # its left edge a gap right of the bracket, whatever the text size
+        annotate("text", x=x + 0.015 * span, y=(low + high) / 2, label=label, angle=-90, size=size, va="center", ha="left"),
+        annotate("blank", x=x + 0.08 * span, y=high),  # room for the label
     ]
 
 
@@ -932,25 +937,44 @@ SCATTER_LABEL_SPREAD = {"expand": (1.1, 1.3), "force_text": (0.6, 1.2), "force_s
                         "arrowprops": {"arrowstyle": "-", "color": "#B3B3B3", "lw": 0.3}}
 
 
-def panel_plddt_scatter(plddt_means, metric, title=None, subtitle=None, inside="pLDDT > 70", outside="pLDDT ≤ 70", show_ci=True, note=None, figure_size=mm(SINGLE_COLUMN_MM, 80), theme=theme_paper):
-    """Per score its mean inside (x) vs. outside (y) structured regions; `note`: grey text in the top left (e.g. the
-    variants and the number of genes); `theme`: the plot's theme (a function of theme settings)."""
+def _expanded(low, high, expand):
+    """The limits of a continuous scale over [low, high] with plotnine's `expand` ((mult, add) or (mult, add, mult, add))."""
+    mult_low, add_low, mult_high, add_high = expand if len(expand) == 4 else (*expand, *expand)
+    return low - (high - low) * mult_low - add_low, high + (high - low) * mult_high + add_high
+
+
+NOTE_INSET = 0.025  # of a panel's width and height: the gap between a corner note and the panel's edges
+
+
+def panel_plddt_scatter(plddt_means, metric, title=None, subtitle=None, inside="pLDDT > 70", outside="pLDDT ≤ 70", show_ci=True, note=None, figure_size=mm(SINGLE_COLUMN_MM, 80), theme=theme_paper, text_size=7,
+                        note_corner="top left", note_size=None, x_expand=(0.05, 0), y_expand=(0.05, 0)):
+    """Per score its mean inside (x) vs. outside (y) structured regions; `note`: grey text in the top left corner of the
+    panel (e.g. the variants and the number of genes; `note_corner`: "top left" or "bottom right", the empty one);
+    `theme`: the plot's theme (a function of theme settings); `text_size`: of the score labels and the note (`note_size`:
+    the note's, if given); `x_expand`, `y_expand`: the scales' `expand` (the room for the labels), the panel's limits
+    set from them, so that the note is in the corner."""
+    note_size = note_size or text_size
     df = _with_fill(relabel(plddt_means))  # tables exported before the renaming say "PerLoF"
+    x_low, x_high = _expanded(df["inside_ci_low" if show_ci else "inside_mean"].min(), df["inside_ci_high" if show_ci else "inside_mean"].max(), x_expand)
+    y_low, y_high = _expanded(df["outside_ci_low" if show_ci else "outside_mean"].min(), df["outside_ci_high" if show_ci else "outside_mean"].max(), y_expand)
+    dx, dy = NOTE_INSET * (x_high - x_low), NOTE_INSET * (y_high - y_low)
     plot = (
         ggplot(df, aes("inside_mean", "outside_mean")) 
         # + geom_abline(intercept=0, slope=1, linetype="dashed", color="grey", size=0.4)
     )
-    if note is not None:
-        plot += _note(df["inside_ci_low" if show_ci else "inside_mean"].min(), df["outside_ci_high" if show_ci else "outside_mean"].max(), note)
+    if note is not None and note_corner == "bottom right":
+        plot += _note(x_high - dx, y_low + dy, note, va="bottom", ha="right", size=note_size)
+    elif note is not None:
+        plot += _note(x_low + dx, y_high - dy, note, size=note_size)
     if show_ci:
         plot += geom_linerange(aes(ymin="outside_ci_low", ymax="outside_ci_high"), color="#B3B3B3", size=0.3)
         plot += geom_segment(aes(x="inside_ci_low", xend="inside_ci_high", yend="outside_mean"), color="#B3B3B3", size=0.3)
     return (
         plot
         + geom_point(aes(color="color", fill="fill"), size=1.6, stroke=0.4)
-        + geom_text(aes(label="label"), size=7, adjust_text=SCATTER_LABEL_SPREAD, ha="right", va="bottom")
-        # + scale_x_continuous(expand=(0.15, 0))
-        # + scale_y_continuous(expand=(0.18, 0))
+        + geom_text(aes(label="label"), size=text_size, adjust_text=SCATTER_LABEL_SPREAD, ha="right", va="bottom")
+        + scale_x_continuous(limits=(x_low, x_high), expand=(0, 0))
+        + scale_y_continuous(limits=(y_low, y_high), expand=(0, 0))
         + scale_color_identity(guide=None)
         + scale_fill_identity(guide=None)
         + labs(x=f"{metric}, {inside}", y=f"{metric}, {outside}", title=title, subtitle=subtitle)
