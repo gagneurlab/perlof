@@ -123,6 +123,7 @@ perlof_leakyt's own 259 training genes instead of PERLoF p29's 246:
 | AVI B: perlof_leakyt's genes (81 of them on AVI's training chromosomes) | `avi/avi_leakyt_genes.yaml` | 14.7k per resample |
 | CADD B: all genes | `cadd/cadd_coding_leakyt.yaml` | 677k |
 | CADD C: perlof_leakyt's genes (253 with CADD coding variants, none in validation) | `cadd/cadd_leakyt_genes.yaml` | 17.7k |
+| CADD A: all of CADD's training variants (genome-wide; + the 12 non-coding consequence columns of `cadd_all.yaml`) | `cadd/cadd_all_leakyt.yaml` | 28.2M |
 
 The training tables are the AVI and CADD tables with the columns of the new arms (`add_gene_arm.py`:
 the rules of `b_d{k}` / `train_genes246` with the other genes; it checks that it rebuilds those):
@@ -136,3 +137,13 @@ bash submit_leakyt.sh   # 3 GPU jobs: AVI A, AVI B (16 models at a time each), C
 ```
 
 Runs go to `model_objective/{avi,cadd}/experiments/<arm>/`.
+
+CADD arm A with perlof_leakyt's features (`train_all` / `val_all` of `cadd_training_leakyt.parquet`), 4 seeds on one GPU
+started 10 min apart as in `submit_cadd.sh`:
+
+```bash
+D=~/projects/perlof/analysis/model_objectives/cadd
+EXP=${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/model_objective/cadd/experiments
+PARALLEL=4 STAGGER=600 sbatch --chdir "$EXP" --output "$EXP/cadd_sweep_%j.out" "$D/train_cadd.sbatch" \
+    "$D/cadd_all_leakyt.yaml" "$EXP/cadd_all_leakyt"
+```
