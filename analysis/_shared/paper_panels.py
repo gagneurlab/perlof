@@ -557,12 +557,13 @@ def _facet_enum(df, facet_col, facet_titles=None):
 
 
 def panel_score_points(summary, xlab, ref=None, facet_col=None, facet_titles=None, free_x=False, ncol=None,
-                       bracket=None, note=None, figure_size=mm(SINGLE_COLUMN_MM, 80), theme=theme_paper, text_size=None):
+                       bracket=None, bracket_over=None, note=None, figure_size=mm(SINGLE_COLUMN_MM, 80), theme=theme_paper,
+                       text_size=None):
     """One row per score with its value and CI: `summary` (annotation, label, color, mean, ci_low,
     ci_high, and `facet_col` if given). Scores are sorted by their value in the first facet, in the
     same order in every facet. `ref`: a dashed reference line. `bracket`: a label (e.g. the
     p-value of PERLoF against each of them) for a bracket on the right spanning every score
-    but PERLoF; one facet only. `note`: grey text in the bottom right, in the bottom row (the lowest scores: empty
+    but PERLoF (or the scores of `bracket_over`, a list of annotations: adjacent rows); one facet only. `note`: grey text in the bottom right, in the bottom row (the lowest scores: empty
     there; e.g. the variants and the number of genes). `theme`: the plot's theme (a function of theme settings). `text_size`: of the note and the
     bracket's label (default: 7 and 6 pt)."""
     summary = relabel(summary)  # tables exported before the renaming say "PerLoF"
@@ -590,14 +591,15 @@ def panel_score_points(summary, xlab, ref=None, facet_col=None, facet_titles=Non
     if bracket is not None:
         if facet_col is not None:
             raise ValueError("bracket: one facet only")
-        plot += _bracket(summary, label_order, bracket, size=text_size or 6)
+        plot += _bracket(summary, label_order, bracket, size=text_size or 6, over=bracket_over)
     return plot
 
 
-def _bracket(summary, label_order, label, size=6):
-    """The layers of a bracket right of the CIs over the rows of every score but PERLoF, with
-    `label` beside it, running along it."""
-    others = summary.filter(pl.col("annotation") != PERLOF)["label"].cast(pl.String).to_list()
+def _bracket(summary, label_order, label, size=6, over=None):
+    """The layers of a bracket right of the CIs over the rows of every score but PERLoF (or of the
+    annotations `over`), with `label` beside it, running along it."""
+    rows_of = pl.col("annotation") != PERLOF if over is None else pl.col("annotation").is_in(over)
+    others = summary.filter(rows_of)["label"].cast(pl.String).to_list()
     rows = [label_order.index(lab) + 1 for lab in others]  # positions on the discrete y axis
     low, high = min(rows) - 0.3, max(rows) + 0.3
     span = summary["ci_high"].max() - min(summary["ci_low"].min(), 0)
