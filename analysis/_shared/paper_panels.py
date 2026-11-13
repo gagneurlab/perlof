@@ -558,10 +558,10 @@ def _facet_enum(df, facet_col, facet_titles=None):
 
 def panel_score_points(summary, xlab, ref=None, facet_col=None, facet_titles=None, free_x=False, ncol=None,
                        bracket=None, bracket_over=None, note=None, figure_size=mm(SINGLE_COLUMN_MM, 80), theme=theme_paper,
-                       text_size=None):
+                       text_size=None, order=None):
     """One row per score with its value and CI: `summary` (annotation, label, color, mean, ci_low,
     ci_high, and `facet_col` if given). Scores are sorted by their value in the first facet, in the
-    same order in every facet. `ref`: a dashed reference line. `bracket`: a label (e.g. the
+    same order in every facet, or in `order` (annotations, top to bottom). `ref`: a dashed reference line. `bracket`: a label (e.g. the
     p-value of PERLoF against each of them) for a bracket on the right spanning every score
     but PERLoF (or the scores of `bracket_over`, a list of annotations: adjacent rows); one facet only. `note`: grey text in the bottom right, in the bottom row (the lowest scores: empty
     there; e.g. the variants and the number of genes). `theme`: the plot's theme (a function of theme settings). `text_size`: of the note and the
@@ -570,6 +570,9 @@ def panel_score_points(summary, xlab, ref=None, facet_col=None, facet_titles=Non
     summary = summary.with_columns(facet_value=pl.lit("") if facet_col is None else pl.col(facet_col))
     summary = _with_fill(_facet_enum(summary, "facet_value", facet_titles))
     first = summary.filter(pl.col("facet") == summary["facet"].dtype.categories[0]).sort("mean")["label"].to_list()
+    if order is not None:  # bottom to top on the discrete axis
+        to_label = dict(summary.select("annotation", "label").unique().iter_rows())
+        first = [to_label[a] for a in order[::-1] if a in to_label]
     label_order = [*[lab for lab in summary["label"].unique().sort().to_list() if lab not in first], *first]
     summary = summary.with_columns(pl.col("label").cast(pl.Enum(label_order)))
     plot = ggplot(summary, aes("mean", "label", color="color"))
