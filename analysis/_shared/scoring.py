@@ -10,7 +10,6 @@ import sys
 from pathlib import Path
 
 import polars as pl
-import torch
 import yaml
 
 CROSSFIT = Path(__file__).resolve().parents[2] / "scripts" / "sumstats_crossfit.py"
@@ -19,6 +18,8 @@ CROSSFIT = Path(__file__).resolve().parents[2] / "scripts" / "sumstats_crossfit.
 def model_inputs(exp_dir):
     """The annotations the models of a crossfit experiment (or of the first member of an
     ensemble, `ensemble_of`) take, from the full model's checkpoint."""
+    import torch  # only when scoring: the figure notebooks import this module without torch
+
     config = yaml.safe_load(open(f"{exp_dir}/config.yaml"))
     crossfit = Path(config["ensemble_of"][0] if config.get("ensemble_of") else exp_dir) / "crossfit"
     ckpt = torch.load(crossfit / "full" / "best_model.ckpt", map_location="cpu", weights_only=False)

@@ -30,6 +30,18 @@ import polars as pl
 from scipy.stats import fisher_exact
 from sklearn.metrics import average_precision_score, roc_auc_score
 
+# a row (variant x gene) is coding if one of these is set: a consequence in the coding sequence of
+# the annotated transcript, or a LOFTEE call (which includes the essential splice sites)
+CODING_COLUMNS = [
+    "consequence_missense_variant", "consequence_synonymous_variant",
+    "consequence_start_lost", "consequence_stop_lost", "consequence_stop_gained",
+    "consequence_stop_retained_variant", "consequence_start_retained_variant",
+    "consequence_incomplete_terminal_codon_variant", "consequence_coding_sequence_variant",
+    "consequence_frameshift_variant", "consequence_inframe_insertion", "consequence_inframe_deletion",
+    "consequence_protein_altering_variant",
+    "loftee_hc", "loftee_lc",
+]
+
 logger = logging.getLogger(__name__)
 
 COORDS = ["chrom", "pos", "ref", "alt"]

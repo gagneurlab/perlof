@@ -558,14 +558,16 @@ def _facet_enum(df, facet_col, facet_titles=None):
 
 def panel_score_points(summary, xlab, ref=None, facet_col=None, facet_titles=None, free_x=False, ncol=None,
                        bracket=None, bracket_over=None, note=None, figure_size=mm(SINGLE_COLUMN_MM, 80), theme=theme_paper,
-                       text_size=None, order=None):
+                       text_size=None, order=None, split=None, split_gap=0.05):
     """One row per score with its value and CI: `summary` (annotation, label, color, mean, ci_low,
     ci_high, and `facet_col` if given). Scores are sorted by their value in the first facet, in the
     same order in every facet, or in `order` (annotations, top to bottom). `ref`: a dashed reference line. `bracket`: a label (e.g. the
     p-value of PERLoF against each of them) for a bracket on the right spanning every score
     but PERLoF (or the scores of `bracket_over`, a list of annotations: adjacent rows); one facet only. `note`: grey text in the bottom right, in the bottom row (the lowest scores: empty
     there; e.g. the variants and the number of genes). `theme`: the plot's theme (a function of theme settings). `text_size`: of the note and the
-    bracket's label (default: 7 and 6 pt)."""
+    bracket's label (default: 7 and 6 pt). `split`: annotations shown in a block of their own below the others, the y axis
+    broken between the two (e.g. the missense-only scores); one facet only, and the bracket's scores all in the top block.
+    `split_gap`: the space between the blocks, as a fraction of the figure width (plotnine's panel_spacing_y)."""
     summary = relabel(summary)  # tables exported before the renaming say "PerLoF"
     summary = summary.with_columns(facet_value=pl.lit("") if facet_col is None else pl.col(facet_col))
     summary = _with_fill(_facet_enum(summary, "facet_value", facet_titles))
@@ -575,6 +577,17 @@ def panel_score_points(summary, xlab, ref=None, facet_col=None, facet_titles=Non
         first = [to_label[a] for a in order[::-1] if a in to_label]
     label_order = [*[lab for lab in summary["label"].unique().sort().to_list() if lab not in first], *first]
     summary = summary.with_columns(pl.col("label").cast(pl.Enum(label_order)))
+    top_order = label_order  # the rows of the block the bracket is in, bottom to top
+    settings = {}
+    if split is not None:
+        if facet_col is not None:
+            raise ValueError("split: one facet only")
+        summary = summary.with_columns(
+            block=pl.when(pl.col("annotation").is_in(split)).then(pl.lit(BLOCKS[1])).otherwise(pl.lit(BLOCKS[0])).cast(pl.Enum(BLOCKS))
+        )
+        top_labels = set(summary.filter(pl.col("block") == BLOCKS[0])["label"].cast(pl.String))
+        top_order = [lab for lab in label_order if lab in top_labels]
+        settings = dict(strip_text_y=element_blank(), strip_background_y=element_blank(), panel_spacing_y=split_gap)
     plot = ggplot(summary, aes("mean", "label", color="color"))
     if ref is not None:
         plot += geom_vline(xintercept=ref, linetype="dashed", color="grey", size=0.4)
@@ -585,22 +598,43 @@ def panel_score_points(summary, xlab, ref=None, facet_col=None, facet_titles=Non
         + scale_color_identity(guide=None)
         + scale_fill_identity(guide=None)
         + labs(x=xlab, y="")
-        + theme(figure_size=figure_size, strip_text=element_text(size=6))
+        + theme(figure_size=figure_size, strip_text=element_text(size=6), **settings)
     )
     if facet_col is not None:
         plot += facet_wrap("facet", ncol=ncol or summary["facet"].n_unique(), scales="free_x" if free_x else "fixed")
+    if split is not None:  # each block as tall as its rows
+        rows = [summary.filter(pl.col("block") == block).height for block in BLOCKS]
+        plot += facet_grid("block ~ .", scales="free_y", space={"x": [1], "y": rows})
     if note is not None:
-        plot += _note(summary["ci_high"].max(), 1, note, va="center", ha="right", size=text_size or 7)
+        plot += _annotate("text", None if split is None else BLOCKS[1], x=summary["ci_high"].max(), y=1, label=note,
+                          color=NOTE_COLOR, size=text_size or 7, family=FONT_FAMILY, ha="right", va="center")
     if bracket is not None:
         if facet_col is not None:
             raise ValueError("bracket: one facet only")
-        plot += _bracket(summary, label_order, bracket, size=text_size or 6, over=bracket_over)
+        plot += _bracket(summary, top_order, bracket, size=text_size or 6, over=bracket_over,
+                         block=None if split is None else BLOCKS[0])
     return plot
 
 
-def _bracket(summary, label_order, label, size=6, over=None):
+BLOCKS = ["top", "bottom"]  # the two blocks of a split panel_score_points, top to bottom
+_ANNOTATE_POSITIONS = ("x", "xend", "y", "yend", "label")
+_ANNOTATE_GEOMS = {"segment": geom_segment, "text": geom_text, "blank": geom_blank}
+
+
+def _annotate(geom, block=None, **values):
+    """annotate(geom, **values), or, in a split panel_score_points, the same in `block` (of BLOCKS) only."""
+    if block is None:
+        return annotate(geom, **values)
+    positions = {key: [value] for key, value in values.items() if key in _ANNOTATE_POSITIONS}
+    params = {key: value for key, value in values.items() if key not in _ANNOTATE_POSITIONS}
+    data = pl.DataFrame(positions).with_columns(block=pl.lit(block).cast(pl.Enum(BLOCKS)))
+    return _ANNOTATE_GEOMS[geom](aes(**{key: key for key in positions}), data=data, inherit_aes=False, **params)
+
+
+def _bracket(summary, label_order, label, size=6, over=None, block=None):
     """The layers of a bracket right of the CIs over the rows of every score but PERLoF (or of the
-    annotations `over`), with `label` beside it, running along it."""
+    annotations `over`), with `label` beside it, running along it. `label_order`: the rows of its panel (or of `block`
+    of a split panel), bottom to top."""
     rows_of = pl.col("annotation") != PERLOF if over is None else pl.col("annotation").is_in(over)
     others = summary.filter(rows_of)["label"].cast(pl.String).to_list()
     rows = [label_order.index(lab) + 1 for lab in others]  # positions on the discrete y axis
@@ -609,12 +643,12 @@ def _bracket(summary, label_order, label, size=6, over=None):
     x = summary["ci_high"].max() + 0.06 * span
     tick = 0.02 * span
     return [
-        annotate("segment", x=x, xend=x, y=low, yend=high, color="black", size=0.4),
-        annotate("segment", x=x - tick, xend=x, y=low, yend=low, color="black", size=0.4),
-        annotate("segment", x=x - tick, xend=x, y=high, yend=high, color="black", size=0.4),
+        _annotate("segment", block, x=x, xend=x, y=low, yend=high, color="black", size=0.4),
+        _annotate("segment", block, x=x - tick, xend=x, y=low, yend=low, color="black", size=0.4),
+        _annotate("segment", block, x=x - tick, xend=x, y=high, yend=high, color="black", size=0.4),
         # its left edge a gap right of the bracket, whatever the text size
-        annotate("text", x=x + 0.015 * span, y=(low + high) / 2, label=label, angle=-90, size=size, va="center", ha="left"),
-        annotate("blank", x=x + 0.08 * span, y=high),  # room for the label
+        _annotate("text", block, x=x + 0.015 * span, y=(low + high) / 2, label=label, angle=-90, size=size, va="center", ha="left"),
+        _annotate("blank", block, x=x + 0.08 * span, y=high),  # room for the label
     ]
 
 
