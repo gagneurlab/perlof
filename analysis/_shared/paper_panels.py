@@ -558,7 +558,8 @@ def _facet_enum(df, facet_col, facet_titles=None):
 
 def panel_score_points(summary, xlab, ref=None, facet_col=None, facet_titles=None, free_x=False, ncol=None,
                        bracket=None, bracket_over=None, note=None, figure_size=mm(SINGLE_COLUMN_MM, 80), theme=theme_paper,
-                       text_size=None, order=None, split=None, split_gap=0.05):
+                       text_size=None, order=None, split=None, split_gap=0.05, bracket_room=0.08,
+                       bracket_label_va="center"):
     """One row per score with its value and CI: `summary` (annotation, label, color, mean, ci_low,
     ci_high, and `facet_col` if given). Scores are sorted by their value in the first facet, in the
     same order in every facet, or in `order` (annotations, top to bottom). `ref`: a dashed reference line. `bracket`: a label (e.g. the
@@ -567,7 +568,11 @@ def panel_score_points(summary, xlab, ref=None, facet_col=None, facet_titles=Non
     there; e.g. the variants and the number of genes). `theme`: the plot's theme (a function of theme settings). `text_size`: of the note and the
     bracket's label (default: 7 and 6 pt). `split`: annotations shown in a block of their own below the others, the y axis
     broken between the two (e.g. the missense-only scores); one facet only, and the bracket's scores all in the top block.
-    `split_gap`: the space between the blocks, as a fraction of the figure width (plotnine's panel_spacing_y)."""
+    `split_gap`: the space between the blocks, as a fraction of the figure width (plotnine's panel_spacing_y).
+    `bracket_room`: the room right of the bracket for its label, as a fraction of the x range of the CIs (raise it for a
+    larger or multi-line label). `bracket_label_va`: where the label sits along the bracket: "center" (on its middle),
+    "bottom" (from its lower end upwards: for a short bracket at the bottom of the panel, with rows above it) or "top"
+    (from its upper end downwards)."""
     summary = relabel(summary)  # tables exported before the renaming say "PerLoF"
     summary = summary.with_columns(facet_value=pl.lit("") if facet_col is None else pl.col(facet_col))
     summary = _with_fill(_facet_enum(summary, "facet_value", facet_titles))
@@ -612,7 +617,7 @@ def panel_score_points(summary, xlab, ref=None, facet_col=None, facet_titles=Non
         if facet_col is not None:
             raise ValueError("bracket: one facet only")
         plot += _bracket(summary, top_order, bracket, size=text_size or 6, over=bracket_over,
-                         block=None if split is None else BLOCKS[0])
+                         block=None if split is None else BLOCKS[0], room=bracket_room, label_va=bracket_label_va)
     return plot
 
 
@@ -631,7 +636,7 @@ def _annotate(geom, block=None, **values):
     return _ANNOTATE_GEOMS[geom](aes(**{key: key for key in positions}), data=data, inherit_aes=False, **params)
 
 
-def _bracket(summary, label_order, label, size=6, over=None, block=None):
+def _bracket(summary, label_order, label, size=6, over=None, block=None, room=0.08, label_va="center"):
     """The layers of a bracket right of the CIs over the rows of every score but PERLoF (or of the
     annotations `over`), with `label` beside it, running along it. `label_order`: the rows of its panel (or of `block`
     of a split panel), bottom to top."""
@@ -642,13 +647,14 @@ def _bracket(summary, label_order, label, size=6, over=None, block=None):
     span = summary["ci_high"].max() - min(summary["ci_low"].min(), 0)
     x = summary["ci_high"].max() + 0.06 * span
     tick = 0.02 * span
+    label_y = {"center": (low + high) / 2, "bottom": low, "top": high}[label_va]
     return [
         _annotate("segment", block, x=x, xend=x, y=low, yend=high, color="black", size=0.4),
         _annotate("segment", block, x=x - tick, xend=x, y=low, yend=low, color="black", size=0.4),
         _annotate("segment", block, x=x - tick, xend=x, y=high, yend=high, color="black", size=0.4),
         # its left edge a gap right of the bracket, whatever the text size
-        _annotate("text", block, x=x + 0.015 * span, y=(low + high) / 2, label=label, angle=-90, size=size, va="center", ha="left"),
-        _annotate("blank", block, x=x + 0.08 * span, y=high),  # room for the label
+        _annotate("text", block, x=x + 0.015 * span, y=label_y, label=label, angle=-90, size=size, va=label_va, ha="left"),
+        _annotate("blank", block, x=x + room * span, y=high),  # room for the label
     ]
 
 
