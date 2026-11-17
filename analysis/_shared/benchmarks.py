@@ -14,7 +14,7 @@ Benchmarks (per unit, then mean +- `ci_width` s.e.m. over units):
    variants of songlab/gnomad_balanced, per gene. Box and bar plot.
 
 Coding variants only: PERLoF is trained on coding variants and its scores of other variants mean
-nothing, so every benchmark is on the coding (id, region) rows (`perlof.release.CODING_COLUMNS`:
+nothing, so every benchmark is on the coding (id, region) rows (`perlof.vep_benchmarks.CODING_COLUMNS`:
 a coding consequence or a LOFTEE call), and the non-coding benchmarks (OMIM regulatory, TraitGym)
 are not part of the suite. Each benchmark takes its own list of strata (names of `STRATA`):
 coding (all of them) or missense. A stratum with fewer than `min_units` units is skipped.
@@ -51,8 +51,7 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 from scoring import score_variants  # noqa: E402
 
-from perlof.release import CODING_COLUMNS  # noqa: E402
-from perlof.vep_benchmarks import COORDS, variant_id  # noqa: E402
+from perlof.vep_benchmarks import CODING_COLUMNS, COORDS, variant_id  # noqa: E402
 
 DEFAULT_CONFIG = REPO / "configs" / "deeprvat_benchmarks.yaml"
 PAPER_FIG_DIR = REPO / "analysis" / "paper_figures" / "benchmarks"  # where the notebooks save their svgs
