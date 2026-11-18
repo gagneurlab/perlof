@@ -496,3 +496,256 @@ def _tidy_for_figma(svg):
 
     merge_clips(root)
     return ET.tostring(root, encoding="unicode")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Figures 1 and 2: their layouts and their assembly
+#
+# Every panel is saved by its figure notebook at its size in the figure (`slot_mm`), so its fonts are the printed sizes
+# (FIG_TEXT, as Fig. 1b and 1d); `assemble_layout` then places the svgs. Units: pt from the top left (1 pt = 1/72 in);
+# 518 pt = 183 mm, the double column.
+
+FIG_TEXT = dict(tick=8.5, axis=9, title=9.5, note=7.5, key=8, scale=8, letter=12)  # pt: every panel of Figures 1 and 2 (FIG1 of the notebooks)
+FIGMA_DIR = HERE.parent / "paper_figures" / "figma"  # the drawings of Figma (svg exports)
+
+# figure -> size (width, height) and its items: name -> (x, y, width, height, source). Source: "panel" (OUTPUT_DIR/<name>.svg,
+# written by a figure notebook at this size), or a Figma drawing: (svg file in FIGMA_DIR, crop box (x0, y0, x1, y1) or
+# None[, a box inside it whose elements are dropped]), scaled into the slot. A panel saved at another size is scaled into its slot too (aspect kept), a missing one is
+# drawn as an empty, labelled slot.
+FIGURE_LAYOUTS = {
+    "fig1": dict(
+        size=(488, 548),  # 172 mm
+        items={
+            "fig1_a_concept": (10, 6, 104, 176, ("fig1_design.svg", (283, 12, 414.5, 191), (411, 12, 415, 150))),  # a: the panel of
+            # the old design, without the hat of b's y title that reaches into its box
+            "fig1_b_examples": (128, 6, 240, 182, "panel"),        # calibration_figure.ipynb
+            "fig1_b_key": (370, 6, 118, 182, "panel"),             # calibration_figure.ipynb
+            "fig1_c_model": (59, 216, 380, 105, ("Model Arch.svg", None)),  # 3/4 of the width, centred in its row (198-338)
+            "fig1_d_consequences": (10, 348, 120, 178, "panel"),   # perlof_atlas_figure.ipynb
+            "fig1_e_ukbbgym": (148, 348, 138, 178, "panel"),       # perlof_benchmarks_figure.ipynb
+            "fig1_f_plddt": (304, 348, 184, 178, "panel"),         # perlof_benchmarks_figure.ipynb: about square
+            "fig1_legend": (10, 532, 474, 16, "panel"),            # perlof_benchmarks_figure.ipynb: the score groups of e, f
+        },
+        letters={"a": (0, 6), "b": (118, 6), "c": (0, 198), "d": (0, 348), "e": (138, 348), "f": (294, 348)},
+    ),
+    "fig2": dict(
+        size=(518, 584),
+        items={
+            "fig2_a_disease": (14, 6, 146, 204, "panel"),               # calibration_figure.ipynb (BRCA2); two-line title: into the room above d
+            "fig2_b_disease_rho": (180, 6, 160, 180, "panel"),          # the Genebass disease benchmark (UKBBGym, binary traits)
+            "fig2_c_proteingym_clinvar": (356, 6, 162, 180, "panel"),   # perlof_benchmarks_figure.ipynb
+            "fig2_legend": (180, 190, 338, 16, "panel"),                # perlof_benchmarks_figure.ipynb: the score groups of b, c
+            "fig2_d_objectives": (10, 216, 142, 360, "panel"),          # model_objectives_figure.ipynb
+            "fig2_e_af": (172, 216, 346, 160, "panel"),                 # gene_constraint/af_dependency.ipynb
+            "fig2_f_rank": (172, 392, 346, 184, "panel"),               # solverd_gene_ranking_figure_GEL.ipynb: GEL | Solve-RD
+        },
+        letters={"a": (0, 6), "b": (170, 6), "c": (346, 6), "d": (0, 216), "e": (162, 216), "f": (162, 392)},
+    ),
+}
+
+
+def theme_rank_panel(**kwargs):
+    """The theme of the rank panels of Figure 2 (f: Genomics England, g: Solve-RD) and their supplement: theme_panel at the
+    figures' text sizes (FIG_TEXT). One theme for both, so their fonts and grids match whichever notebook draws them."""
+    return theme_panel(
+        text=element_text(family=FONT_FAMILY, size=FIG_TEXT["axis"]),
+        axis_text=element_text(color="black", size=FIG_TEXT["tick"]), axis_title=element_text(size=FIG_TEXT["axis"]),
+        strip_text=element_text(size=FIG_TEXT["axis"], ha="left"), strip_background=element_blank(),
+        legend_title=element_blank(), legend_text=element_text(size=FIG_TEXT["key"]),
+        panel_grid_major=element_line(color="#EBEBEB", size=0.3), plot_title=element_blank(),
+    ) + theme(**kwargs)
+
+
+def slot_mm(figure, name):
+    """(width, height) in mm of panel `name` in `figure` (FIGURE_LAYOUTS): the size to save it at."""
+    w, h = FIGURE_LAYOUTS[figure]["items"][name][2:4]
+    return w * MM_PER_INCH / 72, h * MM_PER_INCH / 72
+
+
+_DEF_TAGS = ("defs", "clipPath", "mask", "pattern", "linearGradient", "radialGradient", "filter")
+
+
+def _path_points(d):
+    # the points of an svg path of absolute commands (as Figma writes them): M L C S Q T in pairs, H x, V y
+    pts, x, y = [], 0.0, 0.0
+    for cmd, args in re.findall(r"([MLCSQTHVZmlcsqthvz])([^MLCSQTHVZmlcsqthvz]*)", d):
+        nums = [float(n) for n in re.findall(r"-?\d*\.?\d+(?:e-?\d+)?", args)]
+        if cmd in "HV":
+            for n in nums:
+                x, y = (n, y) if cmd == "H" else (x, n)
+                pts.append((x, y))
+        elif cmd not in "Zz":
+            for i in range(0, len(nums) - 1, 2):
+                x, y = nums[i], nums[i + 1]
+                pts.append((x, y))
+    return pts
+
+
+def _element_points(el):
+    # the corner points of an element of a Figma export, in the coordinates of its parent
+    tag = el.tag.split("}")[1]
+    if tag == "path":
+        pts = _path_points(el.get("d", ""))
+    elif tag in ("rect", "image", "use"):
+        x, y = float(el.get("x", 0)), float(el.get("y", 0))
+        pts = [(x, y), (x + float(el.get("width", 0)), y + float(el.get("height", 0)))]
+    elif tag in ("circle", "ellipse"):
+        cx, cy = float(el.get("cx", 0)), float(el.get("cy", 0))
+        r = float(el.get("r", el.get("rx", 0)))
+        pts = [(cx - r, cy - r), (cx + r, cy + r)]
+    else:  # a group: its children's points, then its own transform
+        pts = [p for child in el if child.tag.split("}")[1] not in _DEF_TAGS for p in (_element_points(child) or [])]
+    t = el.get("transform", "")
+    if m := re.match(r"translate\(([-\d.e]+)[ ,]+([-\d.e]+)\)", t):
+        return [(px + float(m.group(1)), py + float(m.group(2))) for px, py in pts]
+    if m := re.match(r"matrix\(([^)]*)\)", t):  # rotated text of Figma
+        a, b, c, d, e, f = (float(v) for v in re.split(r"[ ,]+", m.group(1).strip()))
+        return [(a * px + c * py + e, b * px + d * py + f) for px, py in pts]
+    return pts
+
+
+def _keep_box(parent, box):
+    # keep only the elements (recursively) that lie in box; groups that straddle it are decided per child
+    x0, y0, x1, y1 = box
+    for el in list(parent):
+        tag = el.tag.split("}")[1]
+        if tag in _DEF_TAGS:
+            continue
+        pts = _element_points(el)
+        if not pts:
+            parent.remove(el)
+            continue
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        if x0 <= min(xs) and max(xs) <= x1 and y0 <= min(ys) and max(ys) <= y1:
+            continue
+        if tag == "g" and len(el):
+            _keep_box(el, box)
+        else:  # outside, across the edge, or a frame fill
+            parent.remove(el)
+
+
+def _drop_box(parent, box):
+    # remove the elements (recursively) that lie in box
+    x0, y0, x1, y1 = box
+    for el in list(parent):
+        if el.tag.split("}")[1] in _DEF_TAGS:
+            continue
+        pts = _element_points(el)
+        if not pts:
+            continue
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        if x0 <= min(xs) and max(xs) <= x1 and y0 <= min(ys) and max(ys) <= y1:
+            parent.remove(el)
+        elif el.tag.split("}")[1] == "g":
+            _drop_box(el, box)
+
+
+def _prefix_ids(body, prefix):
+    # ids are per file: prefix them (and their references), so the svgs of several files do not clash
+    body = re.sub(r'\bid="([^"]+)"', rf'id="{prefix}-\1"', body)
+    body = re.sub(r"url\(#([^)]+)\)", rf"url(#{prefix}-\1)", body)
+    return re.sub(r'href="#([^"]+)"', rf'href="#{prefix}-\1"', body)
+
+
+def _fit(box, slot):
+    # the transform that scales box (x0, y0, x1, y1) into slot (x, y, w, h): aspect kept, left aligned, top aligned
+    x0, y0, x1, y1 = box
+    x, y, w, h = slot
+    s = min(w / (x1 - x0), h / (y1 - y0), 1e9)
+    return f"translate({x:.2f} {y:.2f}) scale({s:.4f}) translate({-x0:.2f} {-y0:.2f})", s
+
+
+def _svg_box_and_body(svg):
+    root = _SVG_ROOT.search(svg)
+    vb = re.search(r'viewBox="([^"]*)"', root.group(0))
+    if vb:
+        x, y, w, h = (float(v) for v in vb.group(1).replace(",", " ").split())
+    else:
+        x, y = 0.0, 0.0
+        w, h = (float(re.search(rf'\b{k}="([\d.]+)', root.group(0)).group(1)) for k in ("width", "height"))
+    return (x, y, x + w, y + h), svg[root.end(): svg.rindex("</svg>")]
+
+
+# the purples of the Figma drawings -> those of the figures' panels: PERLOF_COLOR, and at the light end of the PERLoF scale the
+# colour of PERLoF = 0 of the scale bars (PERLOF_LIGHT of calibration_figure.ipynb); applied to every drawing when it is placed
+DRAWING_RECOLOR = {"#7B2A5C": PERLOF_COLOR, "#8B2466": PERLOF_COLOR, "#F2E4EC": "#F6EEF3"}
+
+
+def _drawing(file, crop, drop=None):
+    # a Figma export (FIGMA_DIR/file), cut to `crop` without what lies in `drop` (its pasted images dropped), its colours
+    # swapped by DRAWING_RECOLOR: (its box, its body)
+    import xml.etree.ElementTree as ET
+
+    svg = (FIGMA_DIR / file).read_text()
+    for old, new in DRAWING_RECOLOR.items():
+        svg = re.sub(re.escape(old), new, svg, flags=re.IGNORECASE)
+    if crop is None:
+        return _svg_box_and_body(svg)
+    ns = "http://www.w3.org/2000/svg"
+    ET.register_namespace("", ns)
+    ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
+    root = ET.fromstring(svg)
+    _keep_box(root, crop)
+    if drop is not None:
+        _drop_box(root, drop)
+    for el in root.iter():
+        for child in list(el):
+            if child.tag.split("}")[1] in ("pattern", "image") and child.get("id", "").startswith(("pattern", "image")):
+                el.remove(child)
+    pts = [p for el in root if el.tag.split("}")[1] not in _DEF_TAGS for p in (_element_points(el) or [])]
+    box = (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
+    body = ET.tostring(root, encoding="unicode")
+    return box, body[body.index(">") + 1: body.rindex("</")]
+
+
+def assemble_layout(figure, figma=False, fig_dir=None):
+    """The svg of `figure` (a key of FIGURE_LAYOUTS): its panels (OUTPUT_DIR/<name>.svg, or fig_dir) and Figma drawings in
+    their slots, the panel letters (FIG_TEXT["letter"], bold). figma=True: formulas as outlines and fewer layers, for
+    Figma (open at 100 %: 1 px = 1 pt). Prints how each item was placed."""
+    layout, fig_dir = FIGURE_LAYOUTS[figure], Path(fig_dir or OUTPUT_DIR)
+    parts = []
+    for k, (name, (x, y, w, h, source)) in enumerate(layout["items"].items()):
+        if source == "panel":
+            path = fig_dir / f"{name}.svg"
+            if not path.exists():
+                print(f"{name}: missing ({path}), an empty slot")
+                parts.append(f'<g id="{name}"><rect x="{x}" y="{y}" width="{w}" height="{h}" fill="#F4F4F4" stroke="#BBBBBB" '
+                             f'stroke-dasharray="3 2"/><text x="{x + w / 2}" y="{y + h / 2}" text-anchor="middle" '
+                             f'font-family="{FONT_FAMILY}" font-size="8" fill="#888888">{name}</text></g>')
+                continue
+            box, body = _svg_box_and_body(path.read_text())
+            body = re.sub(r"<metadata>.*?</metadata>", "", body, flags=re.S)
+        else:
+            box, body = _drawing(*source)
+        transform, s = _fit(box, (x, y, w, h))
+        print(f"{name}: scale {s:.2f}" + ("" if source != "panel" or abs(s - 1) < 0.02 else " (saved at another size: rerun its notebook)"))
+        fill = "" if source == "panel" else 'fill="none" '  # a Figma export's root is unfilled by default
+        group = (f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><g id="{name}" '
+                 f'{fill}transform="{transform}">{_prefix_ids(body, f"i{k}")}</g></svg>')
+        if figma and source == "panel":
+            group = _tidy_for_figma(_outline_math(group))
+        parts.append(group[group.index(">") + 1: group.rindex("</svg>")])
+    size = FIG_TEXT["letter"]
+    parts.append('<g id="letters">' + "".join(
+        f'<text x="{lx}" y="{ly + 0.8 * size:.1f}" font-family="{FONT_FAMILY}" font-size="{size}" font-weight="bold" fill="black">{letter}</text>'
+        for letter, (lx, ly) in layout["letters"].items()) + "</g>")
+    w, h = layout["size"]
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{w * MM_PER_INCH / 72:.1f}mm" '
+            f'height="{h * MM_PER_INCH / 72:.1f}mm" viewBox="0 0 {w} {h}"><rect width="{w}" height="{h}" fill="white"/>{"".join(parts)}</svg>')
+
+
+def save_layout(figure, fig_dir=None):
+    """Writes OUTPUT_DIR/<figure>.{svg,pdf,png} (png at 300 dpi) and <figure>_figma.svg; returns the png's path."""
+    if Path("/opt/homebrew/lib").is_dir():  # cairo of Homebrew on macOS, as assemble_figure
+        os.environ.setdefault("DYLD_FALLBACK_LIBRARY_PATH", "/opt/homebrew/lib")
+    import cairosvg
+
+    svg = assemble_layout(figure, fig_dir=fig_dir)
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    (OUTPUT_DIR / f"{figure}.svg").write_text(svg)
+    cairosvg.svg2pdf(bytestring=svg.encode(), write_to=str(OUTPUT_DIR / f"{figure}.pdf"))
+    cairosvg.svg2png(bytestring=svg.encode(), write_to=str(OUTPUT_DIR / f"{figure}.png"), dpi=300, background_color="white")
+    (OUTPUT_DIR / f"{figure}_figma.svg").write_text(assemble_layout(figure, figma=True, fig_dir=fig_dir))
+    w, h = FIGURE_LAYOUTS[figure]["size"]
+    print(f"{figure}: {w * MM_PER_INCH / 72:.0f} x {h * MM_PER_INCH / 72:.0f} mm -> {OUTPUT_DIR / figure}.{{svg,pdf,png}}")
+    return OUTPUT_DIR / f"{figure}.png"

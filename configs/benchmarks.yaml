@@ -30,10 +30,10 @@ variant_scores:
       color: "#713E72"
       label: "PERLoF"
     perlof_af_free:
-      color: "#B07AA1"
+      color: "#713E72"
       label: "PERLoF"
     perlof_leakyt:
-      color: "#B07AA1"
+      color: "#713E72"
       label: "PERLoF"
 
   plof:
@@ -117,7 +117,7 @@ variant_scores:
       label: "MisFit_S"
 
     rovher:  # Pang et al. 2026; biobank-trained (Genebass height FDR); analysis/benchmarks/rovher/add_rovher.py
-      color: "#B07AA1"  # PERLoF's: trained on phenotypes too ("Phenotype objective" in the figures' legend)
+      color: "#713E72"  # PERLoF's: trained on phenotypes too ("Phenotype objective" in the figures' legend)
       label: "RovHer"
 
   genetic_diversity:

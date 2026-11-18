@@ -512,11 +512,12 @@ SCORE_GROUP_LABELS = {
 }
 
 
-def panel_score_legend(annotations, ncol=None, figure_size=mm(DOUBLE_COLUMN_MM, 8), text_pt=7):
+def panel_score_legend(annotations, ncol=None, figure_size=mm(DOUBLE_COLUMN_MM, 8), text_pt=7, align="center"):
     """The colour legend of the panels that colour scores by their group: a dot and the group's name for each colour
     of `annotations` (the scores in PERLoF's colour, e.g. RovHer, are "Phenotype objective", whatever their group),
     `ncol` per row (default: one row), as a plot of its own, to place once under a figure. The keys are laid out in
-    points (the labels' widths measured in the paper's font, `text_pt`): equal gaps between them."""
+    points (the labels' widths measured in the paper's font, `text_pt`): equal gaps between them. `align`: the keys "center"ed
+    in the figure or flush "right"."""
     colors = {}
     for annotation in annotations:
         if annotation in SCORE_GROUPS:
@@ -541,8 +542,9 @@ def panel_score_legend(annotations, ncol=None, figure_size=mm(DOUBLE_COLUMN_MM, 
         + geom_point(aes(y=f"y + {0.35 * text_pt}", color="color"), size=1.6)  # at mid x-height
         + geom_text(aes(x=f"x + {dot_gap}", label="label"), size=text_pt, family=FONT_FAMILY, ha="left", va="baseline")
         + scale_color_identity(guide=None)
-        # one data unit per point, the keys centred
-        + scale_x_continuous(limits=(-(width_pt - sum(column) + key_gap) / 2, (width_pt + sum(column) - key_gap) / 2), expand=(0, 0))
+        # one data unit per point, the keys centred or flush right
+        + scale_x_continuous(limits=((-(width_pt - sum(column) + key_gap) / 2, (width_pt + sum(column) - key_gap) / 2) if align == "center"
+                                     else (sum(column) - key_gap - width_pt, sum(column) - key_gap)), expand=(0, 0))
         + scale_y_continuous(limits=(-row_pt * (n_rows - 1) / 2 - height_pt / 2 + text_pt * 0.35, -row_pt * (n_rows - 1) / 2 + height_pt / 2 + text_pt * 0.35), expand=(0, 0))
         + theme_void()
         + theme(figure_size=figure_size, plot_background=element_rect(fill="white", color="white"))
@@ -980,6 +982,22 @@ def panel_s6(plddt_means, figure_size=mm(DOUBLE_COLUMN_MM, 95)):
 # adjustText settings of the scatter of many scores: labels move freely, with a leader line when moved
 SCATTER_LABEL_SPREAD = {"expand": (1.1, 1.3), "force_text": (0.6, 1.2), "force_static": (0.4, 0.8), "force_explode": (0.3, 1.0),
                         "arrowprops": {"arrowstyle": "-", "color": "#B3B3B3", "lw": 0.3}}
+# stronger: the labels of a dense cluster in a small panel (Figure 1f) pushed further apart, with leader lines
+SCATTER_LABEL_SPREAD_STRONG = {"expand": (1.4, 1.9), "force_text": (2.5, 4.0), "force_static": (0.8, 1.5), "force_explode": (1.5, 3.0),
+                               "force_pull": (0.002, 0.002), "iter_lim": 3000, "time_lim": 3, "ensure_inside_axes": True,
+                               "arrowprops": {"arrowstyle": "-", "color": "#B3B3B3", "lw": 0.3}}
+
+
+def _placed_labels(df, label_place, spans, text_size, x="inside_mean", y="outside_mean"):
+    """geom_text layers of the score labels of `df` at the fixed positions of `label_place` (see panel_plddt_scatter)."""
+    place = [(label, *label_place.get(label, ("right", "bottom", -0.01, 0.01))) for label in df["label"]]
+    d = df.with_columns(
+        ha=pl.Series([p[1] for p in place]), va=pl.Series([p[2] for p in place]),
+        label_x=pl.col(x) + pl.Series([p[3] for p in place]) * spans[0],
+        label_y=pl.col(y) + pl.Series([p[4] for p in place]) * spans[1],
+    )
+    return [geom_text(g, aes("label_x", "label_y", label="label"), ha=ha, va=va, size=text_size, inherit_aes=False)
+            for (ha, va), g in d.partition_by("ha", "va", as_dict=True).items()]
 
 
 def _expanded(low, high, expand):
@@ -992,12 +1010,16 @@ NOTE_INSET = 0.025  # of a panel's width and height: the gap between a corner no
 
 
 def panel_plddt_scatter(plddt_means, metric, title=None, subtitle=None, inside="pLDDT > 70", outside="pLDDT ≤ 70", show_ci=True, note=None, figure_size=mm(SINGLE_COLUMN_MM, 80), theme=theme_paper, text_size=7,
-                        note_corner="top left", note_size=None, x_expand=(0.05, 0), y_expand=(0.05, 0)):
+                        note_corner="top left", note_size=None, x_expand=(0.05, 0), y_expand=(0.05, 0), adjust=None,
+                        label_place=None):
     """Per score its mean inside (x) vs. outside (y) structured regions; `note`: grey text in the top left corner of the
     panel (e.g. the variants and the number of genes; `note_corner`: "top left" or "bottom right", the empty one);
     `theme`: the plot's theme (a function of theme settings); `text_size`: of the score labels and the note (`note_size`:
     the note's, if given); `x_expand`, `y_expand`: the scales' `expand` (the room for the labels), the panel's limits
-    set from them, so that the note is in the corner."""
+    set from them, so that the note is in the corner. `adjust`: adjustText's settings for the labels (default
+    SCATTER_LABEL_SPREAD; stronger forces separate dense clusters in small panels). `label_place`: fixed label positions
+    instead of adjustText (a dense cluster in a small panel), {label: (ha, va, dx, dy)} with dx, dy fractions of the axis
+    ranges from the point; labels not in it sit above left of their point ("right", "bottom", -0.01, 0.01)."""
     note_size = note_size or text_size
     df = _with_fill(relabel(plddt_means))  # tables exported before the renaming say "PerLoF"
     x_low, x_high = _expanded(df["inside_ci_low" if show_ci else "inside_mean"].min(), df["inside_ci_high" if show_ci else "inside_mean"].max(), x_expand)
@@ -1017,7 +1039,8 @@ def panel_plddt_scatter(plddt_means, metric, title=None, subtitle=None, inside="
     return (
         plot
         + geom_point(aes(color="color", fill="fill"), size=1.6, stroke=0.4)
-        + geom_text(aes(label="label"), size=text_size, adjust_text=SCATTER_LABEL_SPREAD, ha="right", va="bottom")
+        + (geom_text(aes(label="label"), size=text_size, adjust_text=adjust or SCATTER_LABEL_SPREAD, ha="right", va="bottom")
+           if label_place is None else _placed_labels(df, label_place, (x_high - x_low, y_high - y_low), text_size))
         + scale_x_continuous(limits=(x_low, x_high), expand=(0, 0))
         + scale_y_continuous(limits=(y_low, y_high), expand=(0, 0))
         + scale_color_identity(guide=None)
