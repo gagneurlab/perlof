@@ -116,8 +116,9 @@ variant_scores:
       color: "#E5A82D"
       label: "MisFit_S"
 
-    rovher:  # Pang et al. 2026; biobank-trained (Genebass height FDR); analysis/benchmarks/rovher/add_rovher.py
-      color: "#713E72"  # PERLoF's: trained on phenotypes too ("Phenotype objective" in the figures' legend)
+  heritability:  # trained on biobank association significance (heritability-optimized), not on effect sizes
+    rovher:  # Pang et al. 2026; Genebass height FDR; analysis/benchmarks/rovher/add_rovher.py. Scores missense and LoF SNVs (no indels, <1% synonymous)
+      color: "#8C8C8C"  # its own group ("Heritability objective" in the figures' legend), not PERLoF's colour
       label: "RovHer"
 
   genetic_diversity:

@@ -70,7 +70,7 @@ paths:
 # Scores to compare (categories of configs/benchmarks.yaml): only those every benchmark
 # variant set has (SCORE_FILES in benchmarks.py), so all benchmarks compare the same
 # scores. A section's own selected_categories narrows this for that benchmark.
-selected_categories: [deeprvat, plof, missense, genetic_diversity, conservation, splicing, expression]
+selected_categories: [deeprvat, plof, missense, heritability, genetic_diversity, conservation, splicing, expression]
 
 # Every benchmark is on coding variants only (benchmarks.py: CODING), the variants PERLoF is
 # trained on and scores meaningfully.
@@ -81,7 +81,7 @@ min_units: 5        # a (benchmark, stratum) with fewer units (genes, gene-trait
 ukbbgym:
   # the shared scores without the pLoF ones (LOFTEE): binary pLoF flags rank variant classes,
   # not variants within a class; ukbbgym_plddt has its own (no splicing)
-  selected_categories: [deeprvat, missense, genetic_diversity, conservation, splicing, expression]
+  selected_categories: [deeprvat, missense, heritability, genetic_diversity, conservation, splicing, expression]
   mac: 20
   only_snps: true
   min_variants: 99    # gene-trait pairs need more variants than this: at least 100 coding variants
@@ -90,7 +90,7 @@ ukbbgym:
 
 proteingym:
   # narrows the shared scores to those that rate missense variants (ProteinGym is missense only)
-  selected_categories: [deeprvat, missense, genetic_diversity, conservation, expression]
+  selected_categories: [deeprvat, missense, heritability, genetic_diversity, conservation, expression]
   min_variants: 100   # (gene, assay) units need more variants than this
   # a score constant within a unit counts as rho = 0 (penalized) instead of dropping the unit
   constant_score_as_zero: true
@@ -112,7 +112,7 @@ cosmic:
 # Uses ukbbgym's mac and only_snps, and the shared scores.
 ukbbgym_plddt:
   # no splicing scores: mostly constant on missense variants, so they leave out ~80 of the gene-trait pairs
-  selected_categories: [deeprvat, missense, genetic_diversity, conservation, expression]
+  selected_categories: [deeprvat, missense, heritability, genetic_diversity, conservation, expression]
   constant_score_as_zero: true  # a score constant on one side of a pair (its NA fill value) gets rho 0 there, as in proteingym
   plddt_threshold: 70  # structured: AlphaFold pLDDT >= this (the master table's `plddt`)
   min_variants: 50     # (gene, trait, score) need more variants than this on each side
@@ -121,7 +121,7 @@ ukbbgym_plddt:
 # the singleton (AC = 1) carrier mean phenotypes and the part each score captures
 ukbbgym_variance:
   # as ukbbgym: without the pLoF flags
-  selected_categories: [deeprvat, missense, genetic_diversity, conservation, splicing, expression]
+  selected_categories: [deeprvat, missense, heritability, genetic_diversity, conservation, splicing, expression]
   only_snps: false
   min_n_pair: 10   # gene-trait pairs need at least this many singletons
   n_boot: 2000     # resamples of the gene-trait pairs for the 95% CIs
@@ -132,6 +132,6 @@ ukbbgym_variance:
 proteingym_plddt:
   min_variants: 50   # (gene, assay) units need more variants than this on each side
 clinvar_plddt:
-  selected_categories: [deeprvat, missense, genetic_diversity, conservation, expression]
+  selected_categories: [deeprvat, missense, heritability, genetic_diversity, conservation, expression]
   min_pos: 5         # P/LP variants per gene and side
   min_neg: 5         # B/LB variants per gene and side

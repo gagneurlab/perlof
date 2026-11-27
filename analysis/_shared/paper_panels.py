@@ -505,16 +505,16 @@ def _note(x, y, text, va="top", size=7, ha="left"):
 
 
 # the score groups of configs/benchmarks.yaml (the scores' colours), as the legend names them, in its order; "deeprvat"
-# is PERLoF's colour, which every score trained on phenotypes has (PERLoF, RovHer)
+# is PERLoF's colour; RovHer (trained on association significance) has its own group, "heritability"
 SCORE_GROUP_LABELS = {
-    "deeprvat": "Phenotype objective", "plof": "pLoF (LOFTEE)", "missense": "Missense", "genetic_diversity": "Genetic diversity",
+    "deeprvat": "Phenotype objective", "heritability": "Heritability objective", "plof": "pLoF (LOFTEE)", "missense": "Missense", "genetic_diversity": "Genetic diversity",
     "conservation": "Conservation", "splicing": "Splicing", "expression": "Expression",
 }
 
 
 def panel_score_legend(annotations, ncol=None, figure_size=mm(DOUBLE_COLUMN_MM, 8), text_pt=7, align="center"):
     """The colour legend of the panels that colour scores by their group: a dot and the group's name for each colour
-    of `annotations` (the scores in PERLoF's colour, e.g. RovHer, are "Phenotype objective", whatever their group),
+    of `annotations` (the scores in PERLoF's colour are "Phenotype objective", whatever their group),
     `ncol` per row (default: one row), as a plot of its own, to place once under a figure. The keys are laid out in
     points (the labels' widths measured in the paper's font, `text_pt`): equal gaps between them. `align`: the keys "center"ed
     in the figure or flush "right"."""
