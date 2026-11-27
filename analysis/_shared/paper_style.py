@@ -533,7 +533,7 @@ FIGURE_LAYOUTS = {
             "fig2_a_disease": (14, 6, 146, 204, "panel"),               # calibration_figure.ipynb (BRCA2); two-line title: into the room above d
             "fig2_b_disease_rho": (180, 6, 160, 180, "panel"),          # the Genebass disease benchmark (UKBBGym, binary traits)
             "fig2_c_proteingym_clinvar": (356, 6, 162, 180, "panel"),   # perlof_benchmarks_figure.ipynb
-            "fig2_legend": (180, 190, 338, 16, "panel"),                # perlof_benchmarks_figure.ipynb: the score groups of b, c
+            "fig2_legend": (180, 188, 338, 26, "panel"),                # perlof_benchmarks_figure.ipynb: the score groups of b, c (two rows: five groups do not fit one)
             "fig2_d_objectives": (10, 216, 142, 360, "panel"),          # model_objectives_figure.ipynb
             "fig2_e_af": (172, 216, 346, 160, "panel"),                 # gene_constraint/af_dependency.ipynb
             "fig2_f_rank": (172, 392, 346, 184, "panel"),               # solverd_gene_ranking_figure_GEL.ipynb: GEL | Solve-RD
