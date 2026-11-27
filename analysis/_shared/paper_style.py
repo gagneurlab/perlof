@@ -516,8 +516,7 @@ FIGURE_LAYOUTS = {
     "fig1": dict(
         size=(488, 548),  # 172 mm
         items={
-            "fig1_a_concept": (10, 6, 104, 176, ("fig1_design.svg", (283, 12, 414.5, 191), (411, 12, 415, 150))),  # a: the panel of
-            # the old design, without the hat of b's y title that reaches into its box
+            "fig1_a_concept": (10, 6, 104, 176, ("fig1_a_concept.svg", None)),            # the old design, without the hat of b's y title that reaches into its box
             "fig1_b_examples": (128, 6, 240, 182, "panel"),        # calibration_figure.ipynb
             "fig1_b_key": (370, 6, 118, 182, "panel"),             # calibration_figure.ipynb
             "fig1_c_model": (59, 216, 380, 105, ("Model Arch.svg", None)),  # 3/4 of the width, centred in its row (198-338)
