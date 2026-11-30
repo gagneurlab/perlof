@@ -47,6 +47,7 @@ import yaml
 
 from perlof.models import _current_hparams, load_model, model_from_checkpoint, score_variants
 from perlof.sumstats_data import smart_standardize
+from perlof.vep_benchmarks import CODING_COLUMNS  # noqa: F401  (defined there, torch-free; re-exported)
 
 logger = logging.getLogger(__name__)
 
@@ -61,17 +62,6 @@ CHUNK_SIZE = 1_000_000
 # one: <= 0.1, a collapsed tanh head 1, also where the free part still spreads φ to an SD of ~0.12)
 MIN_PHI_SD = 0.05
 MAX_HEAD_DEAD = 0.5
-# a row (variant x gene) is coding if one of these is set: a consequence in the coding sequence of
-# the annotated transcript, or a LOFTEE call (which includes the essential splice sites)
-CODING_COLUMNS = [
-    "consequence_missense_variant", "consequence_synonymous_variant",
-    "consequence_start_lost", "consequence_stop_lost", "consequence_stop_gained",
-    "consequence_stop_retained_variant", "consequence_start_retained_variant",
-    "consequence_incomplete_terminal_codon_variant", "consequence_coding_sequence_variant",
-    "consequence_frameshift_variant", "consequence_inframe_insertion", "consequence_inframe_deletion",
-    "consequence_protein_altering_variant",
-    "loftee_hc", "loftee_lc",
-]
 
 
 def model_names(n_folds):
