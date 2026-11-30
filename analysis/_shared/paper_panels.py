@@ -287,15 +287,57 @@ LABEL_SPREAD = {"only_move": {"text": "y", "static": "y", "explode": "y", "pull"
                 "arrowprops": {"arrowstyle": "-", "color": "#B3B3B3", "lw": 0.3}}
 
 
+def _spread_labels(labels, gap, x_window):
+    """`labels` (label_left, label_x, proteingym_rho) with label_y: per side, the labels whose x lie within `x_window`
+    (logit units) of each other form a crowd, aligned in one column (the outermost label_x) and spread in y to at least
+    `gap` apart, centred on their points; `moved`: a label away from its point (drawn with a leader line)."""
+    rows = []
+    for left in (True, False):
+        side = labels.filter(pl.col("label_left") == left).sort("clinvar_auroc").to_dicts()
+        crowds = []
+        for row in side:  # crowds by x
+            z = float(logit(row["clinvar_auroc"]))
+            if crowds and z - crowds[-1][-1]["_z"] < x_window:
+                crowds[-1].append({**row, "_z": z})
+            else:
+                crowds.append([{**row, "_z": z}])
+        for crowd in crowds:
+            crowd.sort(key=lambda r: r["proteingym_rho"])
+            ys = [r["proteingym_rho"] for r in crowd]
+            # 1D spread: merge overlapping groups, each centred on the mean of its points
+            groups = [[i] for i in range(len(ys))]
+            pos = list(ys)
+            changed = True
+            while changed:
+                changed = False
+                for g in range(len(groups) - 1):
+                    a, b = groups[g], groups[g + 1]
+                    if pos[b[0]] - pos[a[-1]] < gap - 1e-12:
+                        merged = a + b
+                        centre = sum(ys[i] for i in merged) / len(merged)
+                        for k, i in enumerate(merged):
+                            pos[i] = centre + (k - (len(merged) - 1) / 2) * gap
+                        groups[g:g + 2] = [merged]
+                        changed = True
+                        break
+            column = (min if left else max)(r["label_x"] for r in crowd) if len(crowd) > 1 else crowd[0]["label_x"]
+            for r, y in zip(crowd, pos):
+                rows.append({**{k: v for k, v in r.items() if k != "_z"}, "label_x": column, "label_y": y,
+                             "moved": abs(y - r["proteingym_rho"]) > gap / 4 or column != r["label_x"]})
+    return pl.DataFrame(rows, schema_overrides=labels.schema) if rows else labels.with_columns(label_y=pl.lit(None), moved=pl.lit(False))
+
+
 def panel_2a(benchmark_means, figure_size=mm(SINGLE_COLUMN_MM, 75), theme=theme_paper,
              xlab="ClinVar coding, mean per-gene AUROC", ylab="ProteinGym, mean Spearman ρ", label_missense_only=True,
-             text_size=8.5):
+             text_size=8.5, label_gap=None):
     """One point per score: ClinVar coding mean per-gene AUROC (x) vs. ProteinGym mean Spearman ρ
     (y) with both CIs, from `benchmark_means` (annotation, label, color, missense_only,
     clinvar_auroc, clinvar_low, clinvar_high, proteingym_rho, proteingym_low, proteingym_high).
     PERLoF's label is set off from its marker with a leader line. `theme`: the plot's theme (a function of
     theme settings). `label_missense_only`: a "missense only" note above the scores defined only for missense
-    variants. `text_size`: of the score labels."""
+    variants. `text_size`: of the score labels. `label_gap`: the least distance between two labels in ProteinGym ρ (about
+    a line of `text_size` on the panel): crowded labels are then spread into columns with leader lines
+    (_spread_labels); None: placed by adjust_text."""
     benchmark_means = relabel(benchmark_means)  # tables exported before the renaming say "PerLoF"
     benchmark_means = _with_fill(benchmark_means)
     labels = benchmark_means
@@ -315,13 +357,21 @@ def panel_2a(benchmark_means, figure_size=mm(SINGLE_COLUMN_MM, 75), theme=theme_
         label_x=_expit(_logit(pl.col("clinvar_auroc")) - 0.07 * auroc_range), label_y=pl.col("proteingym_rho") + 0.11 * rho_range
     )
     labels = labels.filter(pl.col("annotation") != PERLOF)
+    if label_gap is not None:
+        labels = _spread_labels(labels, label_gap, x_window=0.15 * auroc_range)
+        spread = dict()  # no adjust_text: the positions are final
+    else:
+        labels = labels.with_columns(label_y=pl.col("proteingym_rho"), moved=pl.lit(False))
+        spread = dict(adjust_text=LABEL_SPREAD)
     plot = (
         ggplot(benchmark_means, aes("clinvar_auroc", "proteingym_rho"))
         + geom_linerange(aes(ymin="proteingym_low", ymax="proteingym_high"), color="#B3B3B3", size=0.3)
         + geom_segment(aes(x="clinvar_low", xend="clinvar_high", yend="proteingym_rho"), color="#B3B3B3", size=0.3)
         + geom_point(aes(color="color", fill="fill"), size=1.6, stroke=0.4)
-        + geom_text(aes(x="label_x", label="label"), data=labels.filter("label_left"), size=text_size, ha="right", adjust_text=LABEL_SPREAD)
-        + geom_text(aes(x="label_x", label="label"), data=labels.filter(~pl.col("label_left")), size=text_size, ha="left", adjust_text=LABEL_SPREAD)
+        + geom_segment(aes(x="clinvar_auroc", y="proteingym_rho", xend="label_x", yend="label_y"), data=labels.filter("moved"),
+                       color="#B3B3B3", size=0.25)  # leader lines of the spread labels
+        + geom_text(aes(x="label_x", y="label_y", label="label"), data=labels.filter("label_left"), size=text_size, ha="right", **spread)
+        + geom_text(aes(x="label_x", y="label_y", label="label"), data=labels.filter(~pl.col("label_left")), size=text_size, ha="left", **spread)
         + geom_segment(aes(x="label_x", y="label_y", xend="clinvar_auroc", yend="proteingym_rho"), data=perlof_label, color="#808080", size=0.3)
         + geom_text(aes(x="label_x", y="label_y", label="label"), data=perlof_label, size=text_size, ha="right", va="bottom")
         + scale_y_continuous(expand=(0.08, 0))

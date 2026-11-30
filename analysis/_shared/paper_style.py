@@ -514,31 +514,37 @@ FIGMA_DIR = HERE.parent / "paper_figures" / "figma"  # the drawings of Figma (sv
 # drawn as an empty, labelled slot.
 FIGURE_LAYOUTS = {
     "fig1": dict(
-        size=(488, 548),  # 172 mm
+        size=(488, 536),  # 172 x 189 mm
+        # row 1: a (concept) | b (model); row 2: c (examples + key) | d; row 3: e + its legend | f + its legend
         items={
-            "fig1_a_concept": (10, 6, 104, 176, ("fig1_a_concept.svg", None)),            # the old design, without the hat of b's y title that reaches into its box
-            "fig1_b_examples": (128, 6, 240, 182, "panel"),        # calibration_figure.ipynb
-            "fig1_b_key": (370, 6, 118, 182, "panel"),             # calibration_figure.ipynb
-            "fig1_c_model": (59, 216, 380, 105, ("Model Arch.svg", None)),  # 3/4 of the width, centred in its row (198-338)
-            "fig1_d_consequences": (10, 348, 120, 178, "panel"),   # perlof_atlas_figure.ipynb
-            "fig1_e_ukbbgym": (148, 348, 138, 178, "panel"),       # perlof_benchmarks_figure.ipynb
-            "fig1_f_plddt": (304, 348, 184, 178, "panel"),         # perlof_benchmarks_figure.ipynb: about square
-            "fig1_legend": (10, 532, 474, 16, "panel"),            # perlof_benchmarks_figure.ipynb: the score groups of e, f
+            "fig1_a_concept": (10, 6, 94, 140, ("fig1_a_concept.svg", None)),         # the old design, without the hat of the examples' y title that reaches into its box
+            "fig1_b_model": (124, 22, 364, 118, ("Model Arch.svg", None)),          # the full width right of a, about centred on a's height
+            "fig1_c_examples": (10, 156, 240, 182, "panel"),        # calibration_figure.ipynb
+            "fig1_c_key": (252, 156, 104, 182, "panel"),            # calibration_figure.ipynb
+            "fig1_d_consequences": (370, 156, 118, 182, "panel"),   # perlof_atlas_figure.ipynb
+            "fig1_e_ukbbgym": (10, 352, 128, 178, "panel"),         # perlof_benchmarks_figure.ipynb
+            "fig1_e_legend": (140, 392, 92, 90, "panel"),           # perlof_benchmarks_figure.ipynb: the score groups, one column
+            "fig1_f_plddt": (242, 352, 154, 178, "panel"),          # perlof_benchmarks_figure.ipynb
+            "fig1_f_legend": (398, 392, 90, 90, "panel"),           # perlof_benchmarks_figure.ipynb: as fig1_e_legend
         },
-        letters={"a": (0, 6), "b": (118, 6), "c": (0, 198), "d": (0, 348), "e": (138, 348), "f": (294, 348)},
+        letters={"a": (0, 6), "b": (112, 6), "c": (0, 156), "d": (360, 156), "e": (0, 352), "f": (232, 352)},
     ),
     "fig2": dict(
-        size=(518, 584),
+        size=(518, 600),  # 183 x 212 mm
+        # row 1: a + its key | b + its legend (also of c); row 2: c | d (the benchmarks side by side, a colour key of the
+        # models); rows 3-4: e over f | g (both rows)
         items={
-            "fig2_a_disease": (14, 6, 146, 204, "panel"),               # calibration_figure.ipynb (BRCA2); two-line title: into the room above d
-            "fig2_b_disease_rho": (180, 6, 160, 180, "panel"),          # the Genebass disease benchmark (UKBBGym, binary traits)
-            "fig2_c_proteingym_clinvar": (356, 6, 162, 180, "panel"),   # perlof_benchmarks_figure.ipynb
-            "fig2_legend": (180, 188, 338, 26, "panel"),                # perlof_benchmarks_figure.ipynb: the score groups of b, c (two rows: five groups do not fit one)
-            "fig2_d_objectives": (10, 216, 142, 360, "panel"),          # model_objectives_figure.ipynb
-            "fig2_e_af": (172, 216, 346, 160, "panel"),                 # gene_constraint/af_dependency.ipynb
-            "fig2_f_rank": (172, 392, 346, 184, "panel"),               # solverd_gene_ranking_figure_GEL.ipynb: GEL | Solve-RD
+            "fig2_a_disease": (12, 6, 140, 160, "panel"),               # calibration_figure.ipynb (BRCA2)
+            "fig2_a_key": (154, 26, 84, 120, "panel"),                   # calibration_figure.ipynb: the point classes and lines of a
+            "fig2_b_disease_rho": (250, 6, 166, 169, "panel"),          # ukbbgym_binary_traits.ipynb (UKBBGym, binary traits); its x axis at the height of a's
+            "fig2_b_legend": (418, 30, 100, 90, "panel"),               # perlof_benchmarks_figure.ipynb: the score groups of b and c, one column
+            "fig2_c_proteingym_clinvar": (12, 176, 240, 175, "panel"),  # perlof_benchmarks_figure.ipynb
+            "fig2_d_objectives": (268, 176, 250, 175, "panel"),         # model_objectives_figure.ipynb: the three benchmarks side by side
+            "fig2_e_constraint": (12, 361, 222, 74, "panel"),           # gene_constraint/af_dependency.ipynb: the equations
+            "fig2_f_af": (12, 441, 222, 155, "panel"),                  # gene_constraint/af_dependency.ipynb
+            "fig2_g_rank": (252, 361, 266, 234, "panel"),               # solverd_gene_ranking_figure_GEL.ipynb: GEL | Solve-RD, the legend above; its x axis at the height of f's
         },
-        letters={"a": (0, 6), "b": (170, 6), "c": (346, 6), "d": (0, 216), "e": (162, 216), "f": (162, 392)},
+        letters={"a": (0, 6), "b": (240, 6), "c": (0, 176), "d": (258, 176), "e": (0, 361), "f": (0, 441), "g": (242, 361)},
     ),
 }
 
