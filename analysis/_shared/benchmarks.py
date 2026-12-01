@@ -593,7 +593,7 @@ def ukbbgym_benchmark(cfg, models, genebass_scores, strata=DEFAULT_STRATA, anno_
 
 def ukbbgym_plddt_benchmark(cfg, models, genebass_scores):
     """Per (gene, trait, score) direction-corrected Spearman rho over the missense variants
-    in structured regions (`inside`, AlphaFold pLDDT >= plddt_threshold) and over those
+    in structured regions (`inside`, AlphaFold pLDDT > plddt_threshold) and over those
     outside (`outside`), as in ukbbgym's genebass/analysis/protein_domains_correlations.ipynb
     (DOMAIN_TYPE plddt_structured). Variants without a pLDDT are left out; only gene-trait
     pairs with more than min_variants variants on both sides, for every score, are kept. The
@@ -606,7 +606,7 @@ def ukbbgym_plddt_benchmark(cfg, models, genebass_scores):
         .join(genebass_scores.lazy(), on=["id", "region"], how="left")
         .filter(SNP if s["only_snps"] else pl.lit(True), pl.col("consequence_missense_variant") == 1,
                 pl.col("plddt").is_not_null())
-        .with_columns(inside=pl.col("plddt") >= p["plddt_threshold"])
+        .with_columns(inside=pl.col("plddt") > p["plddt_threshold"])  # > as the annotation's plddt_ordered
     )
     names = lf.collect_schema().names()
     annos = sorted(a for a in anno_cfg["annotation"] if a in names)
@@ -1380,7 +1380,7 @@ def variance_explained_pointplot(res, title="", show_detectable=False):
     return point_ci_plot(summary, xlab, title, ref=0)
 
 
-def plddt_scatter_plot(summary, threshold=70, title="", metric="Mean Spearman ρ", inside="≥", outside="<"):
+def plddt_scatter_plot(summary, threshold=70, title="", metric="Mean Spearman ρ", inside=">", outside="≤"):
     """Per score: mean of `metric` inside structured regions (x) vs. outside (y). `inside`
     / `outside`: the comparison signs of the axis labels (pLDDT `inside` threshold)."""
     df = summary.to_pandas()
@@ -1425,9 +1425,9 @@ def plddt_figure(cfg, per_unit, name, plot="scatter"):
     summary = plddt_summary(per_unit, ci)
     if plot == "diff":
         return plddt_diff_plot(summary, ci, title, PLDDT_METRICS[name])
-    if name == "ukbbgym_plddt":  # the master table's pLDDT, structured: >= threshold
+    if name == "ukbbgym_plddt":  # the master table's pLDDT, structured: > threshold
         return plddt_scatter_plot(summary, cfg["ukbbgym_plddt"]["plddt_threshold"], title, PLDDT_METRICS[name])
-    return plddt_scatter_plot(summary, 70, title, PLDDT_METRICS[name], inside=">", outside="≤")
+    return plddt_scatter_plot(summary, 70, title, PLDDT_METRICS[name])
 
 
 PLDDT_PLOTS = ("scatter", "diff")
@@ -1459,7 +1459,7 @@ def ukbbgym_figure(cfg, ukbbgym, plddt, stratum="coding", plddt_plot="scatter", 
         n = plddt.select(UNITS["ukbbgym_plddt"]).n_unique()
         p = plddt_scatter_plot(summary, thr) if plddt_plot == "scatter" else plddt_diff_plot(summary, ci)
         panels.append(
-            p + labs(title=f"b   UKBBGym missense: pLDDT ≥ {thr} vs. < {thr}", subtitle=f"{n} gene-trait pairs")
+            p + labs(title=f"b   UKBBGym missense: pLDDT > {thr} vs. ≤ {thr}", subtitle=f"{n} gene-trait pairs")
             + title_theme
         )
     return Beside(panels) + theme(figure_size=figure_size)

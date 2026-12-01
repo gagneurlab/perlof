@@ -114,7 +114,7 @@ ukbbgym_plddt:
   # no splicing scores: mostly constant on missense variants, so they leave out ~80 of the gene-trait pairs
   selected_categories: [deeprvat, missense, heritability, genetic_diversity, conservation, expression]
   constant_score_as_zero: true  # a score constant on one side of a pair (its NA fill value) gets rho 0 there, as in proteingym
-  plddt_threshold: 70  # structured: AlphaFold pLDDT >= this (the master table's `plddt`)
+  plddt_threshold: 70  # structured: AlphaFold pLDDT > this (the master table's `plddt`), as the annotation's plddt_ordered
   min_variants: 50     # (gene, trait, score) need more variants than this on each side
 
 # UKBBGym variance explained (ukbbgym noise_ceiling_one_region.ipynb): detectable variance of
