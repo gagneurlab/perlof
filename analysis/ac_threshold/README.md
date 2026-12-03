@@ -8,12 +8,12 @@ perlof_leakyt itself.
 ```bash
 bash analysis/ac_threshold/submit_ac_threshold.sh train   # 4 experiments x 4 seeds, one GPU job each
 bash analysis/ac_threshold/submit_ac_threshold.sh score   # once those are done
-bash analysis/ac_threshold/submit_ac_threshold.sh eval    # once those are done: paper_figures/data/fig_ac_threshold_bench
+bash analysis/ac_threshold/submit_ac_threshold.sh eval    # once those are done: paper_figures/data/fig_ac_threshold_{bench,units_*}
 ```
 
 `ac_threshold_figure.ipynb` plots it as `model_objectives_figure.ipynb` does the objectives: the mean over units per
 benchmark (UKBBGym, ProteinGym, ClinVar) and threshold, as bars and as a forest plot, with the p-value of the paired
-difference to AC 1.
+difference to AC 1 (two-sided Wilcoxon signed-rank test over the units, `benchmarks.pairwise_order`, as Fig. 1e).
 
 `max_allele_count` is the only change in the config, so everything that `build_training_table.py`
 derives from the training rows follows it as it would for a real choice of threshold:
