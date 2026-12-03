@@ -136,6 +136,8 @@ class SumStatModelBase(lt.LightningModule):
                 "mask": batch["phenotype_mask"],
                 # the val units' pLoF anchors; they orient y_true
                 "beta1": batch["beta1"],
+                # w_k, one per row, for val_MSE
+                "weight": batch["weight"],
                 "extras": extras,
             }
         )
@@ -144,11 +146,15 @@ class SumStatModelBase(lt.LightningModule):
         """val_avg_correlation, the checkpoint and early-stopping metric: the mean over the val
         units of Pearson r(β̂_k·sign(β1_j), φ_k), the effect sign-aligned with the unit's pLoF
         effect, so a unit where φ ranks variants against the direction of its pLoF effect counts
-        negatively. Units with a NaN value (constant scores) are left out. Plus the model's own
-        val metrics, see the subclass's `_epoch_metrics`."""
+        negatively. Units with a NaN value (constant scores) are left out. Also val_MSE, the
+        training loss's MSE on the val units (`avg_mse`, with the units' data anchors as β1),
+        and the model's own val metrics, see the subclass's `_epoch_metrics`."""
         outputs = self.validation_step_outputs
         cat = lambda k: torch.cat([o[k] for o in outputs])  # noqa: E731
-        metrics = {"avg_correlation": avg_correlation(cat("scores"), cat("y_true"), cat("mask"), outputs[0]["beta1"])}
+        metrics = {
+            "avg_correlation": avg_correlation(cat("scores"), cat("y_true"), cat("mask"), outputs[0]["beta1"]),
+            "MSE": avg_mse(cat("scores"), cat("y_true"), cat("mask"), outputs[0]["beta1"], cat("weight")),
+        }
         cat_extra = lambda k: torch.cat([o["extras"][k] for o in outputs])  # noqa: E731
         metrics.update(self._epoch_metrics(cat_extra, outputs[0]["extras"].keys()))
         outputs.clear()
@@ -169,6 +175,21 @@ def avg_correlation(scores, y_true, mask, beta1) -> torch.Tensor:
         logger.warning(f"{int((~ok).sum())} unit(s) with fewer than 2 variants; skipped")
     y_rel = y * beta1.float().sign()[gene]
     return _segment_pearson(y_rel, s, gene, counts)[ok].nanmean()
+
+
+def avg_mse(scores, y_true, mask, beta1, weight) -> torch.Tensor:
+    """The training loss's MSE on other units: per unit the w-weighted mean of (β̂_k − β1_j·φ_k)²
+    (the weights w_k / W_j of `perlof.sumstats_data.train_mask`), averaged over the units.
+    `weight` [V] is w_k of each row of `scores`."""
+    rows, gene = (mask > 0).nonzero(as_tuple=True)
+    y = y_true[rows, gene].float()
+    s = scores[rows, gene].float()
+    w = weight[rows].float()
+    G = y_true.shape[1]
+    seg_sum = lambda v: y.new_zeros(G).index_add_(0, gene, v)  # noqa: E731
+    total_w = seg_sum(w)
+    err = seg_sum(w * (y - beta1.float()[gene] * s) ** 2) / total_w
+    return err[total_w > 0].mean()
 
 
 def _segment_pearson(a, b, group, counts) -> torch.Tensor:
