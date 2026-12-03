@@ -13,7 +13,8 @@ difference in the benchmarks can only come from the objective:
 All four arms train on coding variants only, with PERLoF's definition (`perlof.release.is_coding`: a
 coding consequence or a LOFTEE call), the one the benchmarks and the released scores use. Each arm's
 ensemble is benchmarked against perlof_leakyt on UKBBGym, ProteinGym, ClinVar and the variance
-explained of UKBBGym's singletons (`../_shared/benchmarks.py`).
+explained of UKBBGym's singletons (`../_shared/benchmarks.py`), on the variants of the paper's
+figures: coding, ProteinGym missense (as Fig. 2c; `STRATA` in `eval_objectives.py`).
 
 ## Layout
 
@@ -27,7 +28,7 @@ explained of UKBBGym's singletons (`../_shared/benchmarks.py`).
 | `avi/`, `cadd/` | per objective: the label builders (`make_*_labels.py`), the arm configs (`*_leakyt*.yaml`), the sweep job (`train_*.sbatch`), and the one-off input builders |
 | `add_gene_arm.py` | adds the perlof_leakyt-gene control arm to a training table |
 | `train_binary.py`, `binary_objective.py` | trains one model on a binary objective (`perlof_binary`: PERLoF's model, a log-odds score, binary cross-entropy) |
-| `select_ensemble.py`, `score_benchmarks.py`, `eval_objectives.py` | ensemble selection, scoring of the benchmark sets, benchmarks with paired intervals |
+| `select_ensemble.py`, `score_benchmarks.py`, `eval_objectives.py` | ensemble selection, scoring of the benchmark sets, benchmarks (per-unit values and means with CIs) |
 | `dev/` | planning notes (local only, `.gitignore`) |
 
 The data live in `${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/model_objective/` (`$O` below).
