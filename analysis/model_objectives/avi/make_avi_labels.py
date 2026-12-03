@@ -7,11 +7,14 @@ Inputs:
 - --fasta: the GRCh38 FASTA of the VEP runs (with .fai), for the trinucleotide context.
 
 Steps (model_objectives/AVI_PLAN.md, sections 1-3):
-1. Observed genome variants (AC > 0; PASS only unless --all-filters) inside cds_regions.bed.
+1. Observed genome variants (AC > 0; PASS only unless --all-filters) inside cds_regions.bed (CDS and
+   stop codons +-100 bp; only a prefilter, the region fetch_gnomad_faf.py downloads).
 2. Label (FAF95_GRPMAX = fafmax_faf95_max): 1 rare if < 0.001 or missing (too few carriers for a FAF),
    0 common if in [0.001, 0.999); >= 0.999 dropped.
-3. Join to the annotations; one row per variant: the row of its most severe consequence (VEP order),
-   ties broken by gene id.
+3. Join to the annotations, keeping only the coding rows (a coding consequence or a LOFTEE call,
+   `perlof.release.is_coding`, PERLoF's coding definition); variants without one are dropped. One row
+   per variant: among its coding rows, the one of the most severe consequence (VEP order), ties
+   broken by gene id.
 4. Stratum: SNVs by the 96 strand-invariant trinucleotide substitutions (ref C/T), indels with
    |len(alt) - len(ref)| <= 10 by signed length; longer indels dropped (as AVI).
 5. Split by chromosome (AVI): train 1, 4, 7, 8, 10, 13, 15; val 2, 5, 11, 14, 17, 20, 22, X; test the rest.
@@ -30,11 +33,10 @@ from pathlib import Path
 
 import numpy as np
 import polars as pl
-import yaml
 
+from perlof.release import CODING_COLUMNS, is_coding
 from perlof.sumstats_data import annotation_columns
 
-REPO = Path(__file__).resolve().parents[3]
 TRAIN = ["1", "4", "7", "8", "10", "13", "15"]
 VAL = ["2", "5", "11", "14", "17", "20", "22", "X"]
 CHROMS = [str(c) for c in range(1, 23)] + ["X", "Y"]
@@ -166,13 +168,17 @@ def main():
         "--perlof-genes",
         default="${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p29_permask_balanced_hcz3_r0/crossfit/gene_folds.parquet",
     )
-    p.add_argument("--config", default=str(REPO / "configs/genebass_sumstats.yaml"))
+    p.add_argument(
+        "--feature-table",
+        default="${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_final/training_table.parquet",
+        help="a PERLoF training table: its annotation columns are the features written (default: PERLoF p29's 58, a superset of perlof_leakyt's 47)",
+    )
     p.add_argument("--chroms", nargs="*", default=CHROMS)
     p.add_argument("--all-filters", action="store_true", help="keep non-PASS genome variants")
     p.add_argument("--no-indels", action="store_true")
     args = p.parse_args()
 
-    features = annotation_columns(yaml.safe_load(open(args.config))["training_table"])
+    features = annotation_columns(args.feature_table)
     perlof_genes = set(pl.read_parquet(args.perlof_genes)["base_gene"].unique())
     bed = read_bed(args.bed)
     fai = {
@@ -185,7 +191,9 @@ def main():
     missing = [c for c in features if c not in schema]
     if missing:
         print("features missing in the annotations, filled with 0:", missing)
-    keep_cols = ["id", "region"] + sorted(set(features + severity) - set(missing))
+    coding_cols = [c for c in CODING_COLUMNS if c in schema]
+    print("coding columns missing in the annotations (not used to define coding rows):", [c for c in CODING_COLUMNS if c not in schema])
+    keep_cols = ["id", "region"] + sorted(set(features + severity + coding_cols) - set(missing))
 
     parts = []
     for ch in args.chroms:
@@ -222,9 +230,10 @@ def main():
             .filter(pl.col("chrom") == f"{prefix}{ch}")
             .select(keep_cols)
             .join(faf.lazy().select("id"), on="id", how="semi")
+            .filter(is_coding(keep_cols))
             .collect()
         )
-        # most severe consequence first, then gene id
+        # among the coding rows: most severe consequence first, then gene id
         rank = pl.lit(len(severity))
         for i, c in reversed(list(enumerate(severity))):
             rank = pl.when(pl.col(c).cast(pl.Int8) == 1).then(i).otherwise(rank)
@@ -237,7 +246,7 @@ def main():
         st, mismatch = strata(d, seq)
         d = d.with_columns(pl.Series("stratum", st, pl.String)).filter(pl.col("stratum").is_not_null())
         print(
-            f"chr{ch}: fetched {n_fetched:,}; labelled coding {faf.height:,}; annotated {ann.height:,}; "
+            f"chr{ch}: fetched {n_fetched:,}; labelled in cds_regions.bed {faf.height:,}; with a coding row {ann.height:,}; "
             f"kept {d.height:,}; ref mismatches {mismatch}",
             flush=True,
         )

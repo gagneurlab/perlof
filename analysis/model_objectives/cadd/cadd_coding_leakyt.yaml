@@ -1,5 +1,5 @@
 # perlof_leakyt's model trained on CADD v1.7's objective, arm B: CADD's training variants in the coding regions
-# (cds_regions.bed), all genes. See ../README.md.
+# (a coding consequence or a LOFTEE call, perlof.release.is_coding), all genes. See ../README.md.
 #
 # Features and architecture: base_config's annotations (its training table's) and model (perlof_leakyt:
 # leaky tanh, LOFTEE HC/LC among the inputs, of the GPN scores only GPN-Star M), with only the

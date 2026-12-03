@@ -41,13 +41,14 @@ def avi_columns(d, genes_col, name):
 
 
 def cadd_columns(d, genes_col, name):
-    check = ~d["val_all"] & d["is_coding"] & d["in_perlof_genes"]
+    # train_coding, not ~val_all: a coding row that is not arm A's row has val_all false even in a validation gene
+    check = d["train_coding"] & d["in_perlof_genes"]
     if not check.equals(d["train_genes246"]):
         raise RuntimeError("train_genes246 does not rebuild from in_perlof_genes")
-    n_val = (d[genes_col] & d["val_all"]).sum()
+    n_val = (d[genes_col] & (d["val_all"] | d["val_coding"])).sum()
     if n_val:
         raise ValueError(f"{n_val} variants of the genes are in validation: the arm would not be validated on unseen genes")
-    return [(~d["val_all"] & d["is_coding"] & d[genes_col]).alias(f"train_{name}_genes")]
+    return [(d["train_coding"] & d[genes_col]).alias(f"train_{name}_genes")]
 
 
 def main():
