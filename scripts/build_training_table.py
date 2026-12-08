@@ -158,7 +158,9 @@ def anchor_z(recipe, anchor_columns):
     )
 
 
-def build(recipe):
+def build(recipe, units=units_per_mask):
+    # units: (candidates, recipe) -> the (gene_id, phenotype) units; another rule than units_per_mask
+    # gives the table of other units under the same filters (analysis/calibration/calibration_data.ipynb)
     annotations = list(recipe["annotations"])
     anchor_columns = list(recipe.get("anchor_columns", ANCHOR_COLUMNS))
     keep = list(dict.fromkeys(["id", "region", PHENO, TARGET, SE, AC, GENE_P, *anchor_columns, *annotations]))
@@ -181,7 +183,7 @@ def build(recipe):
 
     # --- gene-trait units ----------------------------------------------------
     candidates = df.select("gene_id", "phenotype", "Pvalue").unique(maintain_order=True)
-    df = df.join(units_per_mask(candidates, recipe), on=["gene_id", "phenotype"], how="semi")
+    df = df.join(units(candidates, recipe), on=["gene_id", "phenotype"], how="semi")
     df = df.with_columns(
         region=pl.col("gene_id"), unit=pl.col("gene_id") + "|" + pl.col("phenotype").cast(pl.String)
     ).filter(~pl.col("unit").is_in(list(recipe["units_to_exclude"])))
