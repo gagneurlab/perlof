@@ -23,6 +23,10 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 DATA_DIR = HERE.parent / "paper_figures" / "data"  # <panel_id>.parquet, written by the source notebooks
 OUTPUT_DIR = HERE.parent / "paper_figures" / "output"  # <name>.{pdf,png,svg}
+DEFAULT_OUTPUT_DIR = OUTPUT_DIR
+# PAPER_OUTPUT_DIR overrides it (paper_figures_for_models.py: one output folder per model)
+if os.environ.get("PAPER_OUTPUT_DIR"):
+    OUTPUT_DIR = Path(os.environ["PAPER_OUTPUT_DIR"])
 
 # figure sizes in mm
 SINGLE_COLUMN_MM = 89
@@ -37,8 +41,10 @@ FONT_FAMILIES = ["Arial", "Helvetica", "DejaVu Sans"]
 _installed_fonts = {font.name for font in font_manager.fontManager.ttflist}
 FONT_FAMILY = next(family for family in FONT_FAMILIES if family in _installed_fonts)
 
-# PERLOF = "p29_permask_balanced_hcz3_ens4"  # the one PERLoF model (PERLoF+ is dropped)
 PERLOF = "perlof_leakyt"
+PERLOF = os.environ.get("PERLOF_MODEL") or PERLOF
+
+print('using PERLoF model', PERLOF)
 
 _variant_scores = yaml.safe_load((REPO / "configs" / "benchmarks.yaml").read_text())["variant_scores"]
 # score (column name) -> color / label, as in configs/benchmarks.yaml
