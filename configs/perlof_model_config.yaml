@@ -1,13 +1,3 @@
-# PERLoF with leaky tanh (perlof_leakyt): perlof_af_free's recipe with
-#   * LOFTEE: the gene-trait units, their beta1 and the anchor penalty from the LOFTEE HC calls (anchor_columns
-#     loftee_hc), and loftee_hc / loftee_lc as consequence inputs;
-#   * of the GPN scores only GPN-Star M (gpn-star-hg38-m447-200m);
-#   * leaky_tanh (tanh + 0.05 z) on the whole monotone path, plain init: tanh's ceiling for the PTVs and floor for
-#     the synonymous variants, without tanh's collapse (in 2 of 8 seeds a tanh head saturated for every variant).
-# It is analysis/ablations' act_leakytanh_loftee_gpnm (variants.yaml), whose 8 seeds all trained healthily, as an
-# experiment of its own. Train it with
-#   mkdir -p EXP_DIR && cp configs/perlof_leakyt.yaml EXP_DIR/config.yaml && scripts/sumstats_ensemble.sh EXP_DIR
-# (the training table: EXP_DIR/training_table.parquet, built from `data`).
 seed: 1000
 n_seeds: 4
 data:
