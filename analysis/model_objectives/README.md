@@ -23,7 +23,7 @@ figures: coding, ProteinGym missense (as Fig. 2c; `STRATA` in `eval_objectives.p
 | `build_tables.sbatch` | step 1: the AVI and CADD training tables (CPU job) |
 | `submit_leakyt.sh` | step 2: submits the training sweeps of the four arms (three GPU jobs) |
 | `score_and_eval.sbatch` | step 3: ensembles, benchmark scores, benchmarks (GPU job) |
-| `model_objectives_data.ipynb` | step 4, cluster: collects step 3's outputs into `export/model_objectives_leakyt/` |
+| `model_objectives_data.ipynb` | step 4, cluster: collects step 3's outputs into `analysis/data/model_objectives_leakyt/` |
 | `model_objectives_figure.ipynb` | step 5, anywhere: the figure (Fig. 2d) from the export |
 | `avi/`, `cadd/` | per objective: the label builders (`make_*_labels.py`), the arm configs (`*_leakyt*.yaml`), the sweep job (`train_*.sbatch`), and the one-off input builders |
 | `add_gene_arm.py` | adds the perlof_leakyt-gene control arm to a training table |
@@ -69,7 +69,7 @@ to run while trained runs of the current tables exist (move them away to retrain
 | `$O/{avi,cadd}/experiments/<arm>/d<resample>_s<seed>/` | one run: `best_model.ckpt`, `summary.yaml`, `logs/metrics.csv` |
 | `$O/eval_leakyt_coding/<arm>/` | the ensemble (`ensemble.yaml`) and its scores of the benchmark sets (`benchmark_scores/`) |
 | `$O/eval_leakyt_coding/bench_{avi,cadd}/` | the benchmarks: per unit (`{all,unseen}/<benchmark>.parquet`) and `summary.parquet` |
-| `export/model_objectives_leakyt/` | the data notebook's tables: `bench.parquet` (the figure's), `arms.parquet`, `units_<benchmark>.parquet`, `meta.json` |
+| `analysis/data/model_objectives_leakyt/` | the data notebook's tables: `bench.parquet` (the figure's), `arms.parquet`, `units_<benchmark>.parquet`, `meta.json` |
 
 Subset `unseen` leaves out the benchmark variants at positions of the objective's training or
 validation variants, so it differs between the AVI and the CADD evaluation; the figure uses `all`.

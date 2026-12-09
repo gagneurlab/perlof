@@ -16,9 +16,11 @@ commands in `scripts/`, and the data-preparation pipelines in `utils/`.
 | `feature_correlations/` | how PERLoF depends on its inputs: monotonicity of the current model (p29) in every input |
 | `model_objectives/` | the same model trained on other objectives (AVI's rare vs common, CADD's): is PERLoF's objective the better one? |
 
-Local only (in `.gitignore`, not tracked): `model_search/`, `training_sweeps/`,
-`extra_features/` and `paper_figures/` (`data/`: the panel tables the notebooks write,
-`output/`: saved figures, `paper_figures.ipynb`: composes the paper figures).
+Local only (in `.gitignore`, not tracked): `data/` and `paper_figures/output/` (saved figures).
+
+`data/` (`paper_style.DATA_DIR`) holds every table the notebooks share: the panel tables directly in it, each
+cluster export with several files in a folder of its own (`perlof_benchmarks_<PERLOF>/`, `perlof_atlas_<PERLOF>/`,
+`model_objectives_leakyt/`), and downloaded data in `external/`.
 
 ## Conventions
 
@@ -28,7 +30,7 @@ Local only (in `.gitignore`, not tracked): `model_search/`, `training_sweeps/`,
   non-coding benchmarks.
 * Run every notebook from its own folder: paths are relative to it, and the notebooks put
   `_shared/` on `sys.path` themselves.
-* `*_data.ipynb` runs on the cluster (it reads `${PERLOF_DATA}/project`) and writes small tables;
+* `*_data.ipynb` runs on the cluster (it reads `${PERLOF_DATA}/project`) and writes small tables to `data/`;
   `*_figure.ipynb` reads only those tables, so it runs anywhere. Run the data notebook first,
   or copy its export (the `rsync` line at the top of each figure notebook).
 * Tables are parquet and never committed (`.gitignore`: they derive from UK Biobank data).

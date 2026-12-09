@@ -21,7 +21,7 @@ from plotnine.composition import Beside, Compose, Stack
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-DATA_DIR = HERE.parent / "paper_figures" / "data"  # <panel_id>.parquet, written by the source notebooks
+DATA_DIR = HERE.parent / "data"  # all tables the notebooks share: panel tables, cluster exports (one folder each), downloads
 OUTPUT_DIR = HERE.parent / "paper_figures" / "output"  # <name>.{pdf,png,svg}
 DEFAULT_OUTPUT_DIR = OUTPUT_DIR
 # PAPER_OUTPUT_DIR overrides it (paper_figures_for_models.py: one output folder per model)

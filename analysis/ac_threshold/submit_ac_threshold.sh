@@ -10,7 +10,7 @@
 # Run from the repo root. `train` skips trained seeds (sumstats_ensemble.sh), so running it again
 # resumes. `score` runs scripts/score_ensemble.sbatch without the coding SNVs (SKIP_CODING=1).
 # `eval` runs analysis/model_objectives/eval_objectives.py on the cached benchmark scores, perlof_leakyt
-# first, into EVAL_DIR, and copies its summary to analysis/paper_figures/data/fig_ac_threshold_bench.parquet
+# first, into EVAL_DIR, and copies its summary to analysis/data/fig_ac_threshold_bench.parquet
 # and its per-unit tables to fig_ac_threshold_units_<benchmark>.parquet (the tests of ac_threshold_figure.ipynb).
 # DRY_RUN=1 prints the sbatch calls instead of submitting.
 set -euo pipefail
@@ -33,9 +33,9 @@ if [[ $STEP == eval ]]; then
     models=("perlof_leakyt=$REFERENCE")
     for ac in "${ACS[@]}"; do models+=("perlof_leakyt_ac$ac=$EXPERIMENTS/perlof_leakyt_ac$ac"); done
     "$PYTHON" analysis/model_objectives/eval_objectives.py --out-dir "$EVAL_DIR" --subsets all --models "${models[@]}"
-    cp "$EVAL_DIR/summary.parquet" analysis/paper_figures/data/fig_ac_threshold_bench.parquet
+    cp "$EVAL_DIR/summary.parquet" analysis/data/fig_ac_threshold_bench.parquet
     for b in ukbbgym proteingym clinvar; do
-        cp "$EVAL_DIR/all/$b.parquet" "analysis/paper_figures/data/fig_ac_threshold_units_$b.parquet"
+        cp "$EVAL_DIR/all/$b.parquet" "analysis/data/fig_ac_threshold_units_$b.parquet"
     done
     exit 0
 fi

@@ -55,8 +55,8 @@ utils/annotation/nmdetective/*.bed.gz
 analysis/export/
 analysis/drug_targets/data/
 analysis/drug_targets/.venv/
-# --- PERLoF atlas figure: tables exported from the cluster -------------------------
-analysis/perlof_atlas/export/
+# --- the tables of the analyses: panel tables, cluster exports, downloads (paper_style.DATA_DIR) ---
+analysis/data/
 Claude outputs/*
 # --- local-only analysis (kept on disk, not tracked) -------------------------
 analysis/model_search/
@@ -64,7 +64,6 @@ analysis/training_sweeps/
 analysis/extra_features/
 analysis/paper_figures/
 analysis/model_objectives/dev/
-analysis/model_objectives/export/
 
 *.log
 *.csv

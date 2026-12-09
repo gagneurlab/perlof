@@ -8,7 +8,7 @@ perlof_leakyt itself.
 ```bash
 bash analysis/ac_threshold/submit_ac_threshold.sh train   # 4 experiments x 4 seeds, one GPU job each
 bash analysis/ac_threshold/submit_ac_threshold.sh score   # once those are done
-bash analysis/ac_threshold/submit_ac_threshold.sh eval    # once those are done: paper_figures/data/fig_ac_threshold_{bench,units_*}
+bash analysis/ac_threshold/submit_ac_threshold.sh eval    # once those are done: analysis/data/fig_ac_threshold_{bench,units_*}
 ```
 
 `ac_threshold_figure.ipynb` plots it as `model_objectives_figure.ipynb` does the objectives: the mean over units per
