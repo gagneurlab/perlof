@@ -11,8 +11,9 @@ variant is penalised, not dropped.
 | `ukbbgym/ukbbgym_correlations.ipynb` | Spearman ρ with the Genebass carrier mean phenotype per gene-trait pair |
 | `ukbbgym/ukbbgym_variance_explained.ipynb` | variance explained: detectable ceiling and captured variance |
 | `extract_benchmark_variants.ipynb` | the benchmark variant sets, as input for the annotation pipeline |
-| `add_revel_popeve.py` | adds REVEL and popEVE to the benchmark annotation files (the Genebass master table has them) |
-| `add_misfit.py` | adds MisFit_D and MisFit_S to all benchmark annotation files, the Genebass master table included |
+
+REVEL, popEVE, MisFit and RovHer, the comparators that are not PERLoF inputs, come from the annotation
+pipeline (`utils/annotation`, tools `revel`, `popeve`, `misfit`, `rovher`), like every other score.
 
 Run from this folder (`ukbbgym/` from its own). The
 ukbbgym notebooks also need the `ukbbgym` repo next to this one (`../../../ukbbgym` from

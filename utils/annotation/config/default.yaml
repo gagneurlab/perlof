@@ -34,6 +34,11 @@ tools:
   - vesm3
   - cactus241
   - phastcons470
+  # benchmark comparators, not PERLoF inputs (README.md)
+  - revel
+  - popeve
+  - misfit
+  - rovher
 
 vep:
   lines_per_chunk: 500000
@@ -85,6 +90,11 @@ input_files:
     nmdetective_bplus: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/nmdetective/NMDetectiveBPlus_stopgain_predictions.bed.gz
   # GeneBayes per-gene s_het estimates (Zeng et al. 2024), see README.md
   genebayes_shet_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/genebayes/s_het_estimates.genebayes.tsv
+  # benchmark comparators (step 2k), see README.md
+  revel_file: ${PERLOF_DATA}/project/ukbbgym/annotation_files/revel/revel_with_transcript_ids  # REVEL v1.3, per transcript
+  popeve_file: ${PERLOF_DATA}/raw/popEVE/grch38_popEVE_ukbb_20250715.vcf.gz  # popEVE v1.1
+  misfit_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/misfit/MisFit_V1.5_SNV.txt.gz  # MisFit v1.5
+  rovher_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/rovher/All_RovHer_Scores_final_80M.txt
   # uniprot_idmap_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/HUMAN_9606_idmapping.dat.gz
   # Protein domain annotation files
   ginfo_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/genes_info_biomart.parquet
@@ -168,6 +178,17 @@ annotation_specs:
     - 0
   phastcons470:
     - 0
+  # benchmark comparators: the least deleterious value, as the former patch scripts
+  revel_score:
+    - 0
+  popeve:
+    - 2.521
+  misfit_d:
+    - 0
+  misfit_s:
+    - 0
+  rovher:  # 1 - FDR; the patch script filled the min over the whole release
+    - min
   gpn-star-hg38-v100-200m:
     - -0.061
   abs_gpn-star-hg38-v100-200m:

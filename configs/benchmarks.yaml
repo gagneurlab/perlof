@@ -117,7 +117,7 @@ variant_scores:
       label: "MisFit_S"
 
   heritability:  # trained on biobank association significance (heritability-optimized), not on effect sizes
-    rovher:  # Pang et al. 2026; Genebass height FDR; analysis/benchmarks/rovher/add_rovher.py. Scores missense and LoF SNVs (no indels, <1% synonymous)
+    rovher:  # Pang et al. 2026; Genebass height FDR, as 1 - FDR; annotation pipeline tool `rovher`. Scores missense and LoF SNVs (no indels, <1% synonymous)
       color: "#8C8C8C"  # its own group ("Heritability objective" in the figures' legend), not PERLoF's colour
       label: "RovHer"
 

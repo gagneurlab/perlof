@@ -45,6 +45,10 @@ tools:
   - vesm3
   - cactus241
   - phastcons470
+  - revel
+  - popeve
+  - misfit
+  - rovher
 
 
 annotation_columns:
@@ -110,6 +114,11 @@ annotation_columns:
   - vesm3
   - cactus241_phylop
   - phastcons470
+  - revel_score
+  - popeve
+  - misfit_d
+  - misfit_s
+  - rovher
   - promoterai
   - score_pai3d
   - blosum62

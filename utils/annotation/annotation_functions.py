@@ -1604,29 +1604,8 @@ def prepare_nmdetective(vep_processed_path, gtf_path, bed_files, output_path):
     Writes (id, gene, <col>, ...) for variants with at least one score.
     """
     logger.info(f"NMDetective: mapping transcripts to genes from {gtf_path}")
-    tx2gene = (
-        pl.from_pandas(pr.read_gtf(gtf_path, as_df=True))
-        .filter(pl.col("Feature") == "transcript")
-        .select(
-            transcript_id=pl.col("transcript_id").str.split(".").list.first(),
-            gene=pl.col("gene_id").str.split(".").list.first(),
-        )
-        .unique(subset="transcript_id")
-    )
-
-    chrom = pl.col("chrom").cast(pl.Utf8)
-    variants = (
-        pl.scan_parquet(vep_processed_path)
-        .select(["id", "gene", "chrom", "pos", "ref", "alt"])
-        .filter((pl.col("ref").str.len_chars() == 1) & (pl.col("alt").str.len_chars() == 1))
-        .unique(subset=["id", "gene"])
-        .with_columns(
-            pl.when(chrom.str.starts_with("chr")).then(chrom)
-            .otherwise(pl.lit("chr") + chrom)
-            .alias("chrom"),
-            pl.col("pos").cast(pl.Int64),
-        )
-    )
+    tx2gene = _gtf_transcript_genes(gtf_path)
+    variants = _dataset_snvs(vep_processed_path)
 
     out = None
     for out_col, bed_path in bed_files.items():
@@ -1645,6 +1624,201 @@ def prepare_nmdetective(vep_processed_path, gtf_path, bed_files, output_path):
             scores, on=["id", "gene"], how="full", coalesce=True
         )
 
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    out.write_parquet(output_path)
+
+
+def _gtf_transcript_genes(gtf_path):
+    """(transcript_id, gene) of every transcript of the GTF, versions stripped."""
+    return (
+        pl.from_pandas(pr.read_gtf(gtf_path, as_df=True))
+        .filter(pl.col("Feature") == "transcript")
+        .select(
+            transcript_id=pl.col("transcript_id").str.split(".").list.first(),
+            gene=pl.col("gene_id").str.split(".").list.first(),
+        )
+        .unique(subset="transcript_id")
+    )
+
+
+def _dataset_snvs(vep_processed_path):
+    """The dataset's SNVs per gene: lazy (id, gene, chrom, pos, ref, alt), one row per
+    (id, gene), chrom in "chr1" form."""
+    chrom = pl.col("chrom").cast(pl.Utf8)
+    return (
+        pl.scan_parquet(vep_processed_path)
+        .select(["id", "gene", "chrom", "pos", "ref", "alt"])
+        .filter((pl.col("ref").str.len_chars() == 1) & (pl.col("alt").str.len_chars() == 1))
+        .unique(subset=["id", "gene"])
+        .with_columns(
+            pl.when(chrom.str.starts_with("chr")).then(chrom)
+            .otherwise(pl.lit("chr") + chrom)
+            .alias("chrom"),
+            pl.col("pos").cast(pl.Int64),
+        )
+    )
+
+
+def _chr(col):
+    """`col` as a "chr1"-form chromosome (with or without the prefix in the file)."""
+    return pl.concat_str(pl.lit("chr"), pl.col(col).cast(pl.Utf8).str.replace(r"^chr", ""))
+
+
+_SNV_KEY = ["chrom", "pos", "ref", "alt"]
+
+
+# ── Step 2k: REVEL, popEVE, MisFit, RovHer ─────────────────────────────────
+# Benchmark comparators, not PERLoF inputs. Each writes only the variants it rates;
+# fill_nulls gives the others the least deleterious value and <col>_is_na = 1
+# (annotation_specs). Formerly patch scripts that rewrote the finished benchmark
+# tables (analysis/benchmarks/add_revel_popeve.py, add_misfit.py, rovher/add_rovher.py; in the git history),
+# with the same joins and orientation.
+
+
+def prepare_revel(vep_processed_path, revel_path, gtf_path, output_path):
+    """REVEL v1.3 per (variant, gene) as revel_score.
+
+    REVEL is per transcript: its transcripts are mapped to genes through the GTF and the
+    max is taken per (variant, gene). A variant none of whose REVEL transcripts maps to
+    the gene (retired transcripts) gets the max over all its transcripts, as ukbbgym's
+    master table (add_more_annotations.py, step1b_revel) does.
+    Writes (id, gene, revel_score); merge_all_pre_cadd left-joins it on (id, gene).
+    """
+    snvs = _dataset_snvs(vep_processed_path).collect()
+    rev = (
+        pl.scan_csv(revel_path, null_values=["."], schema_overrides={"chr": pl.Utf8, "grch38_pos": pl.Utf8})
+        .filter(pl.col("grch38_pos").is_not_null())
+        .select(
+            chrom=_chr("chr"), pos=pl.col("grch38_pos").cast(pl.Int64), ref="ref", alt="alt",
+            revel_score=pl.col("REVEL").cast(pl.Float64),
+            transcript_id=pl.col("Ensembl_transcriptid").str.split(";"),
+        )
+        .join(snvs.select(_SNV_KEY).unique().lazy(), on=_SNV_KEY, how="semi")
+        .explode("transcript_id")
+        .with_columns(pl.col("transcript_id").str.split(".").list.first())
+        .collect()
+    )
+    per_gene = (
+        rev.join(_gtf_transcript_genes(gtf_path), on="transcript_id", how="inner")
+        .group_by(*_SNV_KEY, "gene")
+        .agg(pl.col("revel_score").max())
+    )
+    any_gene = rev.group_by(_SNV_KEY).agg(revel_any=pl.col("revel_score").max())
+    out = (
+        snvs.join(per_gene, on=[*_SNV_KEY, "gene"], how="left")
+        .join(any_gene, on=_SNV_KEY, how="left")
+        .select("id", "gene", revel_score=pl.coalesce("revel_score", "revel_any").cast(pl.Float32))
+        .drop_nulls("revel_score")
+    )
+    logger.info(f"REVEL: scores for {out.height:,} of {snvs.height:,} (SNV, gene) pairs")
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    out.write_parquet(output_path)
+
+
+def prepare_popeve(vep_processed_path, popeve_path, output_path):
+    """popEVE (v1.1, GRCh38 VCF, INFO popEVE=) per variant as popeve.
+    Writes (id, popeve); merge_all_pre_cadd left-joins it on id."""
+    snvs = _dataset_snvs(vep_processed_path).select("id", *_SNV_KEY).unique().collect()
+    vcf = (
+        pl.scan_csv(popeve_path, separator="\t", comment_prefix="##",
+                    schema_overrides={"#CHROM": pl.Utf8, "POS": pl.Int64})
+        .select(
+            chrom=_chr("#CHROM"), pos="POS", ref="REF", alt="ALT",
+            popeve=pl.col("INFO").str.extract(r"(?:^|;)popEVE=([^;]+)").cast(pl.Float64),
+        )
+        .join(snvs.select(_SNV_KEY).lazy(), on=_SNV_KEY, how="semi")
+        .unique(_SNV_KEY, keep="first")
+        .collect()
+    )
+    out = (
+        snvs.join(vcf, on=_SNV_KEY, how="inner")
+        .select("id", pl.col("popeve").cast(pl.Float32))
+        .drop_nulls("popeve")
+        .unique("id")
+    )
+    logger.info(f"popEVE: scores for {out.height:,} of {snvs.height:,} SNVs")
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    out.write_parquet(output_path)
+
+
+def prepare_misfit(vep_processed_path, misfit_path, output_path):
+    """MisFit_D and MisFit_S (MisFit v1.5, Zhao et al. 2025) per (variant, gene).
+
+    MisFit_V1.5_SNV.txt.gz has one row per GRCh38 missense SNV and gene (Chrom, Pos, Ref,
+    Alt, GeneID, MisFit_D, MisFit_S). Joined on the variant and its own gene only: no
+    fallback to the variant's other genes (unlike REVEL), which would give variants that are
+    not missense in their gene the score of an overlapping gene. Higher = more deleterious.
+    Writes (id, gene, misfit_d, misfit_s); merge_all_pre_cadd left-joins it on (id, gene).
+    """
+    snvs = _dataset_snvs(vep_processed_path).collect()
+    mf = (
+        pl.scan_csv(
+            misfit_path, separator="\t",
+            schema_overrides={"Chrom": pl.Utf8, "Pos": pl.Int64, "MisFit_D": pl.Float64, "MisFit_S": pl.Float64},
+        )
+        .select(
+            chrom=_chr("Chrom"), pos="Pos", ref="Ref", alt="Alt",
+            gene=pl.col("GeneID").str.split(".").list.first(), misfit_d="MisFit_D", misfit_s="MisFit_S",
+        )
+        .join(snvs.select(*_SNV_KEY, "gene").unique().lazy(), on=[*_SNV_KEY, "gene"], how="semi")
+        .group_by(*_SNV_KEY, "gene")
+        .agg(pl.col("misfit_d", "misfit_s").max())  # one row per (variant, gene) in v1.5; max in case
+        .collect()
+    )
+    out = (
+        snvs.join(mf, on=[*_SNV_KEY, "gene"], how="inner")
+        .select("id", "gene", pl.col("misfit_d", "misfit_s").cast(pl.Float32))
+    )
+    logger.info(f"MisFit: scores for {out.height:,} of {snvs.height:,} (SNV, gene) pairs")
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    out.write_parquet(output_path)
+
+
+def _find_column(names, pattern):
+    hits = [c for c in names if re.search(pattern, c, re.I)]
+    if len(hits) != 1:
+        raise ValueError(f"expected one column matching {pattern!r}, got {hits} of {list(names)}")
+    return hits[0]
+
+
+def prepare_rovher(vep_processed_path, rovher_path, output_path):
+    """RovHer (Pang et al., Nat Genet 58:2502, 2026) per variant as rovher.
+
+    The release (All_RovHer_Scores*.txt, tab-separated, ~80M SNVs of dbNSFP) holds the raw
+    MARS output, a predicted FDR (median ~0.9). When the median over the whole file is > 0.5,
+    rovher is written as 1 - FDR, so that higher = more functional as for every other score.
+    Joined on the variant only (RovHer is per variant; its authors dropped variants in more
+    than one gene); max over duplicate rows. The id, score and gene columns are found by name,
+    as their spelling varies between releases.
+    Writes (id, rovher); merge_all_pre_cadd left-joins it on id.
+    """
+    names = pl.read_csv(rovher_path, separator="\t", n_rows=0).columns
+    id_col = _find_column(names, r"snp|^id$|variant")
+    score_col = _find_column(names, r"rovher")
+    logger.info(f"RovHer: columns {names} -> id {id_col!r}, score {score_col!r}")
+    rv = pl.scan_csv(rovher_path, separator="\t", infer_schema=False).select(
+        key=pl.concat_str(
+            pl.lit("chr"),
+            pl.col(id_col).str.replace(r"^chr", "").str.replace_all("_", ":"),
+        ),
+        rovher=pl.col(score_col).cast(pl.Float64, strict=False),
+    ).drop_nulls("rovher")
+    median = rv.select(pl.col("rovher").median()).collect(engine="streaming").item()
+    flip = median > 0.5
+    logger.info(f"RovHer: median {median:.4f} over the file" + (": raw FDR scale, writing 1 - score" if flip else ""))
+    if flip:
+        rv = rv.with_columns(rovher=1 - pl.col("rovher"))
+
+    snvs = _dataset_snvs(vep_processed_path).select(
+        "id", key=pl.concat_str(pl.col("chrom"), pl.col("pos").cast(pl.Utf8), "ref", "alt", separator=":")
+    ).unique().collect()
+    out = (
+        rv.join(snvs.lazy(), on="key", how="inner")
+        .group_by("id")
+        .agg(pl.col("rovher").max().cast(pl.Float32))
+        .collect(engine="streaming")
+    )
+    logger.info(f"RovHer: scores for {out.height:,} of {snvs['id'].n_unique():,} SNVs")
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
     out.write_parquet(output_path)
 
@@ -2300,13 +2474,17 @@ def merge_all_pre_cadd(
     vesm3_path=None,
     cactus241_path=None,
     phastcons470_path=None,
+    revel_path=None,
+    popeve_path=None,
+    misfit_path=None,
+    rovher_path=None,
 ):
     """
     Merge external scores (except CADD) into the main annotation table:
       AlphaMissense, AbSplice2, GPN-MSA, AbExp, PromoterAI, PrimateAI3D,
       protein domains (MobiDB/TED/LC), CPT-1, ESM-C, AlphaFold pLDDT, ENCODE,
       LOFTEE-2, NMDetective, GeneBayes s_het, VESM++ / VESM_3B / VESM3, Cactus 241-way phyloP,
-      phastCons 470-way.
+      phastCons 470-way, and the benchmark comparators REVEL, popEVE, MisFit and RovHer.
     Every score is optional: a source whose path is None is skipped, and its
     columns are then absent from the output (fill_nulls warns and drops them).
     Writes to output_path (the pre-CADD intermediate).
@@ -2673,6 +2851,16 @@ def merge_all_pre_cadd(
         annos = annos.join(shet.lazy(), on="gene", how="left", validate="m:1")
     else:
         logger.info("Skipping GeneBayes s_het (disabled)")
+
+    # ── REVEL, popEVE, MisFit, RovHer (step 2k) ───────────────────────────
+    # Benchmark comparators; variants they do not rate stay null (fill_nulls adds _is_na).
+    for name, path, on in [("REVEL", revel_path, ["id", "gene"]), ("popEVE", popeve_path, ["id"]),
+                           ("MisFit", misfit_path, ["id", "gene"]), ("RovHer", rovher_path, ["id"])]:
+        if path is not None:
+            logger.info(f"Merging {name} scores")
+            annos = annos.join(pl.scan_parquet(path), on=on, how="left", validate="m:1")
+        else:
+            logger.info(f"Skipping {name} (disabled)")
 
     logger.info(f"Writing pre-CADD annotations to {output_path}")
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
