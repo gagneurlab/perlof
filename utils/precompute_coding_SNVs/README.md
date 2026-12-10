@@ -73,7 +73,7 @@ another transcript are annotated against that one, as intronic or UTR.
 ## Run
 
 ```bash
-sbatch ~/projects/perlof/utils/precompute_coding_SNVs/build_exonic_variants.sbatch
+sbatch utils/precompute_coding_SNVs/build_exonic_variants.sbatch   # from the repo root
 ```
 
 `test_chrom22.sbatch` builds chr22 only, as a test.

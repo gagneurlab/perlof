@@ -8,5 +8,4 @@ transcript, by trinucleotide context.
    transcript, and reduces them to small tables in `analysis/data/perlof_atlas_<PERLOF>/`
    (per chromosome in `parts/`, so a rerun skips the chromosomes already done).
 2. `perlof_atlas_figure.ipynb` (anywhere): `fig_perlof_atlas` and its supplement from those
-   tables (copy `analysis/data/perlof_atlas_<PERLOF>/` without `parts/`, see the `rsync` line in the
-   notebook), saved to `results/figure/`.
+   tables (copy `analysis/data/perlof_atlas_<PERLOF>/` without `parts/`), saved to `results/figure/`.

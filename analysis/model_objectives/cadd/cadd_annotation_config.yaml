@@ -16,9 +16,9 @@
 # them; the gene-keyed scores stay missing and are filled.
 #
 # Run (annotation_dir is set below):
-#   R=~/projects/perlof
+#   R=<repo checkout>
 #   snakemake --snakefile $R/utils/annotation/Snakefile \
-#             --workflow-profile ~/snakemake_profile/profiles/prod/ \
+#             --workflow-profile <your snakemake profile> \
 #             --configfile $R/utils/annotation/config/local.yaml \
 #                          $R/analysis/model_objectives/cadd/cadd_annotation_config.yaml perlof
 

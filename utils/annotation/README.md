@@ -22,14 +22,14 @@ the comparator table (`extra_columns`). The old `tools` list is gone: a config w
 | `config/run_example.yaml` | a run config: `annotation_dir`, `gene_filters`, `n_samples`, `extra_tools`, ... |
 
 ```bash
-A=~/deeprvat2_sumstats/utils/annotation
+A=utils/annotation   # from the repo root, or the path of your checkout's utils/annotation
 snakemake -s $A/Snakefile --configfile $A/config/local.yaml run.yaml --cores 8               # perlof
 snakemake -s $A/Snakefile --configfile $A/config/local.yaml run.yaml --cores 8 comparators
 ```
 
 The Snakefile no longer reads `annotation_config.yaml` from the working directory: pass the run
 config with `--configfile` (after `local.yaml`). Without `local.yaml` every input is read from
-`resources/`; download rules for the public ones are not written yet.
+`resources/`, where the public ones are downloaded (`rules/download.smk`).
 
 ## Inputs: downloaded, manual, computed
 

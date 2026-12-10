@@ -16,6 +16,7 @@ set -euo pipefail
 # any env with polars >= 1.30, e.g. the deeprvat2 one
 PYTHON=${PYTHON:-/opt/conda/envs/deeprvat2/bin/python}
 
-SCRIPT_DIR=~/deeprvat2_sumstats/utils/annotation
+# submitted from the repo root
+SCRIPT_DIR=${SLURM_SUBMIT_DIR:?}/utils/annotation
 
 srun -u "$PYTHON" -u "$SCRIPT_DIR/compute_fill_medians.py" --threads 16 "$@"

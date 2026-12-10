@@ -1,9 +1,9 @@
 # Run-specific configuration (an example: copy it next to the run).
 # config/default.yaml (loaded by the Snakefile) holds tool settings, fill values and column lists;
 # config/local.yaml our paths. Usage:
-  # snakemake --snakefile ~/deeprvat2_sumstats/utils/annotation/Snakefile \
-  #           --workflow-profile ~/snakemake_profile/profiles/prod/ \
-  #           --configfile ~/deeprvat2_sumstats/utils/annotation/config/local.yaml run.yaml \
+  # snakemake --snakefile $REPO/utils/annotation/Snakefile \
+  #           --workflow-profile <your snakemake profile> \
+  #           --configfile $REPO/utils/annotation/config/local.yaml run.yaml \
   #           [perlof | comparators]
 
 # annotation_dir: ${PERLOF_DATA}/project/deeprvat_wgs/input_data/annotations/annotation_pipeline_test

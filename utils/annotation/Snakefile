@@ -35,7 +35,7 @@ Usage (from the run's directory, or with annotation_dir in the run config):
         --configfile utils/annotation/config/local.yaml run.yaml --cores <N>               # perlof
     snakemake -s utils/annotation/Snakefile \
         --configfile utils/annotation/config/local.yaml run.yaml --cores <N> comparators
-    # on the cluster: --workflow-profile ~/snakemake_profile/profiles/prod/
+    # on a cluster: add --workflow-profile <your snakemake profile>
 Without config/local.yaml the inputs are read from resources/ (config/default.yaml); the public
 ones are downloaded there (rules/download.smk; all at once: target download_all).
 """

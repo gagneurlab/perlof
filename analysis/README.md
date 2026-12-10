@@ -32,6 +32,6 @@ cluster export with several files in a folder of its own (`perlof_benchmarks_<PE
   `_shared/` on `sys.path` themselves.
 * `*_data.ipynb` runs on the cluster (it reads `${PERLOF_DATA}/project`) and writes small tables to `data/`;
   `*_figure.ipynb` reads only those tables, so it runs anywhere. Run the data notebook first,
-  or copy its export (the `rsync` line at the top of each figure notebook).
+  or copy its export into `data/` (each figure notebook names the folder it reads).
 * Tables are parquet and never committed (`.gitignore`: they derive from UK Biobank data).
 * Figures: `paper_style.save_figure` writes pdf, png (300 dpi) and svg.
