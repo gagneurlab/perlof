@@ -10,7 +10,6 @@ import sys
 from pathlib import Path
 
 import polars as pl
-import yaml
 
 CROSSFIT = Path(__file__).resolve().parents[2] / "scripts" / "sumstats_crossfit.py"
 
@@ -20,7 +19,9 @@ def model_inputs(exp_dir):
     ensemble, `ensemble_of`) take, from the full model's checkpoint."""
     import torch  # only when scoring: the figure notebooks import this module without torch
 
-    config = yaml.safe_load(open(f"{exp_dir}/config.yaml"))
+    from perlof.paths import load_yaml
+
+    config = load_yaml(f"{exp_dir}/config.yaml")  # ${PERLOF_DATA} -> the data root
     crossfit = Path(config["ensemble_of"][0] if config.get("ensemble_of") else exp_dir) / "crossfit"
     ckpt = torch.load(crossfit / "full" / "best_model.ckpt", map_location="cpu", weights_only=False)
     return list(ckpt["hyper_parameters"]["annotations"])

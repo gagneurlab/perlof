@@ -67,3 +67,5 @@ analysis/paper_figures/
 *.log
 *.csv
 *.json
+# local notes (open tasks)
+/dev/

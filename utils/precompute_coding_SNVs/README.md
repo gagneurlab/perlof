@@ -75,8 +75,6 @@ another transcript are annotated against that one, as intronic or UTR.
 sbatch utils/precompute_coding_SNVs/build_exonic_variants.sbatch   # from the repo root
 ```
 
-`test_chrom22.sbatch` builds chr22 only, as a test.
-
 The output goes to `$PERLOF_DATA/annotation/exonic_snvs_gencode47/`:
 
 | File | Content |
@@ -129,15 +127,3 @@ python utils/precompute_coding_SNVs/build_release_table.py \
     --scores $PERLOF_DATA/experiments/perlof/coding_snvs_gencode47_scores.parquet \
     --output $PERLOF_DATA/release/perlof_coding_snvs_perlof_gencode47
 ```
-
-### Open: check on the cluster
-
-Tested only on synthetic data (toy models, small tables).
-
-- [ ] Spot-check `perlof` against `perlof-predict` with the exported bundle (all 24 checkpoints),
-      on rows of training genes and of other genes.
-- [ ] Size per chromosome and in total (Zenodo: 50 GB per record by default).
-- [ ] The model inputs of the release rows match the training annotation (`genebass_more_vars`)
-      on the shared SNVs.
-- [ ] Licences of the redistributed inputs (AbSplice2 / Pangolin, CPT-1, ESM-C, VESM-3B, GPN-Star,
-      NMDetective, AlphaFold pLDDT, TED, LOFTEE).

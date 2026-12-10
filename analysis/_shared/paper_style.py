@@ -119,7 +119,7 @@ PANEL_GRID = element_line(color="#D9D9D9", size=0.35)
 
 
 def theme_panel(**kwargs):
-    """`theme_paper` as fig_calibration's scatter panels and fig_perlof_atlas: no border, axis lines, a very light grid,
+    """`theme_paper` as variant_effects_figure.ipynb's scatter panels and fig_perlof_atlas: no border, axis lines, a very light grid,
     no legend, a 7 pt bold title."""
     return theme_paper(panel_border=element_blank(), axis_line=element_line(color="black", size=0.4),
                        panel_grid_major=element_line(color="#F2F2F2", size=0.3), panel_grid_minor=element_blank(),
@@ -528,8 +528,8 @@ FIGURE_LAYOUTS = {
         items={
             "fig1_a_concept": (10, 6, 94, 140, ("fig1_a_concept.svg", None)),         # the old design, without the hat of the examples' y title that reaches into its box
             "fig1_b_model": (124, 22, 364, 118, ("Model Arch.svg", None)),          # the full width right of a, about centred on a's height
-            "fig1_c_examples": (10, 156, 240, 182, "panel"),        # calibration_figure.ipynb
-            "fig1_c_key": (252, 156, 104, 182, "panel"),            # calibration_figure.ipynb
+            "fig1_c_examples": (10, 156, 240, 182, "panel"),        # variant_effects_figure.ipynb
+            "fig1_c_key": (252, 156, 104, 182, "panel"),            # variant_effects_figure.ipynb
             "fig1_d_consequences": (370, 156, 118, 182, "panel"),   # perlof_atlas_figure.ipynb
             "fig1_e_ukbbgym": (10, 352, 128, 178, "panel"),         # perlof_benchmarks_figure.ipynb
             "fig1_e_legend": (140, 392, 92, 90, "panel"),           # perlof_benchmarks_figure.ipynb: the score groups, one column
@@ -543,8 +543,8 @@ FIGURE_LAYOUTS = {
         # row 1: a + its key | b + its legend (also of c); row 2: c | d (the benchmarks side by side, a colour key of the
         # models); rows 3-4: e over f | g (both rows)
         items={
-            "fig2_a_disease": (12, 6, 140, 160, "panel"),               # calibration_figure.ipynb (BRCA2)
-            "fig2_a_key": (154, 26, 84, 120, "panel"),                   # calibration_figure.ipynb: the point classes and lines of a
+            "fig2_a_disease": (12, 6, 140, 160, "panel"),               # variant_effects_figure.ipynb (BRCA2)
+            "fig2_a_key": (154, 26, 84, 120, "panel"),                   # variant_effects_figure.ipynb: the point classes and lines of a
             "fig2_b_disease_rho": (250, 6, 166, 169, "panel"),          # ukbbgym_binary_traits.ipynb (UKBBGym, binary traits); its x axis at the height of a's
             "fig2_b_legend": (418, 30, 100, 90, "panel"),               # perlof_benchmarks_figure.ipynb: the score groups of b and c, one column
             "fig2_c_proteingym_clinvar": (12, 176, 240, 175, "panel"),  # perlof_benchmarks_figure.ipynb
@@ -681,7 +681,7 @@ def _svg_box_and_body(svg):
 
 
 # the purples of the Figma drawings -> those of the figures' panels: PERLOF_COLOR, and at the light end of the PERLoF scale the
-# colour of PERLoF = 0 of the scale bars (PERLOF_LIGHT of calibration_figure.ipynb); applied to every drawing when it is placed
+# colour of PERLoF = 0 of the scale bars (PERLOF_LIGHT of variant_effects_figure.ipynb); applied to every drawing when it is placed
 DRAWING_RECOLOR = {"#7B2A5C": PERLOF_COLOR, "#8B2466": PERLOF_COLOR, "#F2E4EC": "#F6EEF3"}
 
 
