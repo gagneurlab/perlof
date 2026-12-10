@@ -325,11 +325,6 @@ def test_bundle_scores_as_the_ensemble(experiments, bundle, tmp_path):
     np.testing.assert_allclose(got["score"], got["score_e"], rtol=1e-6, atol=1e-7)
     for c in ["model", "is_training_row", "in_training_gene", "id_in_training_data"]:
         assert (got[c] == got[f"{c}_e"]).all(), c
-    # full_only: the full models' mean for every variant
-    full = score(load_bundle(bundle), path, full_only=True)
-    assert (full["model"] == "full").all()
-    novel = full.filter(pl.col("id") == 999_998)["score"].item()
-    assert novel == pytest.approx(scores.filter(pl.col("id") == 999_998)["score"].item())
 
 
 def test_bundle_is_self_contained(bundle):

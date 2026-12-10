@@ -110,3 +110,35 @@ python utils/precompute_coding_SNVs/score_perlof.py \
 
 `coding_snvs.py --scores SCORES.parquet` instead keeps the coding rows of a scores table of all
 rows.
+
+`score_perlof.py` writes the cross-fitted `score`: training genes scored by the fold model that held
+them out, all other genes by the full model, as in every paper figure and as `perlof-predict` does
+with the released bundle (all 24 checkpoints: 4 seeds x 5 folds + full). There is no full-model-only
+score: it would be fitted to the training genes.
+
+## Shared release table
+
+`build_release_table.py` joins the coding annotation rows with their scores into the table we
+share (Zenodo): one parquet per chromosome with `chrom, pos, ref, alt, id, region`, `perlof`
+(cross-fitted), `model` and the training flags, and every model input as the
+models read it (filled values and `_is_na` flags), plus `MANIFEST.json` and `md5sums.txt`.
+
+```bash
+python utils/precompute_coding_SNVs/build_release_table.py \
+    --exp-dir ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_final \
+    --annotations $A/coding_vep_annotations_processed_cadd_fill_na.parquet \
+    --scores ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_final/coding_snvs_gencode47_scores.parquet \
+    --output ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/release/perlof_coding_snvs_perlof_leakyt_gencode47
+```
+
+### Open: check on the cluster
+
+Tested only on synthetic data (toy models, small tables).
+
+- [ ] Spot-check `perlof` against `perlof-predict` with the exported bundle (all 24 checkpoints),
+      on rows of training genes and of other genes.
+- [ ] Size per chromosome and in total (Zenodo: 50 GB per record by default).
+- [ ] The model inputs of the release rows match the training annotation (`genebass_more_vars`)
+      on the shared SNVs.
+- [ ] Licences of the redistributed inputs (AbSplice2 / Pangolin, CPT-1, ESM-C, VESM-3B, GPN-Star,
+      NMDetective, AlphaFold pLDDT, TED, LOFTEE).

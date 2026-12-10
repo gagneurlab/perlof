@@ -6,10 +6,8 @@
 # - gene_filters: none. Every VEP row is kept, not only protein-coding genes, so that
 #   intergenic and non-coding variants (arm A) are annotated too; consequence_*
 #   dummies are made for every VEP term (the new consequences of A).
-# - tools and annotation_columns: the exonic run's (every tool but `cadd`, which joins CADD's
-#   own annotation columns, i.e. the labels' model; off by default in
-#   annotation_config_general.yaml too). cadd_raw / cadd_phred still come from VEP's CADD
-#   plugin: the CADD v1.7 reference score.
+# - target `perlof`: PERLoF's inputs only (the arm's features); the CADD labels come from
+#   make_cadd_labels.py, not from the annotation.
 # - VEP runs (no skip_vep).
 #
 # Variants > 5 kb from any gene: VEP (--dont_skip) writes one intergenic_variant line with
@@ -17,174 +15,15 @@
 # chr22 variants: all kept). They keep region = null: GPN-MSA / GPN-Star join on id and score
 # them; the gene-keyed scores stay missing and are filled.
 #
-# The Snakefile reads annotation_config.yaml from the working directory, so copy this file
-# into annotation_dir under that name and run from there:
-#   cp ~/projects/perlof/analysis/model_objectives/cadd/cadd_annotation_config.yaml \
-#      ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/model_objective/cadd/annotation/annotation_config.yaml
-#   cd ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/model_objective/cadd/annotation
-#   snakemake --snakefile ~/projects/perlof/utils/annotation/Snakefile \
+# Run (annotation_dir is set below):
+#   R=~/projects/perlof
+#   snakemake --snakefile $R/utils/annotation/Snakefile \
 #             --workflow-profile ~/snakemake_profile/profiles/prod/ \
-#             --configfile annotation_config.yaml
+#             --configfile $R/utils/annotation/config/local.yaml \
+#                          $R/analysis/model_objectives/cadd/cadd_annotation_config.yaml perlof
 
 annotation_dir: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/model_objective/cadd/annotation
 
 gene_filters: null
 
-tools:
-  - alphamissense
-  - vesm
-  - vesm3b
-  - vesm3
-  - absplice2
-  - gpn_msa
-  - gpn_star
-  - alphagenome_avi
-  - alphagenome_splicing
-  - abexp
-  - protein_domains
-  - encode
-  - cpt1
-  - esmc
-  - plddt
-  - promoter_ai
-  - pai3
-  - loftee2
-  - nmdetective
-  - genebayes_shet
-  - cactus241
-  - phastcons470
-
-# the exonic run's list; + every consequence_* column (always kept) and the _is_na flags
-annotation_columns:
-  - id
-  - chrom
-  - pos
-  - ref
-  - alt
-  - region
-  - cds_position
-  - protein_position
-  - distance
-  - amino_acids
-  - gnomade_af
-  - gnomadg_af
-  - mac_cohort
-  - sc_cohort
-  - maf_cohort
-  - ac_cohort
-  - polyphen
-  - cadd_phred
-  - cadd_raw
-  - am_pathogenicity
-  - loftee_hc
-  - loftee_lc
-  - loftee2_relaxed
-  - loftee2_strict
-  - loftee2_is_na
-  - nmdetective_ai
-  - nmdetective_bplus
-  - shet_post_mean
-  - shet_post_lower_95
-  - shet_post_upper_95
-  - shet_log10_post_mean
-  - shet_log10_post_lower_95
-  - shet_log10_post_upper_95
-  - relative_cds_position
-  - next_in_frame_relative
-  - spliceai_delta_score
-  - pangolin_score
-  - delta_score
-  - absplice_dna_max
-  - absplice2_max
-  - abexp_abs_max
-  - abexp_min
-  - five_prime_utr_variant_consequence_uaug_gained
-  - five_prime_utr_variant_consequence_uaug_lost
-  - five_prime_utr_variant_consequence_uframeshift
-  - five_prime_utr_variant_consequence_ustop_gained
-  - five_prime_utr_variant_consequence_ustop_lost
-  - variant_length
-  - gpn_score
-  - gpn-star-hg38-v100-200m
-  - abs_gpn-star-hg38-v100-200m
-  - gpn-star-hg38-p243-200m
-  - abs_gpn-star-hg38-p243-200m
-  - gpn-star-hg38-m447-200m
-  - abs_gpn-star-hg38-m447-200m
-  - alphagenome_avi
-  - alphagenome_splicing
-  - vesm
-  - vesm3b
-  - vesm3
-  - cactus241_phylop
-  - phastcons470
-  - promoterai
-  - score_pai3d
-  - blosum62
-  - is_indel
-  - is_insertion
-  - is_deletion
-  - mobi_full_disorder_priority
-  - mobi_curated_disorder_priority
-  - mobi_full_lip_priority
-  - ted_domain
-  - low_complexity_domain
-  - cpt1_llr
-  - esmc_llr
-  - plddt_ordered
-  - encode_pls
-  - encode_pels
-  - encode_dels
-  - encode_ca
-  - encode_ca-ctcf
-  - encode_ca-tf
-  - encode_ca-h3k4me3
-  - encode_tf
-  - not_annotated_in_encode
-  - gene_length
-  - dist_to_tss
-  - aparent2
-  - cdspos
-  - cpg
-  - dst2splice
-  - esmscoreframeshift
-  - esmscoreinframe
-  - esmscoremissense
-  - gc
-  - gerpn
-  - gerps
-  - grantham
-  - remapoverlapcl
-  - remapoverlaptf
-  - roulette-ar
-  - roulette-mr
-  - zoopriphylop
-  - zoouce
-  - zooverphylop
-  - bstatistic
-  - cdnapos
-  - dbscsnv-ada_score
-  - dbscsnv-rf_score
-  - mamphcons
-  - mamphylop
-  - mindisttse
-  - mindisttss
-  - mirsvr-aln
-  - mirsvr-e
-  - mirsvr-score
-  - motifdist
-  - motifecount
-  - motifehipos
-  - motifescorechng
-  - priphcons
-  - priphylop
-  - relcdspos
-  - relprotpos
-  - relcdnapos
-  - toverlapmotifs
-  - targetscan
-  - verphcons
-  - verphylop
-
-# 31.4M variants, more VEP rows: steps 1-5 per part of ~15M rows, as the exonic run
 partition_rows: 15000000

@@ -1,0 +1,141 @@
+# Downloads of the public inputs. A rule exists only for an input whose configured path is under
+# resources/ (config/default.yaml); with config/local.yaml our copies are used and nothing is
+# downloaded. Inputs that cannot be downloaded (licence, login, our own builds) have no rule:
+# README.md, "Inputs", says where they come from. Downloads run on the submitting machine
+# (localrule), since compute nodes may have no internet.
+
+RES = "resources/"
+
+
+def _res(path):
+    return isinstance(path, str) and path.startswith(RES)
+
+
+def _curl(url, out):
+    return f"curl -fsSL --retry 5 --retry-delay 10 -o {out} '{url}'"
+
+
+def _fetch(url, out):
+    """download to out, via out.part (never a partial file under the final name)"""
+    return f"mkdir -p $(dirname {out}) && {_curl(url, out + '.part')} && mv {out}.part {out}"
+
+
+def _fetch_gunzip(url, out):
+    return (f"mkdir -p $(dirname {out}) && curl -fsSL --retry 5 '{url}' | gunzip -c > {out}.part "
+            f"&& mv {out}.part {out}")
+
+
+def _fetch_zip_member(url, member, out):
+    return (f"mkdir -p $(dirname {out}) && {_curl(url, out + '.zip')} && "
+            f"unzip -p {out}.zip '{member}' > {out}.part && mv {out}.part {out} && rm {out}.zip")
+
+
+GENCODE = "https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_40"
+ZENODO = "https://zenodo.org/api/records"
+VESM_HF = "https://huggingface.co/datasets/ntranoslab/vesm_scores/resolve/main"
+NMD = "https://github.com/Vejni/NMDetectiveAI/raw/main/manuscript/predictions"
+LOFTEE_DATA = "https://personal.broadinstitute.org/konradk/loftee_data/GRCh38"
+CADD = "https://kircherlab.bihealth.org/download/CADD/v1.7/GRCh38"
+
+# input_files key -> (url, how): how is "plain", "gunzip" or ("zip", member)
+INPUT_DOWNLOADS = {
+    # PERLoF inputs
+    "fasta_path":   (f"{GENCODE}/GRCh38.primary_assembly.genome.fa.gz", "gunzip"),
+    "gtf_path":     (f"{GENCODE}/gencode.v40.annotation.gtf.gz", "plain"),
+    "vesm3b_file":  (f"{VESM_HF}/hg38_VESM_3B_scores.parquet.gzip", "plain"),
+    "alphafold_tar": ("https://ftp.ebi.ac.uk/pub/databases/alphafold/latest/UP000005640_9606_HUMAN_v6.tar", "plain"),
+    # comparators
+    "am_tsv":       ("https://storage.googleapis.com/dm_alphamissense/AlphaMissense_hg38.tsv.gz", "plain"),
+    "revel_file":   ("https://rothsj06.dmz.hpc.mssm.edu/revel-v1.3_all_chromosomes.zip", ("zip", "revel_with_transcript_ids")),
+    "misfit_file":  (f"{ZENODO}/15230898/files/MisFit_v1.5.zip/content", ("zip", "MisFit_V1.5_SNV.txt.gz")),
+    "rovher_file":  (f"{ZENODO}/21908110/files/All_RovHer_Scores_final_80M.txt/content", "plain"),
+    # extra tools
+    "genebayes_shet_file": (f"{ZENODO}/10403680/files/s_het_estimates.genebayes.tsv/content", "plain"),
+    "vesm_file":    (f"{VESM_HF}/hg38_VESM++_scores.parquet.gzip", "plain"),
+    "vesm3_file":   (f"{VESM_HF}/hg38_VESM3_scores.parquet.gzip", "plain"),
+    "cactus241_file": ("https://hgdownload.soe.ucsc.edu/goldenPath/hg38/cactus241way/cactus241way.phyloP.bw", "plain"),
+    "phastcons470_file": ("https://hgdownload.soe.ucsc.edu/goldenPath/hg38/phastCons470way/hg38.phastCons470way.bw", "plain"),
+    "encode_bed_file": ("https://www.encodeproject.org/files/ENCFF420VPZ/@@download/ENCFF420VPZ.bed.gz", "gunzip"),
+}
+NMD_DOWNLOADS = {
+    "nmdetective_ai":    f"{NMD}/NMDetectiveAI_stopgain_predictions.bed.gz",
+    "nmdetective_bplus": f"{NMD}/NMDetectiveBPlus_stopgain_predictions.bed.gz",
+}
+
+DOWNLOADS = []  # (rule name, outputs, shell command)
+for key, (url, how) in INPUT_DOWNLOADS.items():
+    out = IN.get(key)
+    if not _res(out):
+        continue
+    if how == "plain":
+        cmd = _fetch(url, out)
+    elif how == "gunzip":
+        cmd = _fetch_gunzip(url, out)
+    else:
+        cmd = _fetch_zip_member(url, how[1], out)
+    DOWNLOADS.append((key, [out], cmd))
+for key, url in NMD_DOWNLOADS.items():
+    out = IN.get("nmdetective_files", {}).get(key)
+    if _res(out):
+        DOWNLOADS.append((key, [out], _fetch(url, out)))
+
+# VEP: cache, plugins, LOFTEE, UTRannotator, and CADD's files for its plugin (if set). A directory
+# is marked done by a flag file in it.
+VEP_READY = []
+_vep_dir = VEP_CFG.get("vep_dir")
+if _res(_vep_dir):
+    flag = f"{_vep_dir}/.cache_113_GRCh38.done"
+    DOWNLOADS.append(("vep_cache", [flag], (
+        f"mkdir -p {_vep_dir} && curl -fsSL --retry 5 "
+        "'https://ftp.ensembl.org/pub/release-113/variation/indexed_vep_cache/homo_sapiens_vep_113_GRCh38.tar.gz' "
+        f"| tar -xz -C {_vep_dir} && touch {flag}")))
+    plugins = f"{_vep_dir}/Plugins/.release_113.done"
+    DOWNLOADS.append(("vep_plugins", [plugins], (
+        f"rm -rf {_vep_dir}/Plugins && git clone --depth 1 -b release/113 "
+        f"https://github.com/Ensembl/VEP_plugins.git {_vep_dir}/Plugins && touch {plugins}")))
+    VEP_READY += [flag, plugins]
+_loftee_src = VEP_CFG.get("loftee_src_path")
+if _res(_loftee_src):
+    flag = f"{_loftee_src}/.grch38.done"
+    DOWNLOADS.append(("loftee_src", [flag], (
+        f"rm -rf {_loftee_src} && git clone --depth 1 -b grch38 https://github.com/konradjk/loftee.git "
+        f"{_loftee_src} && touch {flag}")))
+    VEP_READY.append(flag)
+_loftee_data = VEP_CFG.get("loftee_data_dir")
+if _res(_loftee_data):
+    flag = f"{_loftee_data}/.done"
+    files = ["human_ancestor.fa.gz", "human_ancestor.fa.gz.fai", "human_ancestor.fa.gz.gzi",
+             "gerp_conservation_scores.homo_sapiens.GRCh38.bw"]
+    DOWNLOADS.append(("loftee_data", [flag], " && ".join(
+        [f"mkdir -p {_loftee_data}"]
+        + [_fetch(f"{LOFTEE_DATA}/{f}", f"{_loftee_data}/{f}") for f in files]
+        + [_fetch_gunzip(f"{LOFTEE_DATA}/loftee.sql.gz", f"{_loftee_data}/loftee.sql"), f"touch {flag}"])))
+    VEP_READY.append(flag)
+_utr = VEP_CFG.get("utr_annotator_file")
+if _res(_utr):
+    DOWNLOADS.append(("utr_annotator", [_utr], _fetch(
+        "https://raw.githubusercontent.com/ImperialCardioGenetics/UTRannotator/master/uORF_5UTR_GRCh38_PUBLIC.txt", _utr)))
+    VEP_READY.append(_utr)
+for key, name in [("cadd_snv", "whole_genome_SNVs.tsv.gz"), ("cadd_indel", "gnomad.genomes.r4.0.indel.tsv.gz")]:
+    out = VEP_CFG.get(key)
+    if _res(out):  # ~87 GB and ~1.3 GB: only if set (config/default.yaml leaves them empty)
+        DOWNLOADS.append((key, [out, out + ".tbi"],
+                          _fetch(f"{CADD}/{name}", out) + " && " + _fetch(f"{CADD}/{name}.tbi", out + ".tbi")))
+        VEP_READY += [out, out + ".tbi"]
+
+for _name, _outputs, _cmd in DOWNLOADS:
+    rule:
+        name: f"download_{_name}"
+        output: _outputs
+        localrule: True
+        resources: mem_mb = 2_000
+        # the command is a param: a `shell: _cmd` would be looked up when the job runs, i.e.
+        # every rule would run the loop's last command
+        params: cmd = _cmd
+        shell: "{params.cmd}"
+
+
+rule download_all:
+    """every input that has a download rule (snakemake ... download_all)"""
+    input:
+        [o for _, outs, _ in DOWNLOADS for o in outs]

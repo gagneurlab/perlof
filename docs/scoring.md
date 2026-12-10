@@ -109,7 +109,7 @@ training genes. A variant of a training gene is scored by the fold model that he
 (also for its variants that were not training rows); a variant of another gene whose id is a
 training variant by a fold model that held out that id; every other variant by `full`. So no
 variant is scored by a model that was trained on it, and the scores of training genes are
-comparable to everyone else's. `--full-only` scores every variant with the `full` models instead.
+comparable to everyone else's. Routing is always on; the bundle ships all 24 models it needs (4 seeds × 5 folds + full).
 
 ### From Python
 
