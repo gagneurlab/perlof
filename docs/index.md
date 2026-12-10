@@ -20,8 +20,8 @@ src/perlof/
 scripts/                 the training table (build_training_table.py), crossfit training and
                          scoring (sumstats_crossfit.py), seed ensembles (sumstats_ensemble.sh),
                          the model trained on other objectives (alternate_training_objective/)
-configs/                 genebass_sumstats.yaml (the PERLoF model and its training),
-                         training_table.yaml (how its training data is made), benchmark configs
+configs/                 genebass_sumstats.yaml (the PERLoF model, its training and, under `data`,
+                         how its training data is made), benchmark configs
 analysis/                analyses and paper figures, see analysis/README.md
 utils/                   data preparation: annotation pipeline, Genebass extraction, precomputed scores
 docs/                    mkdocs site
@@ -45,7 +45,7 @@ pre-commit install
 ## Use
 
 ```bash
-# the training table (configs/training_table.yaml), the one data file training reads
+# the training table (the `data` recipe of configs/genebass_sumstats.yaml), the one data file training reads
 python scripts/build_training_table.py --output training_table.parquet
 # train the cross-fitted models of one seed and score their held-out variants
 python scripts/sumstats_crossfit.py --help

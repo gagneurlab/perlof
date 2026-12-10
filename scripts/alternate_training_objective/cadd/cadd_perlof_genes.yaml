@@ -3,8 +3,7 @@
 #
 # Features and architecture: base_config's annotations (its training table's) and model (perlof:
 # leaky tanh, LOFTEE HC/LC among the inputs, of the GPN scores only GPN-Star M), with only the
-# overrides below. The training table comes from make_cadd_labels.py and add_gene_arm.py
-# (train_released_genes).
+# overrides below. The training table comes from make_cadd_labels.py.
 # Optimisation as the AVI arms (CADD fits a linear model with L-BFGS, which has no counterpart
 # here), so that between the AVI and CADD arms only the objective differs.
 
@@ -14,8 +13,8 @@ base_seed: 1000                                # global seed = base_seed + 100 *
 data:
   table: ${PERLOF_DATA}/alternate_training_objective/cadd/cadd_training.parquet
   label_column: label            # 1 simulated (proxy-deleterious), 0 human-derived (proxy-neutral)
-  train_column: train_released_genes  # CADD's coding variants of PERLoF's training genes
-  val_column: val_coding         # the coding variants of the validation genes (10% of the genes outside PERLoF's 246)
+  train_column: train_perlof_genes  # CADD's coding variants of PERLoF's training genes
+  val_column: val_coding         # the coding variants of the validation genes (10% of the genes outside PERLoF's training genes)
 
 model:
   model_class: perlof_binary

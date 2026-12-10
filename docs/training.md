@@ -112,7 +112,7 @@ python scripts/sumstats_crossfit.py --apply VARIANTS.parquet --exp-dir /path/to/
     --config /path/to/experiments/perlof/config.yaml --output OUT.parquet
 ```
 
-`VARIANTS.parquet` needs `id`, `region` and the 58 raw (unscaled) annotation columns. Each variant
+`VARIANTS.parquet` needs `id`, `region` and the 47 raw (unscaled) annotation columns. Each variant
 is scored by a model that has not seen it: a variant of a training gene by the fold model that held
 out that gene, a variant of another gene whose id is a training variant by a fold model that held
 out that id, everything else by the `full` model (column `model`). With `ensemble_of` the score is
@@ -131,5 +131,5 @@ perlof-score --annotation-file annotations.parquet --model-dir <model dir> \
     --model-name perlof --output scores.parquet
 ```
 
-Only checkpoints of p29 (and of models built on its architecture, `scripts/alternate_training_objective`)
-load; those of the earlier releases `p16_rawema` (PERLoF) and `p19_feat` (PERLoF+) no longer do.
+Only checkpoints of the released PERLoF's architecture load (including the models trained on other
+objectives, `scripts/alternate_training_objective`), not those of earlier development models.

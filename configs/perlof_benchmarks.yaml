@@ -10,15 +10,6 @@ scores_config: configs/benchmarks.yaml
 perlof_models:
   perlof: ${PERLOF_DATA}/experiments/perlof
   perlof_af_free: ${PERLOF_DATA}/experiments/perlof_af_free
-  p29_permask_balanced_hcz3_ens4: ${PERLOF_DATA}/experiments/perlof_search/p29_permask_balanced_hcz3_ens4
-  p16_rawema_ens8: ${PERLOF_DATA}/experiments/perlof_search/p16_rawema_ens8
-  p19_feat_ens8: ${PERLOF_DATA}/experiments/perlof_search/p19_feat_ens8
-  p25_rawema_feat_ens4: ${PERLOF_DATA}/experiments/perlof_search/p25_rawema_feat_ens4
-  p25_mfree_l10_feat_ens4: ${PERLOF_DATA}/experiments/perlof_search/p25_mfree_l10_feat_ens4
-  p27_mfree_l10_warm100_pooled1_oldpairs_ens4: ${PERLOF_DATA}/experiments/perlof_search/p27_mfree_l10_warm100_pooled1_oldpairs_ens4
-  p27_mfree_l10_warm100_pooled0_oldpairs_ens4: ${PERLOF_DATA}/experiments/perlof_search/p27_mfree_l10_warm100_pooled0_oldpairs_ens4
-  p27_rawema_warm100_pooled1_oldpairs_ens4: ${PERLOF_DATA}/experiments/perlof_search/p27_rawema_warm100_pooled1_oldpairs_ens4
-  p27_rawema_warm100_pooled0_oldpairs_ens4: ${PERLOF_DATA}/experiments/perlof_search/p27_rawema_warm100_pooled0_oldpairs_ens4
 
 paths:
   # ukbbgym master table (Genebass carrier mean phenotypes) with PERLoF's Genebass annotation

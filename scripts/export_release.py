@@ -27,7 +27,7 @@ def main():
     p.add_argument("--name", default="crossfit", help="the crossfit subdirectory of each member")
     p.add_argument("--output", required=True, help="the bundle directory to write (must not exist)")
     p.add_argument("--training-table", help="default: training_table of the first member's config.yaml")
-    p.add_argument("--label", default="PERLoF p29_permask_balanced_hcz3", help="the model's name in the manifest")
+    p.add_argument("--label", default="PERLoF", help="the model's name in the manifest")
     args = p.parse_args()
     logging.basicConfig(format="[%(asctime)s] %(levelname)s:%(name)s: %(message)s", stream=sys.stderr, level=logging.INFO)
     members = args.members or load_yaml(args.ensemble)["ensemble_of"]

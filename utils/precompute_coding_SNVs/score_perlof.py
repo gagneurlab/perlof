@@ -21,7 +21,7 @@ in_training_gene, id_in_training_data, in the input's row order, the columns of
 `apply_ensemble`'s output.
 
     python utils/precompute_coding_SNVs/score_perlof.py \\
-        --exp-dir $PERLOF_DATA/experiments/perlof_final \\
+        --exp-dir $PERLOF_DATA/experiments/perlof \\
         --input CODING_ANNOTATION.parquet --output SCORES.parquet --workers 4
 """
 

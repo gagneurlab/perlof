@@ -1,6 +1,9 @@
 """Build the AVI-objective training table: gnomAD v4.1 genome coding variants, AVI's labels, AVI's
 trinucleotide-balanced resamples and chromosome split, with PERLoF's features.
 
+PERLoF is the released model: its training table (--perlof-table) gives the features (its
+annotation columns) and the training genes (the genes of its units).
+
 Inputs:
 - --faf-dir: the output of fetch_gnomad_faf.py (fafmax_faf95_max etc. per genome variant);
 - --annotations: the processed gnomAD annotation table (one row per variant and gene);
@@ -20,7 +23,7 @@ Steps (AVI's Methods, medRxiv 10.64898/2026.09.16.26363192; README.md):
 5. Split by chromosome (AVI): train 1, 4, 7, 8, 10, 13, 15; val 2, 5, 11, 14, 17, 20, 22, X; test the rest.
 6. Balanced resamples: within every stratum both classes downsampled to the minority.
    - a_d{k} (k = 0..9): arm A (all genes), training chromosomes, dataset seed k;
-   - b_d{k}: arm B (PERLoF's training genes), training chromosomes, dataset seed k;
+   - perlof_d{k}: arm B (PERLoF's training genes, in_perlof_genes), training chromosomes, dataset seed k;
    - val_balanced: the validation chromosomes, all genes, seed 0 (fixed across runs, so models of
      different resamples are selected on the same set).
 
@@ -78,6 +81,12 @@ CLASSES = {  # for the printed counts only
     "synonymous": "consequence_synonymous_variant",
 }
 COMP = str.maketrans("ACGT", "TGCA")
+
+
+def training_genes(table) -> set:
+    """The genes of a PERLoF training table's units (`unit` = gene|phenocode)."""
+    units = pl.read_parquet(table, columns=["unit"])["unit"].unique()
+    return {u.split("|")[0] for u in units}
 
 
 def read_bed(path):
@@ -167,21 +176,18 @@ def main():
     p.add_argument("--bed", default=f"{DATA_ROOT}/annotation/exonic_snvs_gencode47/cds_regions.bed")
     p.add_argument("--fasta", default=f"{DATA_ROOT}/external/gencode/release_40/GRCh38.primary_assembly.genome.fa")
     p.add_argument(
-        "--perlof-genes",
-        default=f"{DATA_ROOT}/experiments/perlof_search/p29_permask_balanced_hcz3_r0/crossfit/gene_folds.parquet",
-    )
-    p.add_argument(
-        "--feature-table",
-        default=f"{DATA_ROOT}/experiments/perlof_final/training_table.parquet",
-        help="a PERLoF training table: its annotation columns are the features written (default: PERLoF p29's 58, a superset of PERLoF's 47)",
+        "--perlof-table",
+        default=f"{DATA_ROOT}/experiments/perlof/training_table.parquet",
+        help="the released PERLoF's training table: its annotation columns are the features written, "
+        "the genes of its units PERLoF's training genes",
     )
     p.add_argument("--chroms", nargs="*", default=CHROMS)
     p.add_argument("--all-filters", action="store_true", help="keep non-PASS genome variants")
     p.add_argument("--no-indels", action="store_true")
     args = p.parse_args()
 
-    features = annotation_columns(args.feature_table)
-    perlof_genes = set(pl.read_parquet(args.perlof_genes)["base_gene"].unique())
+    features = annotation_columns(args.perlof_table)
+    perlof_genes = training_genes(args.perlof_table)
     bed = read_bed(args.bed)
     fai = {
         l.split("\t")[0]: tuple(int(x) for x in l.split("\t")[1:5])
@@ -269,11 +275,11 @@ def main():
     cols = [pl.Series("val_balanced", balanced(stratum, label, val, 0))]
     for k in range(N_DATASETS):
         cols.append(pl.Series(f"a_d{k}", balanced(stratum, label, train, k)))
-        cols.append(pl.Series(f"b_d{k}", balanced(stratum, label, train & genes, k)))
+        cols.append(pl.Series(f"perlof_d{k}", balanced(stratum, label, train & genes, k)))
     d = d.with_columns(cols)
 
     front = ["id", "chrom", "pos", "ref", "alt", "region", "label", "fafmax_faf95_max", "AF", "AC", "filter", "split", "stratum", "in_perlof_genes", "val_balanced"]
-    front += [f"{a}_d{k}" for a in "ab" for k in range(N_DATASETS)]
+    front += [f"{a}_d{k}" for a in ("a", "perlof") for k in range(N_DATASETS)]
     d = d.select(front + features)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     d.write_parquet(args.out)
@@ -287,10 +293,10 @@ def main():
         print(d.group_by("split", "label").len().sort("split", "label"))
         print("training sets (dataset 0) and the validation set, by label and class:")
         rows = []
-        for name, col in [("A train (a_d0)", "a_d0"), ("B train (b_d0)", "b_d0"), ("val (val_balanced)", "val_balanced")]:
+        for name, col in [("A train (a_d0)", "a_d0"), ("B train (perlof_d0)", "perlof_d0"), ("val (val_balanced)", "val_balanced")]:
             rows.append(d.filter(pl.col(col)).with_columns(cls).group_by("class", "label").len().with_columns(pl.lit(name).alias("set")))
         print(pl.concat(rows).pivot(on="label", index=["set", "class"], values="len").sort("set", "class"))
-        print("rows per resample:", {f"{a}_d{k}": int(d[f"{a}_d{k}"].sum()) for a in "ab" for k in range(N_DATASETS)})
+        print("rows per resample:", {f"{a}_d{k}": int(d[f"{a}_d{k}"].sum()) for a in ("a", "perlof") for k in range(N_DATASETS)})
     print("wrote", args.out)
 
 

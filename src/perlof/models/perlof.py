@@ -1,7 +1,6 @@
 """`PerlofModel`: φ monotone in the variant scores, each score scaled by a context gate.
 
-configs/genebass_sumstats.yaml (`model`) sets every option; it is `p29_permask_balanced_hcz3` of
-the model search.
+configs/genebass_sumstats.yaml (`model`) sets every option, those of the released PERLoF.
 
 Variant k in unit j: ŷ_k = β1_j · φ_k. The config decides the annotation classes
 (`partition_annotations`): c the consequence flags (`consequence_columns`), s the monotone scores

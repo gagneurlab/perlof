@@ -3,8 +3,7 @@
 #
 # Features and architecture: base_config's annotations (its training table's) and model (perlof:
 # leaky tanh, LOFTEE HC/LC among the inputs, of the GPN scores only GPN-Star M), with only the
-# overrides below. The training table comes from make_avi_labels.py and add_gene_arm.py (the released_d
-# columns).
+# overrides below. The training table comes from make_avi_labels.py.
 
 base_config: ${PERLOF_DATA}/experiments/perlof/config.yaml
 base_seed: 1000                                # global seed = base_seed + 100 * dataset + seed

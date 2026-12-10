@@ -1,6 +1,6 @@
 """PerlofModel: the monotone core with its gates, the free part, the free anchors and their penalty,
-the checks of its options; loading a checkpoint (`load_model`, including the released p29
-checkpoints' dropped options); and the shipped configs."""
+the checks of its options; loading a checkpoint (`load_model`, including the dropped
+options of checkpoints of earlier code); and the shipped configs."""
 
 import inspect
 from pathlib import Path
@@ -221,7 +221,7 @@ def test_load_model(tmp_path):
 
 
 def test_load_a_released_checkpoint(tmp_path):
-    """The p29 checkpoints carry options PERLoF has since dropped (with their one supported value),
+    """Checkpoints of earlier code carry options PERLoF has since dropped (with their one supported value),
     the full forms of free_skip and anchor_penalty, dropped metric options and a zero b_j."""
     model = _shaken(_perlof(betas=torch.randn(5)))
     released = {
@@ -231,7 +231,7 @@ def test_load_a_released_checkpoint(tmp_path):
         "metrics": {"objective": "avg_correlation", "objective_mode": "max"},
         "val_top_k": 5,
     }
-    path = _save(model, tmp_path / "p29.ckpt", released, {"b_j": torch.zeros(5)})
+    path = _save(model, tmp_path / "released.ckpt", released, {"b_j": torch.zeros(5)})
     loaded = load_model(path)
     assert loaded.hparams.anchor_penalty == 1.0 and dict(loaded.hparams.free_skip) == GIVEN["free_skip"]
     assert not set(LEGACY_HPARAMS) & set(loaded.hparams)

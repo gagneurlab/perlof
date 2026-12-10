@@ -24,8 +24,7 @@ figures: coding, ProteinGym missense (as Fig. 2c; `STRATA` in `eval_objectives.p
 | `submit_arms.sh` | step 2: submits the training sweeps of the four arms (three GPU jobs) |
 | `score_and_eval.sbatch` | step 3: ensembles, benchmark scores, benchmarks (GPU job) |
 | `analysis/alternate_training_objective/` | steps 4 and 5: the data notebook (step 3's outputs into `analysis/data/alternate_training_objective/`) and the figure (Fig. 2d) |
-| `avi/`, `cadd/` | per objective: the label builders (`make_*_labels.py`), the arm configs (`avi_*.yaml`, `cadd_*.yaml`), the sweep job (`train_*.sbatch`), and the one-off input builders |
-| `add_gene_arm.py` | adds the PERLoF-gene control arm to a training table |
+| `avi/`, `cadd/` | per objective: the training-table builders (`make_*_labels.py`), the arm configs (`avi_*.yaml`, `cadd_*.yaml`), the sweep job (`train_*.sbatch`), and the one-off input builders |
 | `train_binary.py`, `binary_objective.py` | trains one model on a binary objective (`perlof_binary`: PERLoF's model, a log-odds score, binary cross-entropy) |
 | `select_ensemble.py`, `score_benchmarks.py`, `eval_objectives.py` | ensemble selection, scoring of the benchmark sets, benchmarks (per-unit values and means with CIs) |
 
@@ -80,8 +79,9 @@ PERLoF experiment, so its 47 annotations, its `model` (leaky tanh) and its 6 sco
 arm configs override only what the objective changes: the score is a log-odds trained with binary
 cross-entropy, there are no genes (no anchors, no anchor penalty), the learning-rate schedule (AVI's:
 linear warm-up over 75 steps, then × 0.99 every 300 steps; lr 1e-3, weight decay 0.01) and batch size
-1024. There is no hyperparameter search for the arms. The training tables carry PERLoF p29's 58
-annotations (`--feature-table`), a superset of PERLoF's 47.
+1024. There is no hyperparameter search for the arms. The table builders take PERLoF's features and
+training genes from its training table (`--perlof-table`, default `$PERLOF_DATA/experiments/perlof/`):
+the control arms (`perlof_d{k}`, `train_perlof_genes`) train on the variants of its 259 genes.
 
 **Coding rows.** The annotation has one row per variant and gene; each objective trains on one row per
 variant: among the variant's coding rows, the one of CADD's own gene (CADD) or else the most severe
@@ -115,7 +115,7 @@ model with L-BFGS, which has no counterpart here, so the optimisation is the AVI
 and the CADD arms only the objective differs. Checkpoint on the lowest validation loss (`val_bce`); the
 ensemble is all 4 seeds.
 
-- Validation: 10% of the genes outside PERLoF p29's 246 training genes (seed 0). The control arm trains on all
+- Validation: 10% of the genes outside PERLoF's 259 training genes (seed 0). The control arm trains on all
   coding variants of PERLoF's genes (none of them in validation) and is validated on the same
   set as the all-genes arm.
 - The 79,186 variants that are in both CADD classes enter twice, once per label, as in CADD's training

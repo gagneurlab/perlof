@@ -1,6 +1,9 @@
 """Build the CADD-objective training table: CADD v1.7's training variants with CADD's labels, PERLoF's
 features and the splits of the three arms.
 
+PERLoF is the released model: its training table (--perlof-table) gives the features (its
+annotation columns) and the training genes (the genes of its units).
+
 Inputs:
 - --labels: cadd_labels.parquet of cadd_variants.py (one row per CADD training line: id, label 1
   simulated / 0 human-derived, CADD's gene and consequence);
@@ -8,7 +11,7 @@ Inputs:
   row per variant and gene, fill_na).
 
 Steps:
-1. The annotation columns: PERLoF's 58 features and, for arm A, every other consequence_* column (the
+1. The annotation columns: PERLoF's features and, for arm A, every other consequence_* column (the
    non-coding VEP terms). A consequence column that is null is set to 0: the partitioned pipeline
    leaves a consequence that does not occur in a part as null there. Any other null feature is an
    error.
@@ -24,22 +27,22 @@ Steps:
    is one where the variant is intronic), the variant has two rows, one per flag.
    The label rows keep their duplicates: the 79,186 variants in both CADD classes enter twice, once
    per label, as in CADD's training matrix.
-3. in_perlof_genes: the row's gene is one of PERLoF's 246 training genes.
-4. Validation: 10% of the genes outside PERLoF's 246 (seed 0), and for variants without a gene 10% of
+3. in_perlof_genes: the row's gene is one of PERLoF's training genes.
+4. Validation: 10% of the genes outside PERLoF's training genes (seed 0), and for variants without a gene 10% of
    the 1-Mb blocks (seed 0), both drawn from arm A's rows (so arm A's splits do not depend on the
    coding rows); a row is in validation if its gene / block is. A coding row whose gene has no arm A
    row is never in validation. PERLoF's genes are never in validation, so arm C trains on all their
    coding variants and is validated on the same set as arm B (as the AVI arms).
    - train_all / val_all: arm A (arm_a_row);
    - train_coding / val_coding: arm B (is_coding); arm C validates on val_coding too;
-   - train_genes246: arm C (train_coding and in_perlof_genes).
+   - train_perlof_genes: arm C (train_coding and in_perlof_genes).
 
 Writes --out (parquet) and prints the counts per arm, split, label and consequence class.
 
     python scripts/alternate_training_objective/cadd/make_cadd_labels.py \\
         --labels $PERLOF_DATA/alternate_training_objective/cadd/annotation/cadd_labels.parquet \\
         --annotations $PERLOF_DATA/alternate_training_objective/cadd/annotation/vep_annotations_processed_cadd_fill_na.parquet \\
-        --out $PERLOF_DATA/alternate_training_objective/cadd/cadd_training_base.parquet
+        --out $PERLOF_DATA/alternate_training_objective/cadd/cadd_training.parquet
 """
 
 import argparse
@@ -54,7 +57,7 @@ from perlof.release import CODING_COLUMNS, is_coding
 from perlof.sumstats_data import annotation_columns
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from avi.make_avi_labels import CLASSES, SEVERITY  # noqa: E402
+from avi.make_avi_labels import CLASSES, SEVERITY, training_genes  # noqa: E402
 
 CHROMS = [f"chr{c}" for c in [*range(1, 23), "X", "Y"]]
 VAL_FRACTION = 0.1
@@ -80,18 +83,15 @@ def main():
     p.add_argument("--annotations", default=f"{ANNOTATION_DIR}/vep_annotations_processed_cadd_fill_na.parquet")
     p.add_argument("--out", required=True, help="output parquet")
     p.add_argument(
-        "--perlof-genes",
-        default=f"{DATA_ROOT}/experiments/perlof_search/p29_permask_balanced_hcz3_r0/crossfit/gene_folds.parquet",
-    )
-    p.add_argument(
-        "--feature-table",
-        default=f"{DATA_ROOT}/experiments/perlof_final/training_table.parquet",
-        help="a PERLoF training table: its annotation columns are the features written (default: PERLoF p29's 58, a superset of PERLoF's 47)",
+        "--perlof-table",
+        default=f"{DATA_ROOT}/experiments/perlof/training_table.parquet",
+        help="the released PERLoF's training table: its annotation columns are the features written, "
+        "the genes of its units PERLoF's training genes",
     )
     args = p.parse_args()
 
-    features = annotation_columns(args.feature_table)
-    perlof_genes = set(pl.read_parquet(args.perlof_genes)["base_gene"].unique())
+    features = annotation_columns(args.perlof_table)
+    perlof_genes = training_genes(args.perlof_table)
     schema = pl.scan_parquet(args.annotations).collect_schema()
     missing = [c for c in features if c not in schema]
     if missing:
@@ -169,12 +169,12 @@ def main():
         (~pl.col("_val") & pl.col("arm_a_row")).alias("train_all"),
         (pl.col("_val") & pl.col("is_coding")).alias("val_coding"),
         (~pl.col("_val") & pl.col("is_coding")).alias("train_coding"),
-        (~pl.col("_val") & pl.col("is_coding") & pl.col("in_perlof_genes")).alias("train_genes246"),
+        (~pl.col("_val") & pl.col("is_coding") & pl.col("in_perlof_genes")).alias("train_perlof_genes"),
     )
     if d.filter(pl.col("in_perlof_genes") & pl.col("_val")).height:
         raise AssertionError("a PERLoF training gene is in validation")
     d = d.drop("_block", "_val")
-    print(f"val genes {len(val_genes):,} of {genes.len():,} (outside PERLoF's 246); val blocks {len(val_blocks):,} of {blocks.len():,}")
+    print(f"val genes {len(val_genes):,} of {genes.len():,} (outside PERLoF's training genes); val blocks {len(val_blocks):,} of {blocks.len():,}")
 
     order = {c: i for i, c in enumerate(CHROMS)}
     d = d.with_columns(pl.col("chrom").replace_strict(order, default=99).alias("_c")).sort(
@@ -183,7 +183,7 @@ def main():
     front = [
         "id", "chrom", "pos", "ref", "alt", "region", "label", "kind", "cadd_consequence", "cadd_gene_id",
         "cadd_raw", "cadd_phred", "arm_a_row", "is_coding", "in_perlof_genes",
-        "train_all", "val_all", "train_coding", "val_coding", "train_genes246",
+        "train_all", "val_all", "train_coding", "val_coding", "train_perlof_genes",
     ]
     d = d.select(front + features + extra)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
@@ -198,7 +198,7 @@ def main():
         rows = []
         for arm, col in [
             ("A train", "train_all"), ("A val", "val_all"), ("B train", "train_coding"),
-            ("B/C val", "val_coding"), ("C train", "train_genes246"),
+            ("B/C val", "val_coding"), ("C train", "train_perlof_genes"),
         ]:
             rows.append(d.filter(pl.col(col)).with_columns(cls).group_by("class", "label").len().with_columns(pl.lit(arm).alias("set")))
         print("rows by set, class and label:")
@@ -208,7 +208,7 @@ def main():
             {"set": col, "SNV": int(d.filter(pl.col(col) & (pl.col("kind") == "SNV")).height),
              "InDel": int(d.filter(pl.col(col) & (pl.col("kind") == "InDel")).height),
              "genes": int(d.filter(pl.col(col))["region"].n_unique())}
-            for col in ["train_all", "val_all", "train_coding", "val_coding", "train_genes246"]
+            for col in ["train_all", "val_all", "train_coding", "val_coding", "train_perlof_genes"]
         ]))
 
 

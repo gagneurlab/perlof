@@ -2,14 +2,15 @@
 
 Training reads one file, the **training table**: one row per (variant, gene-trait unit).
 `scripts/build_training_table.py` builds it from three Genebass-derived inputs, following the
-recipe `configs/training_table.yaml`, which is also the record of how it was made:
+recipe in the `data` section of `configs/genebass_sumstats.yaml`, which is also the record of how it
+was made:
 
 ```bash
 python scripts/build_training_table.py --output training_table.parquet
 ```
 
-`training_table` in `configs/genebass_sumstats.yaml` points at the result. The released table has
-98,686 rows: 89,344 variants in 264 units of 246 genes over 69 traits.
+`training_table` in `configs/genebass_sumstats.yaml` points at the result. The released model's
+table has the AC 1 variants of 278 gene-trait units of 259 genes.
 
 !!! warning "Data stays out of the repository"
     `.gitignore` excludes `*.parquet`, checkpoints and wandb logs, and the `nbstripout`
@@ -21,7 +22,7 @@ python scripts/build_training_table.py --output training_table.parquet
 | Recipe key | Content | Columns read |
 |---|---|---|
 | `sumstats_file` | Genebass single-variant results, one row per (variant, trait) | `id`, `region`, `phenocode`, `mean_pheno_value` ($\hat\beta$), `SE`, `AC_proxy`, `Pvalue_Burden` |
-| `annotation_file` | the variant annotations, one row per (variant, gene) | `id`, `region`, the 58 `annotations` |
+| `annotation_file` | the variant annotations, one row per (variant, gene) | `id`, `region`, the 47 `annotations` |
 | `mask_pairs_file` | Genebass gene-trait burden results per mask | `region`, `phenocode`, `annotation` (the mask), `Pvalue_Burden` |
 
 ## What the recipe keeps

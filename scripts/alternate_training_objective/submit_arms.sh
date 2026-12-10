@@ -5,8 +5,7 @@
 # - AVI arm A (all genes): 10 resamples x 5 seeds, 16 models at a time on one GPU;
 # - AVI arm B (PERLoF's training genes): 10 resamples x 5 seeds, 16 at a time on one GPU;
 # - CADD arms B (all genes) and C (PERLoF's training genes): 4 seeds each, all 8 at once.
-# The training tables with the released model's gene arm (released_d{k}, train_released_genes) must
-# exist (build_tables.sbatch, see the README).
+# The training tables must exist (build_tables.sbatch, see the README).
 # Finished runs are skipped, so running this again resumes. Job logs: <EXP>/<job>_<jobid>.out.
 # DRY_RUN=1 prints the sbatch calls instead of submitting.
 #   bash scripts/alternate_training_objective/submit_arms.sh   (from anywhere; the jobs are submitted from the repo root)

@@ -102,9 +102,9 @@ python utils/precompute_coding_SNVs/coding_snvs.py \
     --annotations $A/vep_annotations_processed_cadd_fill_na.parquet \
     --output $A/coding_vep_annotations_processed_cadd_fill_na.parquet
 python utils/precompute_coding_SNVs/score_perlof.py \
-    --exp-dir $PERLOF_DATA/experiments/perlof_final \
+    --exp-dir $PERLOF_DATA/experiments/perlof \
     --input $A/coding_vep_annotations_processed_cadd_fill_na.parquet \
-    --output $PERLOF_DATA/experiments/perlof_final/coding_snvs_gencode47_scores.parquet
+    --output $PERLOF_DATA/experiments/perlof/coding_snvs_gencode47_scores.parquet
 ```
 
 `coding_snvs.py --scores SCORES.parquet` instead keeps the coding rows of a scores table of all
@@ -124,9 +124,9 @@ models read it (filled values and `_is_na` flags), plus `MANIFEST.json` and `md5
 
 ```bash
 python utils/precompute_coding_SNVs/build_release_table.py \
-    --exp-dir $PERLOF_DATA/experiments/perlof_final \
+    --exp-dir $PERLOF_DATA/experiments/perlof \
     --annotations $A/coding_vep_annotations_processed_cadd_fill_na.parquet \
-    --scores $PERLOF_DATA/experiments/perlof_final/coding_snvs_gencode47_scores.parquet \
+    --scores $PERLOF_DATA/experiments/perlof/coding_snvs_gencode47_scores.parquet \
     --output $PERLOF_DATA/release/perlof_coding_snvs_perlof_gencode47
 ```
 

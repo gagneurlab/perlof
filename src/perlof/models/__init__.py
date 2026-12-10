@@ -18,8 +18,8 @@ MODEL_REGISTRY = {
     "perlof": PerlofModel,
 }
 
-# hparams of the released checkpoints (p29_permask_balanced_hcz3) for options the model has
-# since dropped, with the one value it supports: checked and removed on load
+# hparams that checkpoints of earlier PERLoF code carry for options the model has since dropped,
+# with the one value it supports: checked and removed on load
 LEGACY_HPARAMS = {
     "exclude_columns": [],
     "na_suffix": "_is_na",

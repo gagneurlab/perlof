@@ -10,10 +10,7 @@ commands in `scripts/`, and the data-preparation pipelines in `utils/`.
 | `calibration/` | is PERLoF the fraction of the gene's pLoF effect? Quantitative traits, Genebass disease, BRCA1/2 |
 | `gene_constraint/` | do the scores depend on the gene's constraint (s_het)? |
 | `rare_disease/` | Solve-RD: ranking the causal gene of rare-disease probands |
-| `drug_targets/` | PERLoF on drug-target genes (GCK, PCSK9) |
 | `perlof_atlas/` | PERLoF on every possible coding SNV |
-| `score_monotonicity/` | how PERLoF responds when one input score is varied |
-| `feature_correlations/` | how PERLoF depends on its inputs: monotonicity of the current model (p29) in every input |
 | `alternate_training_objective/` | the same model trained on other objectives (AVI's rare vs common, CADD's): is PERLoF's objective the better one? Training and benchmarks in `scripts/alternate_training_objective/` |
 
 Local only (in `.gitignore`, not tracked): `data/` and `paper_figures/output/` (saved figures).

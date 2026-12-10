@@ -12,6 +12,5 @@ the data root (`$PERLOF_DATA`); figures go to `figures/`, paper panel tables to 
 | `zanti_brca/` | breast cancer, BRCA1 / BRCA2 (Zanti et al. 2025) | tables of fig 2c, 2d and supp. S7; `fig_brca`; see its README |
 
 `plof_scaling_effect_calibration.ipynb` is the reference for the other figures:
-`drug_targets/` and `perlof_atlas/` follow its style, and `drug_targets/export_bundle_p29.py`
-reuses its tables. Older versions (`plof_scaling.ipynb`, `plof_scaling_slim.ipynb`,
+`perlof_atlas/` follows its style. Older versions (`plof_scaling.ipynb`, `plof_scaling_slim.ipynb`,
 `plof_scaling_effect_calibration_unweighted.ipynb`) are in the git history.

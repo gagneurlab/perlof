@@ -104,7 +104,7 @@ says where to get the external score files.
 
 ### Routing
 
-The model is cross-fitted: `fold<k>` was trained on the genes outside fold k, `full` on all 246
+The model is cross-fitted: `fold<k>` was trained on the genes outside fold k, `full` on all 259
 training genes. A variant of a training gene is scored by the fold model that held out that gene
 (also for its variants that were not training rows); a variant of another gene whose id is a
 training variant by a fold model that held out that id; every other variant by `full`. So no
@@ -123,7 +123,7 @@ scores = score(bundle, annotations)       # a polars DataFrame / LazyFrame or a 
 ## Making a bundle
 
 ```bash
-python scripts/export_release.py --ensemble /path/to/experiments/perlof_final/config.yaml --output perlof_model
+python scripts/export_release.py --ensemble /path/to/experiments/perlof/config.yaml --output perlof_model
 ```
 
 It takes the checkpoints and the routing table of the ensemble's members (`ensemble_of`) and the

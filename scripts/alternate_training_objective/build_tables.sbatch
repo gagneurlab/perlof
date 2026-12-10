@@ -1,10 +1,9 @@
 #!/bin/bash
-# Step 1 of the model-objectives pipeline (README.md): the AVI and CADD training tables, with the
+# Step 1 of the alternate-training-objective pipeline (README.md): the AVI and CADD training tables, with the
 # PERLoF gene arms. CPU, ~30 min, peak memory from the CADD table (31M annotation rows).
 # Submit from the repo root, in the env with polars / torch / perlof (the job inherits it):
 #   sbatch scripts/alternate_training_objective/build_tables.sbatch
-# Writes, in $O (below): avi/avi_training_base.parquet, avi/avi_training.parquet,
-# cadd/cadd_training_base.parquet, cadd/cadd_training.parquet. Then: submit_arms.sh.
+# Writes, in $O (below): avi/avi_training.parquet and cadd/cadd_training.parquet. Then: submit_arms.sh.
 # Inputs (built once, see the README): avi/gnomad_faf/ (avi/fetch_gnomad_faf.py), the gnomAD
 # annotations (make_avi_labels.py --annotations default) and cadd/annotation/ (cadd/cadd_variants.py +
 # utils/annotation).
@@ -21,7 +20,6 @@ REPO=${SLURM_SUBMIT_DIR:?}
 [[ -f $REPO/src/perlof/__init__.py ]] || { echo "submit from the repo root ($REPO is not)" >&2; exit 1; }
 D=$REPO/scripts/alternate_training_objective
 O=$PERLOF_DATA/alternate_training_objective
-E=$PERLOF_DATA/experiments
 export PYTHONPATH=$REPO/src
 cd "$REPO"
 
@@ -32,13 +30,8 @@ for x in avi/experiments/avi_coding avi/experiments/avi_perlof_genes \
     [[ ! -e $O/$x ]] || { echo "$O/$x exists: these runs were trained on the current tables; move it away to rebuild" >&2; exit 1; }
 done
 
-# the tables: labels, one coding row per variant, splits, resamples, the features of PERLoF p29's
-# training table (a superset of PERLoF's)
-python $D/avi/make_avi_labels.py --faf-dir $O/avi/gnomad_faf --out $O/avi/avi_training_base.parquet
-python $D/cadd/make_cadd_labels.py --out $O/cadd/cadd_training_base.parquet
-
-# the control arms on PERLoF's own training genes
-G=$E/perlof/training_table.parquet
-python $D/add_gene_arm.py avi  --table $O/avi/avi_training_base.parquet   --out $O/avi/avi_training.parquet   --genes-from $G --name released
-python $D/add_gene_arm.py cadd --table $O/cadd/cadd_training_base.parquet --out $O/cadd/cadd_training.parquet --genes-from $G --name released
+# the tables: labels, one coding row per variant, splits, resamples (all genes and PERLoF's
+# training genes), the released PERLoF's features (its training table, --perlof-table)
+python $D/avi/make_avi_labels.py --faf-dir $O/avi/gnomad_faf --out $O/avi/avi_training.parquet
+python $D/cadd/make_cadd_labels.py --out $O/cadd/cadd_training.parquet
 echo "tables done; next: bash scripts/alternate_training_objective/submit_arms.sh"

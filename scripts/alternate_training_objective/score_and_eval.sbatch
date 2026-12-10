@@ -1,5 +1,5 @@
 #!/bin/bash
-# Step 3 of the model-objectives pipeline (README.md), after the training jobs of submit_arms.sh:
+# Step 3 of the alternate-training-objective pipeline (README.md), after the training jobs of submit_arms.sh:
 # per arm its ensemble (select_ensemble.py), its scores of the benchmark variant sets
 # (score_benchmarks.py, on the GPU), then the benchmarks against PERLoF (eval_objectives.py).
 # Submit from the repo root, in the env with polars / torch / perlof (the job inherits it):
@@ -49,7 +49,7 @@ done
 # subset `unseen`: without the benchmark variants at positions of any training or validation variant
 python $D/eval_objectives.py --out-dir $OUT/bench_avi \
     --models perlof=$E/perlof avi_coding=$OUT/avi_coding avi_perlof_genes=$OUT/avi_perlof_genes \
-    --exclude-ids $O/avi/avi_training.parquet --seen-columns '^(a_d\d+|released_d\d+|val_balanced)$'
+    --exclude-ids $O/avi/avi_training.parquet --seen-columns '^(a_d\d+|perlof_d\d+|val_balanced)$'
 python $D/eval_objectives.py --out-dir $OUT/bench_cadd \
     --models perlof=$E/perlof cadd_coding=$OUT/cadd_coding cadd_perlof_genes=$OUT/cadd_perlof_genes \
     --exclude-ids $O/cadd/annotation/cadd_labels.parquet
