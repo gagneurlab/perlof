@@ -3,7 +3,7 @@
 # the released model is scored, and benchmarks it against the released PERLoF:
 #   1. EXP_DIR/crossfit/: training_variant_scores.parquet (seed0's, the folds are the data's) and
 #      variant_scores.parquet (--apply on the config's annotation file, the Genebass variants),
-#      which the calibration notebooks read;
+#      which analysis/variant_effects reads;
 #   2. EXP_DIR/coding_snvs_gencode47_scores.parquet: every coding SNV (score_perlof.py);
 #   3. EXP_DIR/benchmark_scores/ and the benchmark plots in OUT_DIR (analysis/_shared/benchmarks.py),
 #      next to the released PERLoF (its cached benchmark scores).

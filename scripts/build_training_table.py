@@ -161,7 +161,7 @@ def anchor_z(recipe, anchor_columns):
 
 def build(recipe, units=units_per_mask):
     # units: (candidates, recipe) -> the (gene_id, phenotype) units; another rule than units_per_mask
-    # gives the table of other units under the same filters (analysis/calibration/calibration_data.ipynb)
+    # gives the table of other units under the same filters (analysis/variant_effects/variant_effects_data.ipynb)
     annotations = list(recipe["annotations"])
     anchor_columns = list(recipe.get("anchor_columns", ANCHOR_COLUMNS))
     keep = list(dict.fromkeys(["id", "region", PHENO, TARGET, SE, AC, GENE_P, *anchor_columns, *annotations]))

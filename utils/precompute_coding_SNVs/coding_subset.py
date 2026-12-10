@@ -3,7 +3,7 @@ PERLoF models and the gene-constraint analysis need.
 
 A row (variant x protein-coding gene) is coding if it has a coding consequence or a LOFTEE call
 (`perlof.release.CODING_COLUMNS`, as everywhere in the repo); the other rows are dropped. The
-class is the first match, as in the calibration notebooks: LOFTEE HC > LOFTEE LC > PTV, not
+class is the first match, as in analysis/variant_effects: LOFTEE HC > LOFTEE LC > PTV, not
 LOFTEE (stop gained / frameshift / splice site) > missense / inframe > splice region (a coding
 variant, e.g. synonymous, in a splice region) > synonymous > other coding (stop / start retained,
 coding sequence variant).
