@@ -33,7 +33,7 @@ LEGACY_HPARAMS = {
 # hparams of dropped validation metrics: removed on load, whatever their value
 DROPPED_HPARAMS = ("metrics", "val_top_k")
 # options of the experimental models (branch experiments/2026-10-30-gene-constraint), which this PERLoF
-# does not have: a checkpoint trained with that code (e.g. the released perlof_leakyt) is read if they
+# does not have: a checkpoint trained with that code (e.g. the released PERLoF, trained as perlof_leakyt) is read if they
 # are at these values, which are its model's (removed on load); `zero_columns` only matters with a
 # zero_penalty
 EXPERIMENTAL_HPARAMS = {

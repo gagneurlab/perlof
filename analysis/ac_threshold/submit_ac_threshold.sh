@@ -1,7 +1,7 @@
 #!/bin/bash
-# perlof_leakyt trained on the variants up to a higher allele count: one ensemble experiment per
-# threshold in ACS, perlof_leakyt_ac<T>, whose config is perlof_leakyt's with only
-# data.max_allele_count = T. AC 1 is perlof_leakyt itself (not trained again).
+# PERLoF trained on the variants up to a higher allele count: one ensemble experiment per
+# threshold in ACS, perlof_ac<T> (directory perlof_leakyt_ac<T>), whose config is PERLoF's with only
+# data.max_allele_count = T. AC 1 is PERLoF itself (not trained again).
 #
 #   bash analysis/ac_threshold/submit_ac_threshold.sh train    # build the tables, submit the seed jobs
 #   bash analysis/ac_threshold/submit_ac_threshold.sh score    # once they are done: benchmark scores
@@ -9,7 +9,7 @@
 #
 # Run from the repo root. `train` skips trained seeds (sumstats_ensemble.sh), so running it again
 # resumes. `score` runs scripts/score_ensemble.sbatch without the coding SNVs (SKIP_CODING=1).
-# `eval` runs analysis/model_objectives/eval_objectives.py on the cached benchmark scores, perlof_leakyt
+# `eval` runs analysis/model_objectives/eval_objectives.py on the cached benchmark scores, perlof
 # first, into EVAL_DIR, and copies its summary to analysis/data/fig_ac_threshold_bench.parquet
 # and its per-unit tables to fig_ac_threshold_units_<benchmark>.parquet (the tests of ac_threshold_figure.ipynb).
 # DRY_RUN=1 prints the sbatch calls instead of submitting.
@@ -30,8 +30,8 @@ fi
 export PYTHON
 
 if [[ $STEP == eval ]]; then
-    models=("perlof_leakyt=$REFERENCE")
-    for ac in "${ACS[@]}"; do models+=("perlof_leakyt_ac$ac=$EXPERIMENTS/perlof_leakyt_ac$ac"); done
+    models=("perlof=$REFERENCE")
+    for ac in "${ACS[@]}"; do models+=("perlof_ac$ac=$EXPERIMENTS/perlof_leakyt_ac$ac"); done
     "$PYTHON" analysis/model_objectives/eval_objectives.py --out-dir "$EVAL_DIR" --subsets all --models "${models[@]}"
     cp "$EVAL_DIR/summary.parquet" analysis/data/fig_ac_threshold_bench.parquet
     for b in ukbbgym proteingym clinvar; do
@@ -57,7 +57,7 @@ cfg.pop("ensemble_of")  # sumstats_ensemble.sh writes this experiment's own
 cfg["data"]["max_allele_count"] = ac
 with open(out, "w") as f:
     f.write(
-        f"# perlof_leakyt ({reference}) with data.max_allele_count = {ac}, all else the same.\n"
+        f"# PERLoF ({reference}) with data.max_allele_count = {ac}, all else the same.\n"
         "# Written by analysis/ac_threshold/submit_ac_threshold.sh.\n"
         + yaml.safe_dump(cfg, sort_keys=False)
     )
@@ -71,13 +71,13 @@ import yaml
 path, ac = sys.argv[1], int(sys.argv[2])
 cfg = yaml.safe_load(open(path))
 if cfg["data"]["max_allele_count"] != ac or any("/perlof_leakyt/" in m for m in cfg.get("ensemble_of", [])):
-    sys.exit(f"{path} is not perlof_leakyt with max_allele_count {ac}: remove it and run again")
+    sys.exit(f"{path} is not PERLoF with max_allele_count {ac}: remove it and run again")
 PY
         scripts/sumstats_ensemble.sh "$exp"
         ;;
     score)
         ${DRY_RUN:+echo} sbatch --export=ALL,SKIP_CODING=1 scripts/score_ensemble.sbatch \
-            "$exp" "perlof_leakyt_ac$ac" "analysis/benchmarks/figures/perlof_leakyt_ac$ac"
+            "$exp" "perlof_ac$ac" "analysis/benchmarks/figures/perlof_ac$ac"
         ;;
     *)
         echo "train, score or eval, not $STEP" >&2

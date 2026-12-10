@@ -1,14 +1,14 @@
 #!/bin/bash
-# Submits the AVI and CADD objective arms with perlof_leakyt's features and architecture
-# (*_leakyt*.yaml), coding variants only, as three GPU jobs on the highperformance queue, several
+# Submits the AVI and CADD objective arms with PERLoF's features and architecture
+# (avi/avi_*.yaml, cadd/cadd_*.yaml), coding variants only, as three GPU jobs on the highperformance queue, several
 # models per GPU:
 # - AVI arm A (all genes): 10 resamples x 5 seeds, 16 models at a time on one GPU;
-# - AVI arm B (perlof_leakyt's training genes): 10 resamples x 5 seeds, 16 at a time on one GPU;
-# - CADD arms B (all genes) and C (perlof_leakyt's training genes): 4 seeds each, all 8 at once.
+# - AVI arm B (PERLoF's training genes): 10 resamples x 5 seeds, 16 at a time on one GPU;
+# - CADD arms B (all genes) and C (PERLoF's training genes): 4 seeds each, all 8 at once.
 # The training tables with the leakyt-gene columns must exist (build_tables.sbatch, see the README).
 # Finished runs are skipped, so running this again resumes. Job logs: <EXP>/<job>_<jobid>.out.
 # DRY_RUN=1 prints the sbatch calls instead of submitting.
-#   bash analysis/model_objectives/submit_leakyt.sh   (from anywhere; the jobs are submitted from the repo root)
+#   bash analysis/model_objectives/submit_arms.sh   (from anywhere; the jobs are submitted from the repo root)
 set -euo pipefail
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cd "$DIR/../.."  # the repo root: train_*.sbatch read it from SLURM_SUBMIT_DIR
@@ -22,11 +22,11 @@ SBATCH=sbatch
 [[ -n "${DRY_RUN:-}" ]] && SBATCH="echo sbatch"
 
 PARALLEL=16 $SBATCH --chdir "$AVI" --output "$AVI/avi_sweep_%j.out" "$DIR/avi/train_avi.sbatch" \
-    "$DIR/avi/avi_coding_leakyt.yaml" "$AVI/avi_coding_leakyt"
+    "$DIR/avi/avi_coding.yaml" "$AVI/avi_coding_leakyt"
 
 PARALLEL=16 $SBATCH --chdir "$AVI" --output "$AVI/avi_sweep_%j.out" "$DIR/avi/train_avi.sbatch" \
-    "$DIR/avi/avi_leakyt_genes.yaml" "$AVI/avi_leakyt_genes"
+    "$DIR/avi/avi_perlof_genes.yaml" "$AVI/avi_leakyt_genes"
 
 PARALLEL=8 $SBATCH --chdir "$CADD" --output "$CADD/cadd_sweep_%j.out" "$DIR/cadd/train_cadd.sbatch" \
-    "$DIR/cadd/cadd_coding_leakyt.yaml" "$CADD/cadd_coding_leakyt" \
-    "$DIR/cadd/cadd_leakyt_genes.yaml" "$CADD/cadd_leakyt_genes"
+    "$DIR/cadd/cadd_coding.yaml" "$CADD/cadd_coding_leakyt" \
+    "$DIR/cadd/cadd_perlof_genes.yaml" "$CADD/cadd_leakyt_genes"

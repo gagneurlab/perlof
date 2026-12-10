@@ -171,7 +171,7 @@ def main():
     p.add_argument(
         "--feature-table",
         default="${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_final/training_table.parquet",
-        help="a PERLoF training table: its annotation columns are the features written (default: PERLoF p29's 58, a superset of perlof_leakyt's 47)",
+        help="a PERLoF training table: its annotation columns are the features written (default: PERLoF p29's 58, a superset of PERLoF's 47)",
     )
     p.add_argument("--chroms", nargs="*", default=CHROMS)
     p.add_argument("--all-filters", action="store_true", help="keep non-PASS genome variants")

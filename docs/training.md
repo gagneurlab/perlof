@@ -1,6 +1,6 @@
 # Training
 
-The released PERLoF model is `perlof_leakyt`: a `PerlofModel` with leaky tanh (tanh + 0.05 z) on its
+The released PERLoF model is `perlof`: a `PerlofModel` with leaky tanh (tanh + 0.05 z) on its
 monotone path, trained on the AC 1 variants of 278 gene-trait units of 259 genes (selected and anchored by
 their LOFTEE HC calls), cross-fitted over 5 gene folds, and the mean of 4 such runs that differ only in
 their seed. One file describes it,

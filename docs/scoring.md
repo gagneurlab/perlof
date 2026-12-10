@@ -7,7 +7,7 @@ There are two ways to get PERLoF scores for your variants:
 | **Look up** the precomputed scores | one parquet file | every coding SNV of the GENCODE 47 protein-coding genes, 103.75 M (id, gene) pairs |
 | **Score** with the model bundle | `pip install perlof`, the bundle (1 MB), your variants' 47 annotations | any coding variant: indels, other transcripts |
 
-Both give the score of the released model (`perlof_leakyt`, the mean of 4 seeds), and
+Both give the score of the released model (`perlof`, the mean of 4 seeds), and
 both score every variant with a model that has not seen it in training (see [Routing](#routing)).
 
 !!! warning "Coding variants only"

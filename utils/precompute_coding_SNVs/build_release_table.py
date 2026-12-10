@@ -96,7 +96,7 @@ def main():
     p.add_argument("--annotations", type=Path, required=True, help="coding annotation rows (coding_snvs.py)")
     p.add_argument("--scores", type=Path, required=True, help="score_perlof.py output for those rows")
     p.add_argument("--output", type=Path, required=True, help="directory to write (must not exist)")
-    p.add_argument("--model-label", default="perlof_leakyt")
+    p.add_argument("--model-label", default="perlof")
     p.add_argument("--annotation-version", default="VEP 113, GENCODE 47, GRCh38")
     args = p.parse_args()
     inputs = model_inputs(args.exp_dir, args.name)

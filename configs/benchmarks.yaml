@@ -32,7 +32,7 @@ variant_scores:
     perlof_af_free:
       color: "#713E72"
       label: "PERLoF"
-    perlof_leakyt:
+    perlof:
       color: "#713E72"
       label: "PERLoF"
 

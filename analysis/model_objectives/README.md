@@ -2,17 +2,17 @@
 
 Is PERLoF's training objective the better one? PERLoF is trained to predict a variant's phenotypic
 effect as a fraction of its gene's pLoF effect (Genebass summary statistics). Here the released model,
-perlof_leakyt, with the same features and architecture, is trained on two other objectives, so that a
+PERLoF, with the same features and architecture, is trained on two other objectives, so that a
 difference in the benchmarks can only come from the objective:
 
 | objective | labels | arms |
 |---|---|---|
-| AVI (AlphaGenome Atlas) | rare (FAF95_GRPMAX < 0.001) vs common gnomAD v4.1 genome variants | all genes; perlof_leakyt's 259 training genes (control) |
-| CADD v1.7 | simulated (proxy-deleterious) vs human-derived (proxy-neutral) variants | all genes; perlof_leakyt's 259 training genes (control) |
+| AVI (AlphaGenome Atlas) | rare (FAF95_GRPMAX < 0.001) vs common gnomAD v4.1 genome variants | all genes; PERLoF's 259 training genes (control) |
+| CADD v1.7 | simulated (proxy-deleterious) vs human-derived (proxy-neutral) variants | all genes; PERLoF's 259 training genes (control) |
 
 All four arms train on coding variants only, with PERLoF's definition (`perlof.release.is_coding`: a
 coding consequence or a LOFTEE call), the one the benchmarks and the released scores use. Each arm's
-ensemble is benchmarked against perlof_leakyt on UKBBGym, ProteinGym, ClinVar and the variance
+ensemble is benchmarked against PERLoF on UKBBGym, ProteinGym, ClinVar and the variance
 explained of UKBBGym's singletons (`../_shared/benchmarks.py`), on the variants of the paper's
 figures: coding, ProteinGym missense (as Fig. 2c; `STRATA` in `eval_objectives.py`).
 
@@ -21,12 +21,12 @@ figures: coding, ProteinGym missense (as Fig. 2c; `STRATA` in `eval_objectives.p
 | file | what |
 |---|---|
 | `build_tables.sbatch` | step 1: the AVI and CADD training tables (CPU job) |
-| `submit_leakyt.sh` | step 2: submits the training sweeps of the four arms (three GPU jobs) |
+| `submit_arms.sh` | step 2: submits the training sweeps of the four arms (three GPU jobs) |
 | `score_and_eval.sbatch` | step 3: ensembles, benchmark scores, benchmarks (GPU job) |
-| `model_objectives_data.ipynb` | step 4, cluster: collects step 3's outputs into `analysis/data/model_objectives_leakyt/` |
+| `model_objectives_data.ipynb` | step 4, cluster: collects step 3's outputs into `analysis/data/model_objectives/` |
 | `model_objectives_figure.ipynb` | step 5, anywhere: the figure (Fig. 2d) from the export |
-| `avi/`, `cadd/` | per objective: the label builders (`make_*_labels.py`), the arm configs (`*_leakyt*.yaml`), the sweep job (`train_*.sbatch`), and the one-off input builders |
-| `add_gene_arm.py` | adds the perlof_leakyt-gene control arm to a training table |
+| `avi/`, `cadd/` | per objective: the label builders (`make_*_labels.py`), the arm configs (`avi_*.yaml`, `cadd_*.yaml`), the sweep job (`train_*.sbatch`), and the one-off input builders |
+| `add_gene_arm.py` | adds the PERLoF-gene control arm to a training table |
 | `train_binary.py`, `binary_objective.py` | trains one model on a binary objective (`perlof_binary`: PERLoF's model, a log-odds score, binary cross-entropy) |
 | `select_ensemble.py`, `score_benchmarks.py`, `eval_objectives.py` | ensemble selection, scoring of the benchmark sets, benchmarks (per-unit values and means with CIs) |
 | `dev/` | planning notes (local only, `.gitignore`) |
@@ -40,7 +40,7 @@ checks that the previous one is done.
 
 ```bash
 sbatch analysis/model_objectives/build_tables.sbatch      # 1. tables (< 30 min, 256 GB)
-bash   analysis/model_objectives/submit_leakyt.sh         # 2. training: 3 GPU jobs (DRY_RUN=1 to print them)
+bash   analysis/model_objectives/submit_arms.sh         # 2. training: 3 GPU jobs (DRY_RUN=1 to print them)
 sbatch analysis/model_objectives/score_and_eval.sbatch    # 3. after the training jobs
 # 4. model_objectives_data.ipynb (cluster), 5. model_objectives_figure.ipynb (anywhere)
 ```
@@ -69,7 +69,7 @@ to run while trained runs of the current tables exist (move them away to retrain
 | `$O/{avi,cadd}/experiments/<arm>/d<resample>_s<seed>/` | one run: `best_model.ckpt`, `summary.yaml`, `logs/metrics.csv` |
 | `$O/eval_leakyt_coding/<arm>/` | the ensemble (`ensemble.yaml`) and its scores of the benchmark sets (`benchmark_scores/`) |
 | `$O/eval_leakyt_coding/bench_{avi,cadd}/` | the benchmarks: per unit (`{all,unseen}/<benchmark>.parquet`) and `summary.parquet` |
-| `analysis/data/model_objectives_leakyt/` | the data notebook's tables: `bench.parquet` (the figure's), `arms.parquet`, `units_<benchmark>.parquet`, `meta.json` |
+| `analysis/data/model_objectives/` | the data notebook's tables: `bench.parquet` (the figure's), `arms.parquet`, `units_<benchmark>.parquet`, `meta.json` |
 
 Subset `unseen` leaves out the benchmark variants at positions of the objective's training or
 validation variants, so it differs between the AVI and the CADD evaluation; the figure uses `all`.
@@ -77,12 +77,12 @@ validation variants, so it differs between the AVI and the CADD evaluation; the 
 ## The arms
 
 **Shared** (`binary_objective.py`, `train_binary.py`): every config's `base_config` is the
-perlof_leakyt experiment, so its 47 annotations, its `model` (leaky tanh) and its 6 score signs. The
+PERLoF experiment, so its 47 annotations, its `model` (leaky tanh) and its 6 score signs. The
 arm configs override only what the objective changes: the score is a log-odds trained with binary
 cross-entropy, there are no genes (no anchors, no anchor penalty), the learning-rate schedule (AVI's:
 linear warm-up over 75 steps, then × 0.99 every 300 steps; lr 1e-3, weight decay 0.01) and batch size
 1024. There is no hyperparameter search for the arms. The training tables carry PERLoF p29's 58
-annotations (`--feature-table`), a superset of perlof_leakyt's 47.
+annotations (`--feature-table`), a superset of PERLoF's 47.
 
 **Coding rows.** The annotation has one row per variant and gene; each objective trains on one row per
 variant: among the variant's coding rows, the one of CADD's own gene (CADD) or else the most severe
@@ -105,8 +105,8 @@ the objective's own labels (the validation chromosomes), so that no benchmark is
 
 | arm | config | training variants per resample | validation |
 |---|---|---|---|
-| all genes | `avi/avi_coding_leakyt.yaml` | 213k | 234k (`val_balanced`) |
-| perlof_leakyt's genes | `avi/avi_leakyt_genes.yaml` | 5.0k | 234k (`val_balanced`) |
+| all genes | `avi/avi_coding.yaml` | 213k | 234k (`val_balanced`) |
+| PERLoF's genes | `avi/avi_perlof_genes.yaml` | 5.0k | 234k (`val_balanced`) |
 
 ### CADD
 
@@ -117,7 +117,7 @@ and the CADD arms only the objective differs. Checkpoint on the lowest validatio
 ensemble is all 4 seeds.
 
 - Validation: 10% of the genes outside PERLoF p29's 246 training genes (seed 0). The control arm trains on all
-  coding variants of perlof_leakyt's genes (none of them in validation) and is validated on the same
+  coding variants of PERLoF's genes (none of them in validation) and is validated on the same
   set as the all-genes arm.
 - The 79,186 variants that are in both CADD classes enter twice, once per label, as in CADD's training
   matrix.
@@ -127,10 +127,10 @@ ensemble is all 4 seeds.
 
 | arm | config | training variants | validation |
 |---|---|---|---|
-| all genes | `cadd/cadd_coding_leakyt.yaml` | 281k | 31.1k (`val_coding`) |
-| perlof_leakyt's genes | `cadd/cadd_leakyt_genes.yaml` | 7.9k | 31.1k (`val_coding`) |
+| all genes | `cadd/cadd_coding.yaml` | 281k | 31.1k (`val_coding`) |
+| PERLoF's genes | `cadd/cadd_perlof_genes.yaml` | 7.9k | 31.1k (`val_coding`) |
 
-**Genome-wide arm (trained, not evaluated):** `cadd/cadd_all_leakyt.yaml`, all of CADD's 28.2M training
+**Genome-wide arm (trained, not evaluated):** `cadd/cadd_all.yaml`, all of CADD's 28.2M training
 variants (validation 3.15M, `val_all`), with the 12 non-coding VEP consequence columns as extra inputs;
 an epoch is 600 random batches. Its rows are the table's `arm_a_row` (any consequence), so it does not
 change when the coding arms' definition does. Trained with 4 seeds started 10 min apart (from the repo
@@ -140,5 +140,5 @@ root; not part of the pipeline above):
 EXP=${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/model_objective/cadd/experiments
 D=$PWD/analysis/model_objectives/cadd  # absolute: the job runs in $EXP
 PARALLEL=4 STAGGER=600 sbatch --chdir "$EXP" --output "$EXP/cadd_sweep_%j.out" \
-    "$D/train_cadd.sbatch" "$D/cadd_all_leakyt.yaml" "$EXP/cadd_all_leakyt"
+    "$D/train_cadd.sbatch" "$D/cadd_all.yaml" "$EXP/cadd_all_leakyt"
 ```

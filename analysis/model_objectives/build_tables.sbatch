@@ -1,10 +1,10 @@
 #!/bin/bash
 # Step 1 of the model-objectives pipeline (README.md): the AVI and CADD training tables, with the
-# perlof_leakyt gene arms. CPU, ~30 min, peak memory from the CADD table (31M annotation rows).
+# PERLoF gene arms. CPU, ~30 min, peak memory from the CADD table (31M annotation rows).
 # Submit from the repo root, in the env with polars / torch / perlof (the job inherits it):
 #   sbatch analysis/model_objectives/build_tables.sbatch
 # Writes, in $O (below): avi/avi_training.parquet, avi/avi_training_leakyt.parquet,
-# cadd/cadd_training.parquet, cadd/cadd_training_leakyt.parquet. Then: submit_leakyt.sh.
+# cadd/cadd_training.parquet, cadd/cadd_training_leakyt.parquet. Then: submit_arms.sh.
 # Inputs (built once, see the README): avi/gnomad_faf/ (avi/fetch_gnomad_faf.py), the gnomAD
 # annotations (make_avi_labels.py --annotations default) and cadd/annotation/ (cadd/cadd_variants.py +
 # utils/annotation).
@@ -32,12 +32,12 @@ for x in avi/experiments/avi_coding_leakyt avi/experiments/avi_leakyt_genes \
 done
 
 # the tables: labels, one coding row per variant, splits, resamples, the features of PERLoF p29's
-# training table (a superset of perlof_leakyt's)
+# training table (a superset of PERLoF's)
 python $D/avi/make_avi_labels.py --faf-dir $O/avi/gnomad_faf --out $O/avi/avi_training.parquet
 python $D/cadd/make_cadd_labels.py --out $O/cadd/cadd_training.parquet
 
-# the control arms on perlof_leakyt's own training genes
+# the control arms on PERLoF's own training genes
 G=$E/perlof_leakyt/training_table.parquet
 python $D/add_gene_arm.py avi  --table $O/avi/avi_training.parquet   --out $O/avi/avi_training_leakyt.parquet   --genes-from $G --name leakyt
 python $D/add_gene_arm.py cadd --table $O/cadd/cadd_training.parquet --out $O/cadd/cadd_training_leakyt.parquet --genes-from $G --name leakyt
-echo "tables done; next: bash analysis/model_objectives/submit_leakyt.sh"
+echo "tables done; next: bash analysis/model_objectives/submit_arms.sh"

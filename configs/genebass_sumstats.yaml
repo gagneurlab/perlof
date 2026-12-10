@@ -1,6 +1,6 @@
 # A PERLoF experiment: the data, the model and its training in one file. This is the default config of
 # scripts/sumstats_crossfit.py and the template of an experiment: copy it to EXP_DIR/config.yaml, edit
-# it, and run scripts/sumstats_ensemble.sh EXP_DIR. As it is, it is the released model, perlof_leakyt:
+# it, and run scripts/sumstats_ensemble.sh EXP_DIR. As it is, it is the released model, perlof:
 #   * the gene-trait units, their pLoF anchor beta1 and the anchor penalty from the LOFTEE HC calls, with
 #     loftee_hc / loftee_lc among the inputs;
 #   * of the GPN scores only GPN-Star M (gpn-star-hg38-m447-200m);

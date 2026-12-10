@@ -8,7 +8,7 @@ scores_config: configs/benchmarks.yaml
 # `sumstats_crossfit.py --apply` (analysis/_shared/scoring.py), into
 # <exp_dir>/benchmark_scores/<variant set>.parquet.
 perlof_models:
-  perlof_leakyt: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_leakyt
+  perlof: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_leakyt
   perlof_af_free: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_af_free
   p29_permask_balanced_hcz3_ens4: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p29_permask_balanced_hcz3_ens4
   p16_rawema_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p16_rawema_ens8

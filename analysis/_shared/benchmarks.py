@@ -28,7 +28,7 @@ PERLoF versions are scored with ``sumstats_crossfit.py --apply``
 (`scoring.score_variants`): each (id, region) by a model that has not seen it.
 
     python analysis/_shared/benchmarks.py --out-dir figures/benchmarks
-    python analysis/_shared/benchmarks.py --models perlof_leakyt=<exp_dir> --benchmarks clinvar --no-rerun
+    python analysis/_shared/benchmarks.py --models perlof=<exp_dir> --benchmarks clinvar --no-rerun
 """
 
 import argparse

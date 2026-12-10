@@ -1,7 +1,7 @@
-# perlof_leakyt's model trained on CADD v1.7's objective, arm A: exactly CADD's training variants (31.4M SNVs
-# and indels, genome-wide). See ../README.md (perlof_leakyt arms).
+# PERLoF's model trained on CADD v1.7's objective, arm A: exactly CADD's training variants (31.4M SNVs
+# and indels, genome-wide). See ../README.md (PERLoF arms).
 #
-# Features and architecture: base_config's annotations (its training table's) and model (perlof_leakyt:
+# Features and architecture: base_config's annotations (its training table's) and model (perlof:
 # leaky tanh, LOFTEE HC/LC among the inputs, of the GPN scores only GPN-Star M), plus cadd_all.yaml's 12
 # non-coding consequence columns, with only the overrides below. The training table comes from
 # make_cadd_labels.py and add_gene_arm.py (the same rows and splits as cadd_training.parquet).
@@ -37,7 +37,7 @@ extra_annotations:
 
 model:
   model_class: perlof_binary
-  # the monotone directions perlof_leakyt learned (identical in all 24 checkpoints of its
+  # the monotone directions PERLoF learned (identical in all 24 checkpoints of its
   # seed0..seed3), so only the objective differs
   score_signs:
     pangolin_score: 1.0

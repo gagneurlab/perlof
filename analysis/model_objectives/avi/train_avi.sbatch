@@ -14,7 +14,7 @@
 #SBATCH --gres=gpu:1
 #SBATCH --time=24:00:00
 set -euo pipefail
-REPO=${SLURM_SUBMIT_DIR:?}  # submitted from the repo root (submit_leakyt.sh does)
+REPO=${SLURM_SUBMIT_DIR:?}  # submitted from the repo root (submit_arms.sh does)
 [[ -f $REPO/src/perlof/__init__.py ]] || { echo "submit from the repo root ($REPO is not)" >&2; exit 1; }
 SCRIPT=$REPO/analysis/model_objectives/train_binary.py
 PORTABLE=~/projects/deeprvat2_sumstats/.venv-portable/bin/python

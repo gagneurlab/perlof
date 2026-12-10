@@ -1,9 +1,9 @@
 # Allele-count threshold: does training on more variants change PERLoF?
 
-PERLoF (perlof_leakyt) trains on the Genebass effects of variants with AC ≤ 1 (`data.max_allele_count`).
+PERLoF trains on the Genebass effects of variants with AC ≤ 1 (`data.max_allele_count`).
 Here the same model, features, objective and training are trained with AC ≤ 5, 10, 20 and 50
-(`perlof_leakyt_ac<T>` in `${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/`); AC 1 is
-perlof_leakyt itself.
+(`perlof_ac<T>` in `${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/`); AC 1 is
+PERLoF itself.
 
 ```bash
 bash analysis/ac_threshold/submit_ac_threshold.sh train   # 4 experiments x 4 seeds, one GPU job each
@@ -35,6 +35,6 @@ The val sets differ, so `val_avg_correlation` cannot be compared between thresho
 on data that is the same for every threshold:
 
 * the benchmarks (`benchmark_scores/`, ClinVar, ProteinGym, UKBBGym, ...);
-* the held-out fit on a fixed set: perlof_leakyt's training table (AC 1), every variant scored by
+* the held-out fit on a fixed set: PERLoF's training table (AC 1), every variant scored by
   the fold model that held out its gene (`sumstats_crossfit.py --apply` routes every variant of a training gene that way),
-  per-unit corr(β̂, β1 · score) against perlof_leakyt's β1.
+  per-unit corr(β̂, β1 · score) against PERLoF's β1.

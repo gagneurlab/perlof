@@ -1,9 +1,11 @@
 #!/bin/bash
-# Step 3 of the model-objectives pipeline (README.md), after the training jobs of submit_leakyt.sh:
+# Step 3 of the model-objectives pipeline (README.md), after the training jobs of submit_arms.sh:
 # per arm its ensemble (select_ensemble.py), its scores of the benchmark variant sets
-# (score_benchmarks.py, on the GPU), then the benchmarks against perlof_leakyt (eval_objectives.py).
+# (score_benchmarks.py, on the GPU), then the benchmarks against PERLoF (eval_objectives.py).
 # Submit from the repo root, in the env with polars / torch / perlof (the job inherits it):
 #   sbatch analysis/model_objectives/score_and_eval.sbatch
+# The arms' run and output directories keep their training-time names (<arm>_leakyt); the
+# benchmarks name them avi_coding, avi_perlof_genes, cadd_coding and cadd_perlof_genes.
 # Writes $OUT/<arm>/{ensemble.yaml,benchmark_scores/} and $OUT/bench_{avi,cadd}/ ({all,unseen}/ per
 # unit, summary.parquet). Then: model_objectives_data.ipynb.
 #SBATCH --job-name=objectives_eval
@@ -47,9 +49,9 @@ done
 
 # subset `unseen`: without the benchmark variants at positions of any training or validation variant
 python $D/eval_objectives.py --out-dir $OUT/bench_avi \
-    --models perlof_leakyt=$E/perlof_leakyt avi_coding_leakyt=$OUT/avi_coding_leakyt avi_leakyt_genes=$OUT/avi_leakyt_genes \
+    --models perlof=$E/perlof_leakyt avi_coding=$OUT/avi_coding_leakyt avi_perlof_genes=$OUT/avi_leakyt_genes \
     --exclude-ids $O/avi/avi_training_leakyt.parquet --seen-columns '^(a_d\d+|leakyt_d\d+|val_balanced)$'
 python $D/eval_objectives.py --out-dir $OUT/bench_cadd \
-    --models perlof_leakyt=$E/perlof_leakyt cadd_coding_leakyt=$OUT/cadd_coding_leakyt cadd_leakyt_genes=$OUT/cadd_leakyt_genes \
+    --models perlof=$E/perlof_leakyt cadd_coding=$OUT/cadd_coding_leakyt cadd_perlof_genes=$OUT/cadd_leakyt_genes \
     --exclude-ids $O/cadd/annotation/cadd_labels.parquet
 echo "done; next: analysis/model_objectives/model_objectives_data.ipynb"

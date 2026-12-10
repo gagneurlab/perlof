@@ -20,7 +20,7 @@ Local only (in `.gitignore`, not tracked): `data/` and `paper_figures/output/` (
 
 `data/` (`paper_style.DATA_DIR`) holds every table the notebooks share: the panel tables directly in it, each
 cluster export with several files in a folder of its own (`perlof_benchmarks_<PERLOF>/`, `perlof_atlas_<PERLOF>/`,
-`model_objectives_leakyt/`), and downloaded data in `external/`.
+`model_objectives/`), and downloaded data in `external/`.
 
 ## Conventions
 

@@ -1,7 +1,8 @@
-# perlof_leakyt's model trained on AVI's objective and training strategy (AlphaGenome Atlas, Methods),
-# arm A: gnomAD v4.1 genome coding variants of all genes. See ../README.md.
+# PERLoF's model trained on AVI's objective and training strategy (AlphaGenome Atlas, Methods),
+# arm B: the same, restricted to the variants of PERLoF's 259 training genes (on AVI's training
+# chromosomes: 81 of them). See ../README.md.
 #
-# Features and architecture: base_config's annotations (its training table's) and model (perlof_leakyt:
+# Features and architecture: base_config's annotations (its training table's) and model (perlof:
 # leaky tanh, LOFTEE HC/LC among the inputs, of the GPN scores only GPN-Star M), with only the
 # overrides below. The training table comes from make_avi_labels.py and add_gene_arm.py (the leakyt_d
 # columns).
@@ -12,12 +13,12 @@ base_seed: 1000                                # global seed = base_seed + 100 *
 data:
   table: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/model_objective/avi/avi_training_leakyt.parquet
   label_column: label            # 1 rare (FAF95_GRPMAX < 0.001), 0 common
-  train_column: a_d{dataset}     # AVI's balanced resample k of the training chromosomes
+  train_column: leakyt_d{dataset}  # the resample k, balanced within PERLoF's training genes
   val_column: val_balanced       # the validation chromosomes, balanced once (seed 0)
 
 model:
   model_class: perlof_binary
-  # the monotone directions perlof_leakyt learned (identical in all 24 checkpoints of its
+  # the monotone directions PERLoF learned (identical in all 24 checkpoints of its
   # seed0..seed3), so only the objective differs
   score_signs:
     pangolin_score: 1.0
