@@ -19,8 +19,9 @@ Routing (`route`): every variant is scored by a model that has seen neither its 
 possible, its variant id. A variant of a training gene by the fold model that held out that gene;
 a variant of another gene whose id is a training variant by a fold model that held out that id;
 everything else by the `full` model, trained on all genes. The score is the mean over the seeds;
-column `model` says which model of each seed scored it. `full_only` scores every variant with the
-full models instead (scores of training variants are then fitted, not held out).
+column `model` says which model of each seed scored it. Routing is always on, so a released
+score is never fitted to its own training data: the bundle ships every model it needs (all folds and
+the full model of every seed).
 
 Coding variants only: PERLoF is trained on coding variants (missense, synonymous, pLoF) and reads
 every variant as one, so its scores of UTR, intronic or non-coding-transcript variants mean
@@ -383,7 +384,7 @@ def _phi(model, x_raw: np.ndarray) -> np.ndarray:
         return score_variants(model, torch.tensor(x, dtype=torch.float32, device=device)).cpu().numpy()
 
 
-def score(bundle, annotations, full_only=False, coding_only=False, chunk_size=CHUNK_SIZE) -> pl.DataFrame:
+def score(bundle, annotations, coding_only=False, chunk_size=CHUNK_SIZE) -> pl.DataFrame:
     """The PERLoF score of every row of `annotations` (a DataFrame, LazyFrame, or a parquet / csv /
     tsv path with `id`, `region` and the bundle's raw annotation columns; one row per (id, region)),
     in their order: id, region, score (the mean over the seeds), model (see `route`), and whether
@@ -416,8 +417,6 @@ def score(bundle, annotations, full_only=False, coding_only=False, chunk_size=CH
         chunk = lf.slice(start, chunk_size).select(*KEY, *cols).collect()
         keys = chunk.select(pl.col("id").cast(id_dtype), pl.col("region").cast(pl.String))
         routed = route(keys, bundle.rows)
-        if full_only:
-            routed = routed.with_columns(model=pl.lit(FULL))
         total = np.zeros(chunk.height, dtype=np.float32)
         model_col = routed["model"]
         for name in model_col.unique().sort():
@@ -447,8 +446,6 @@ def build_parser():
     p.add_argument("--annotations", required=True,
                    help="parquet / csv / tsv with id, region and the raw annotation columns of manifest.yaml")
     p.add_argument("--output", required=True, help="output parquet (or .csv / .tsv)")
-    p.add_argument("--full-only", action="store_true",
-                   help="score every variant with the full models, also training variants (no held-out routing)")
     p.add_argument("--coding-only", action="store_true",
                    help="drop the rows that are not coding (their scores mean nothing; by default kept, with a warning)")
     p.add_argument("--device", default=None, help="torch device (default: cuda if available, else cpu)")
@@ -458,7 +455,7 @@ def build_parser():
 def main(argv=None):
     logging.basicConfig(format="[%(asctime)s] %(levelname)s:%(name)s: %(message)s", stream=sys.stderr, level=logging.INFO)
     args = build_parser().parse_args(argv)
-    scores = score(load_bundle(args.model, device=args.device), args.annotations, full_only=args.full_only,
+    scores = score(load_bundle(args.model, device=args.device), args.annotations,
                    coding_only=args.coding_only)
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)

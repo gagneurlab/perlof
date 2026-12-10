@@ -1,60 +1,30 @@
-# General configuration – stable across runs.
-# Paths to reference data, tool resources, fill-null defaults, and column specs.
-# Run-specific settings (annotation_dir, gene_filters, n_samples) live in the
-# run config (annotation_config.yaml) passed via --configfile on the command line.
+# Defaults of the annotation workflow: tool settings, fill values, the columns of both tables,
+# and the inputs' paths under resources/ (relative to the run directory). We override the paths
+# with config/local.yaml; a run config (config/run_example.yaml) sets annotation_dir etc.
 
-# Score sources to merge: list the ones to run. This default runs all of them;
-# a `tools` list in the run config replaces it entirely (snakemake does not
-# merge lists), so it must name every tool you want. A tool that is not listed
-# has its step-2 rule skipped and its columns are absent from the output
-# (fill_nulls warns and skips them). VEP (step 0/1) always runs: every other
-# step builds on it.
-tools:
-  - alphamissense
-  - absplice2
-  - gpn_msa
-  - gpn_star
-  - alphagenome_avi
-  - alphagenome_splicing
-  - abexp
-  - protein_domains
-  - encode
-  - cpt1
-  - esmc
-  - plddt
-  - promoter_ai
-  - pai3
-  - loftee2
-  - nmdetective
-  - genebayes_shet
-  # - cadd  # off by default: joins ~40 columns of CADD's whole-genome table (~170 GB RAM for
-  #         genebass); no model uses them. cadd_raw / cadd_phred come from VEP, not from this.
-  - vesm
-  - vesm3b
-  - vesm3
-  - cactus241
-  - phastcons470
-  # benchmark comparators, not PERLoF inputs (README.md)
-  - revel
-  - popeve
-  - misfit
-  - rovher
+# Extra annotations for the comparator table, neither PERLoF inputs nor paper comparators (the
+# Snakefile's EXTRA_TOOLS): promoter_ai, pai3, encode, genebayes_shet, cadd, vesm, vesm3,
+# cactus241, phastcons470. cadd joins ~40 columns of CADD's whole-genome table (~170 GB RAM for
+# genebass); cadd_raw / cadd_phred come from VEP and are in the comparator table anyway.
+extra_tools: []
 
 vep:
   lines_per_chunk: 500000
-  vep_dir: ${PERLOF_DATA}/raw/vep/113
-  cadd_snv: ${PERLOF_DATA}/raw/cadd/v1.7/GRCh38/whole_genome_SNVs.tsv.gz
-  cadd_indel: ${PERLOF_DATA}/raw/cadd/v1.7/GRCh38/gnomad.genomes.r4.0.indel.tsv.gz
-  spliceai_snv: ${PERLOF_DATA}/project/absplice/AbSplice_analysis/data/resources/common/hg38/SpliceAI/spliceai_scores/spliceai_scores.raw.snv.hg38.vcf.gz
-  spliceai_indel: ${PERLOF_DATA}/project/absplice/AbSplice_analysis/data/resources/common/hg38/SpliceAI/spliceai_scores/spliceai_scores.raw.indel.hg38.vcf.gz
-  am_tsv: ${PERLOF_DATA}/databases/alphamissense/AlphaMissense_hg38.tsv.gz
-  loftee_data_dir: ${PERLOF_DATA}/raw/loftee/GRCh38
-  loftee_src_path: ${PERLOF_DATA}/raw/loftee/GRCh38_src
-  utr_annotator_file: ${PERLOF_DATA}/raw/utr_annotator/uORF_5UTR_GRCh38_PUBLIC.txt
-  conda_env: /opt/conda/envs/vep_v113
+  vep_dir: resources/vep/113
+  # VEP's CADD plugin gives cadd_raw / cadd_phred (comparators): CADD v1.7, ~87 GB, downloaded if
+  # set, e.g. resources/cadd/whole_genome_SNVs.tsv.gz and resources/cadd/gnomad.genomes.r4.0.indel.tsv.gz
+  cadd_snv: ""
+  cadd_indel: ""
+  # SpliceAI precomputed scores (Illumina, login): spliceai_delta_score, not used by the paper
+  spliceai_snv: ""
+  spliceai_indel: ""
+  loftee_data_dir: resources/loftee/GRCh38
+  loftee_src_path: resources/loftee/src
+  utr_annotator_file: resources/uORF_5UTR_GRCh38_PUBLIC.txt
+  conda_env: ""  # VEP 113 environment; empty: vep on PATH
 
 # tabix used by step2_alphagenome_avi
-tabix_bin: /opt/conda/envs/vep_v113/bin/tabix #/opt/conda/envs/vep-v115/bin/tabix #${PERLOF_DATA}/raw/cadd/v1.7/GRCh38/whole_genome_SNVs.parquet #
+tabix_bin:  # empty: tabix on PATH
 
 # GPN-Star models read by step2_gpn_star from <gpn_star_dir>/<model>/*.parquet
 gpn_star_models:
@@ -63,58 +33,211 @@ gpn_star_models:
   - gpn-star-hg38-m447-200m
 
 input_files:
-  fasta_path: ${PERLOF_DATA}/genomes/Gencode/Gencode_human/release_40/GRCh38.primary_assembly.genome.fa # needs to be dependent on  the genome build
-  gtf_path: ${PERLOF_DATA}/genomes/Gencode/Gencode_human/release_40/gencode.v40.annotation.gtf.gz
-  absp_dir: ${PERLOF_DATA}/project/absplice/AbSplice_2_0/data/results/snv_avsplice2_all_max_preds_NEW/hg38/model_27
-  scores_gpn_msa_file: ${PERLOF_DATA}/raw/gpn_msa/scores_gpn_msa_parquet/
-  am_tsv: ${PERLOF_DATA}/databases/alphamissense/AlphaMissense_hg38.tsv.gz
-  gpn_star_dir: ${PERLOF_DATA}/raw/gpn_msa  # from annotate_AGavi_GPNstar.ipynb
-  alphagenome_avi_file: ${PERLOF_DATA}/raw/alphagenome/alphagenome_variant_impact_score_snvs.tsv.gz  # tabix-indexed
-  alphagenome_splicing_file: ${PERLOF_DATA}/raw/alphagenome/restricted/combined_alphagenome_splicing_snvs.tsv.gz  # tabix-indexed
+  fasta_path: resources/GRCh38.primary_assembly.genome.fa # needs to be dependent on  the genome build
+  gtf_path: resources/gencode.v40.annotation.gtf.gz
+  absp_dir: resources/absplice2/model_27
+  scores_gpn_msa_file: resources/gpn_msa/
+  am_tsv: resources/AlphaMissense_hg38.tsv.gz
+  gpn_star_dir: resources/gpn_star  # from annotate_AGavi_GPNstar.ipynb
+  alphagenome_avi_file: resources/alphagenome_variant_impact_score_snvs.tsv.gz  # tabix-indexed
+  alphagenome_splicing_file: resources/combined_alphagenome_splicing_snvs.tsv.gz  # tabix-indexed
   # VESM (huggingface ntranoslab/vesm_scores): VESM_3B is MIT; VESM++ and VESM3 use ESM3-Open (non-commercial)
-  vesm_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/vesm/hg38_VESM++_scores.parquet.gzip
-  vesm3b_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/vesm/hg38_VESM_3B_scores.parquet.gzip
-  vesm3_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/vesm/hg38_VESM3_scores.parquet.gzip
+  vesm_file: resources/hg38_VESM++_scores.parquet.gzip
+  vesm3b_file: resources/hg38_VESM_3B_scores.parquet.gzip
+  vesm3_file: resources/hg38_VESM3_scores.parquet.gzip
   # UCSC hg38 bigWigs (free): Zoonomia Cactus 241-way phyloP, phastCons 470-way
-  cactus241_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/cactus241/cactus241way.phyloP.bw
-  phastcons470_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/phastcons470/hg38.phastCons470way.bw
-  promoter_ai_file: ${PERLOF_DATA}/raw/promoter_ai/promoterAI_tss500.parquet
-  abexp_dir: ${PERLOF_DATA}/public_webshare/public/abexp/hg38/chrom=
-  cadd_file:  ${PERLOF_DATA}/raw/cadd/v1.6/GRCh38/whole_genome_SNVs.parquet  #${PERLOF_DATA}/raw/cadd/v1.7/GRCh38/whole_genome_SNVs.parquet #
-  pai3_file: ${PERLOF_DATA}/databases/PrimateAI-3D/primate_ai_3d_scores.parquet
-  loftee2_file: ${PERLOF_DATA}/raw/loftee2/loftee2_scores.tsv
+  cactus241_file: resources/cactus241way.phyloP.bw
+  phastcons470_file: resources/hg38.phastCons470way.bw
+  promoter_ai_file: resources/promoterAI_tss500.parquet
+  abexp_dir: resources/abexp/hg38/chrom=
+  cadd_file: resources/cadd_whole_genome_SNVs.parquet  # extra tool `cadd` only
+  pai3_file: resources/primate_ai_3d_scores.parquet
+  loftee2_file: resources/loftee2_scores.tsv
   # NMDetective stop-gain predictions (hg38), output column -> BED from
   # https://github.com/Vejni/NMDetectiveAI/tree/main/manuscript/predictions
   nmdetective_files:
-    nmdetective_ai: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/nmdetective/NMDetectiveAI_stopgain_predictions.bed.gz
-    nmdetective_bplus: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/nmdetective/NMDetectiveBPlus_stopgain_predictions.bed.gz
+    nmdetective_ai: resources/NMDetectiveAI_stopgain_predictions.bed.gz
+    nmdetective_bplus: resources/NMDetectiveBPlus_stopgain_predictions.bed.gz
   # GeneBayes per-gene s_het estimates (Zeng et al. 2024), see README.md
-  genebayes_shet_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/genebayes/s_het_estimates.genebayes.tsv
+  genebayes_shet_file: resources/s_het_estimates.genebayes.tsv
   # benchmark comparators (step 2k), see README.md
-  revel_file: ${PERLOF_DATA}/project/ukbbgym/annotation_files/revel/revel_with_transcript_ids  # REVEL v1.3, per transcript
-  popeve_file: ${PERLOF_DATA}/raw/popEVE/grch38_popEVE_ukbb_20250715.vcf.gz  # popEVE v1.1
-  misfit_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/misfit/MisFit_V1.5_SNV.txt.gz  # MisFit v1.5
-  rovher_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/rovher/All_RovHer_Scores_final_80M.txt
-  # uniprot_idmap_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/HUMAN_9606_idmapping.dat.gz
+  revel_file: resources/revel_with_transcript_ids  # REVEL v1.3, per transcript
+  popeve_file: resources/grch38_popEVE_ukbb_20250715.vcf.gz  # popEVE v1.1
+  misfit_file: resources/MisFit_V1.5_SNV.txt.gz  # MisFit v1.5
+  rovher_file: resources/All_RovHer_Scores_final_80M.txt
+  # uniprot_idmap_file: unset: downloaded from UniProt into tmp/
   # Protein domain annotation files
-  ginfo_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/genes_info_biomart.parquet
-  mobi_db_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/mobidb_search_2025-11-27-human_proteins.tsv
-  ted_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/filtered_human_TED_entries.txt
-  lc_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/LowComplexity_Cascarina2021_SuppT3.tsv
+  ginfo_file: resources/genes_info_biomart.parquet
+  mobi_db_file: resources/mobidb_search_2025-11-27-human_proteins.tsv
+  ted_file: resources/filtered_human_TED_entries.txt
+  lc_file: resources/LowComplexity_Cascarina2021_SuppT3.tsv
   # CPT-1 annotation files
-  cpt1_dir: ${PERLOF_DATA}/project/ukbbgym/annotation_files/cpt1_song
-  uniprot_map_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/uniprot_df.csv
+  cpt1_dir: resources/cpt1
+  uniprot_map_file: resources/uniprot_df.csv
   # ESM-C LLRs per (canonical transcript, position, alt aa), built by
   # utils/esmc/precompute_esmc_scores.py + prepare_esmc_scores.py
-  esmc_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/esmc/esmc_600m_canonical.parquet
+  esmc_file: resources/esmc_600m_canonical.parquet
   # AlphaFold human proteome v6 (https://ftp.ebi.ac.uk/pub/databases/alphafold/latest/)
   # and the per-residue pLDDT table extracted from it by extract_alphafold_plddt
   # (if alphafold_plddt_file is unset, it is built from the tar into tmp/)
-  alphafold_tar: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/alphafold/UP000005640_9606_HUMAN_v6.tar
-  alphafold_plddt_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/alphafold/alphafold_v6_plddt_residues.parquet
+  alphafold_tar: resources/UP000005640_9606_HUMAN_v6.tar
+  # alphafold_plddt_file: unset: built from alphafold_tar into tmp/
   # ENCODE cCRE BED file – cCRE types in the BlockCount column (e.g. PLS, pELS, dELS, CA, ...)
-  encode_bed_file: ${PERLOF_DATA}/project/benchmark-lm/data/ENCFF420VPZ.bed
-  blosum62_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/blosum62.sij
+  encode_bed_file: resources/ENCFF420VPZ.bed
+  blosum62_file: resources/blosum62.sij
+
+# ── The columns of the two tables (step 5 keeps these, plus consequence_* in the PERLoF table) ──
+
+# PERLoF table: keys, VEP-derived metadata and every model input (configs/genebass_sumstats.yaml)
+perlof_columns:
+  - id
+  - chrom
+  - pos
+  - ref
+  - alt
+  - region
+  # VEP and step 1
+  - cds_position
+  - protein_position
+  - distance
+  - amino_acids
+  - gnomade_af
+  - gnomadg_af
+  - mac_cohort
+  - sc_cohort
+  - maf_cohort
+  - ac_cohort
+  - loftee_hc
+  - loftee_lc
+  - relative_cds_position
+  - next_in_frame_relative
+  - five_prime_utr_variant_consequence_uaug_gained
+  - five_prime_utr_variant_consequence_uaug_lost
+  - five_prime_utr_variant_consequence_uframeshift
+  - five_prime_utr_variant_consequence_ustop_gained
+  - five_prime_utr_variant_consequence_ustop_lost
+  - variant_length
+  - blosum62
+  - is_indel
+  - is_insertion
+  - is_deletion
+  - gene_length
+  - dist_to_tss
+  # PERLoF sources
+  - pangolin_score
+  - absplice2_max
+  - gpn-star-hg38-m447-200m
+  - abs_gpn-star-hg38-m447-200m
+  - nmdetective_ai
+  - nmdetective_bplus
+  - ted_domain
+  - low_complexity_domain
+  - cpt1_llr
+  - esmc_llr
+  - vesm3b
+  - plddt_ordered
+
+# comparator table (SNVs only): keys and the scores configs/benchmarks.yaml compares PERLoF with
+comparator_columns:
+  - id
+  - chrom
+  - pos
+  - ref
+  - alt
+  - region
+  # from VEP
+  - polyphen
+  - cadd_raw
+  - cadd_phred
+  - spliceai_delta_score
+  # comparator sources
+  - am_pathogenicity
+  - delta_score
+  - absplice_dna_max
+  - gpn_score
+  - gpn-star-hg38-v100-200m
+  - abs_gpn-star-hg38-v100-200m
+  - gpn-star-hg38-p243-200m
+  - abs_gpn-star-hg38-p243-200m
+  - alphagenome_avi
+  - alphagenome_splicing
+  - abexp_abs_max
+  - abexp_min
+  - loftee2_relaxed
+  - loftee2_strict
+  - loftee2_is_na
+  - revel_score
+  - popeve
+  - misfit_d
+  - misfit_s
+  - rovher
+
+# added to the comparator table when extra_tools is set (columns of tools not run are skipped)
+extra_columns:
+  - promoterai
+  - score_pai3d
+  - shet_post_mean
+  - shet_post_lower_95
+  - shet_post_upper_95
+  - shet_log10_post_mean
+  - shet_log10_post_lower_95
+  - shet_log10_post_upper_95
+  - vesm
+  - vesm3
+  - cactus241_phylop
+  - phastcons470
+  - encode_pls
+  - encode_pels
+  - encode_dels
+  - encode_ca
+  - encode_ca-ctcf
+  - encode_ca-tf
+  - encode_ca-h3k4me3
+  - encode_tf
+  - not_annotated_in_encode
+  # extra tool `cadd`
+  - aparent2
+  - cdspos
+  - cpg
+  - dst2splice
+  - esmscoreframeshift
+  - esmscoreinframe
+  - esmscoremissense
+  - gc
+  - gerpn
+  - gerps
+  - grantham
+  - remapoverlapcl
+  - remapoverlaptf
+  - roulette-ar
+  - roulette-mr
+  - zoopriphylop
+  - zoouce
+  - zooverphylop
+  - bstatistic
+  - cdnapos
+  - dbscsnv-ada_score
+  - dbscsnv-rf_score
+  - mamphcons
+  - mamphylop
+  - mindisttse
+  - mindisttss
+  - mirsvr-aln
+  - mirsvr-e
+  - mirsvr-score
+  - motifdist
+  - motifecount
+  - motifehipos
+  - motifescorechng
+  - priphcons
+  - priphylop
+  - relcdspos
+  - relprotpos
+  - relcdnapos
+  - toverlapmotifs
+  - targetscan
+  - verphcons
+  - verphylop
 
 # Default fill-null values for each annotation column.
 # Consequence columns (consequence_*) are always filled with 0 automatically.

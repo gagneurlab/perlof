@@ -2446,6 +2446,20 @@ def prepare_plddt(vep_processed_path, plddt_residues_path, idmap_path, output_pa
     logger.info(f"pLDDT written to {output_path}")
 
 
+# ── Step 1c: SNV rows (comparator table) ───────────────────────────────────
+
+
+def snv_rows(vep_processed_path, output_path):
+    """The rows of vep_processed whose variant is an SNV (one-base ref and alt): the comparator
+    table is built on these only, since every benchmark it enters is SNV-only."""
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    (
+        pl.scan_parquet(vep_processed_path)
+        .filter((pl.col("ref").str.len_chars() == 1) & (pl.col("alt").str.len_chars() == 1))
+        .sink_parquet(output_path)
+    )
+
+
 # ── Step 3: Merge all pre-CADD ─────────────────────────────────────────────
 
 
@@ -2928,7 +2942,7 @@ def finalize_annotations(nocadd_path, cadd_file, annotation_columns, output_path
 # ── Step 5: Fill nulls ──────────────────────────────────────────────────────
 
 
-def fill_nulls(input_path, annotation_specs, cols_to_keep, output_path):
+def fill_nulls(input_path, annotation_specs, cols_to_keep, output_path, keep_consequences=True):
     """
     Fill missing values, add per-column _is_na indicators, and select the
     final output schema.
@@ -2938,8 +2952,8 @@ def fill_nulls(input_path, annotation_specs, cols_to_keep, output_path):
         its non-null values (as annotate_AGavi_GPNstar.ipynb does for
         AlphaGenome AVI and GPN-Star, whose benign end is data-dependent).
     cols_to_keep: list of columns to keep in the output
-    Consequence columns (consequence_*) are always filled with 0; no _is_na
-    indicator is added for them.
+    Consequence columns (consequence_*) are kept (with keep_consequences) and filled
+    with 0; no _is_na indicator is added for them.
     """
     fill_value_mapping = {col: vals[0] for col, vals in annotation_specs.items()}
 
@@ -2949,7 +2963,7 @@ def fill_nulls(input_path, annotation_specs, cols_to_keep, output_path):
     logger.info("Filling consequence columns with 0")
     consequence_cols = [
         col for col in annos.collect_schema().names() if col.startswith("consequence_")
-    ]
+    ] if keep_consequences else []
     consequence_col_fills = {col: 0 for col in consequence_cols}
     fill_vals = {**fill_value_mapping, **consequence_col_fills}
 

@@ -1,0 +1,73 @@
+# Our paths (Gagneur lab cluster): pass after config/default.yaml's defaults,
+#   snakemake ... --configfile utils/annotation/config/local.yaml <run>.yaml
+# Every key here overrides the same key of config/default.yaml (resources/...).
+
+vep:
+  lines_per_chunk: 500000
+  vep_dir: ${PERLOF_DATA}/raw/vep/113
+  cadd_snv: ${PERLOF_DATA}/raw/cadd/v1.7/GRCh38/whole_genome_SNVs.tsv.gz
+  cadd_indel: ${PERLOF_DATA}/raw/cadd/v1.7/GRCh38/gnomad.genomes.r4.0.indel.tsv.gz
+  spliceai_snv: ${PERLOF_DATA}/project/absplice/AbSplice_analysis/data/resources/common/hg38/SpliceAI/spliceai_scores/spliceai_scores.raw.snv.hg38.vcf.gz
+  spliceai_indel: ${PERLOF_DATA}/project/absplice/AbSplice_analysis/data/resources/common/hg38/SpliceAI/spliceai_scores/spliceai_scores.raw.indel.hg38.vcf.gz
+  am_tsv: ${PERLOF_DATA}/databases/alphamissense/AlphaMissense_hg38.tsv.gz
+  loftee_data_dir: ${PERLOF_DATA}/raw/loftee/GRCh38
+  loftee_src_path: ${PERLOF_DATA}/raw/loftee/GRCh38_src
+  utr_annotator_file: ${PERLOF_DATA}/raw/utr_annotator/uORF_5UTR_GRCh38_PUBLIC.txt
+  conda_env: /opt/conda/envs/vep_v113
+
+# tabix used by step2_alphagenome_avi
+tabix_bin: /opt/conda/envs/vep_v113/bin/tabix #/opt/conda/envs/vep-v115/bin/tabix #${PERLOF_DATA}/raw/cadd/v1.7/GRCh38/whole_genome_SNVs.parquet #
+
+input_files:
+  fasta_path: ${PERLOF_DATA}/genomes/Gencode/Gencode_human/release_40/GRCh38.primary_assembly.genome.fa # needs to be dependent on  the genome build
+  gtf_path: ${PERLOF_DATA}/genomes/Gencode/Gencode_human/release_40/gencode.v40.annotation.gtf.gz
+  absp_dir: ${PERLOF_DATA}/project/absplice/AbSplice_2_0/data/results/snv_avsplice2_all_max_preds_NEW/hg38/model_27
+  scores_gpn_msa_file: ${PERLOF_DATA}/raw/gpn_msa/scores_gpn_msa_parquet/
+  am_tsv: ${PERLOF_DATA}/databases/alphamissense/AlphaMissense_hg38.tsv.gz
+  gpn_star_dir: ${PERLOF_DATA}/raw/gpn_msa  # from annotate_AGavi_GPNstar.ipynb
+  alphagenome_avi_file: ${PERLOF_DATA}/raw/alphagenome/alphagenome_variant_impact_score_snvs.tsv.gz  # tabix-indexed
+  alphagenome_splicing_file: ${PERLOF_DATA}/raw/alphagenome/restricted/combined_alphagenome_splicing_snvs.tsv.gz  # tabix-indexed
+  # VESM (huggingface ntranoslab/vesm_scores): VESM_3B is MIT; VESM++ and VESM3 use ESM3-Open (non-commercial)
+  vesm_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/vesm/hg38_VESM++_scores.parquet.gzip
+  vesm3b_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/vesm/hg38_VESM_3B_scores.parquet.gzip
+  vesm3_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/vesm/hg38_VESM3_scores.parquet.gzip
+  # UCSC hg38 bigWigs (free): Zoonomia Cactus 241-way phyloP, phastCons 470-way
+  cactus241_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/cactus241/cactus241way.phyloP.bw
+  phastcons470_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/phastcons470/hg38.phastCons470way.bw
+  promoter_ai_file: ${PERLOF_DATA}/raw/promoter_ai/promoterAI_tss500.parquet
+  abexp_dir: ${PERLOF_DATA}/public_webshare/public/abexp/hg38/chrom=
+  cadd_file:  ${PERLOF_DATA}/raw/cadd/v1.6/GRCh38/whole_genome_SNVs.parquet  #${PERLOF_DATA}/raw/cadd/v1.7/GRCh38/whole_genome_SNVs.parquet #
+  pai3_file: ${PERLOF_DATA}/databases/PrimateAI-3D/primate_ai_3d_scores.parquet
+  loftee2_file: ${PERLOF_DATA}/raw/loftee2/loftee2_scores.tsv
+  # NMDetective stop-gain predictions (hg38), output column -> BED from
+  # https://github.com/Vejni/NMDetectiveAI/tree/main/manuscript/predictions
+  nmdetective_files:
+    nmdetective_ai: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/nmdetective/NMDetectiveAI_stopgain_predictions.bed.gz
+    nmdetective_bplus: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/nmdetective/NMDetectiveBPlus_stopgain_predictions.bed.gz
+  # GeneBayes per-gene s_het estimates (Zeng et al. 2024), see README.md
+  genebayes_shet_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/genebayes/s_het_estimates.genebayes.tsv
+  # benchmark comparators (step 2k), see README.md
+  revel_file: ${PERLOF_DATA}/project/ukbbgym/annotation_files/revel/revel_with_transcript_ids  # REVEL v1.3, per transcript
+  popeve_file: ${PERLOF_DATA}/raw/popEVE/grch38_popEVE_ukbb_20250715.vcf.gz  # popEVE v1.1
+  misfit_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/misfit/MisFit_V1.5_SNV.txt.gz  # MisFit v1.5
+  rovher_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/rovher/All_RovHer_Scores_final_80M.txt
+  # uniprot_idmap_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/HUMAN_9606_idmapping.dat.gz
+  # Protein domain annotation files
+  ginfo_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/genes_info_biomart.parquet
+  mobi_db_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/mobidb_search_2025-11-27-human_proteins.tsv
+  ted_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/filtered_human_TED_entries.txt
+  lc_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/LowComplexity_Cascarina2021_SuppT3.tsv
+  # CPT-1 annotation files
+  cpt1_dir: ${PERLOF_DATA}/project/ukbbgym/annotation_files/cpt1_song
+  uniprot_map_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/uniprot_df.csv
+  # ESM-C LLRs per (canonical transcript, position, alt aa), built by
+  # utils/esmc/precompute_esmc_scores.py + prepare_esmc_scores.py
+  esmc_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/esmc/esmc_600m_canonical.parquet
+  # AlphaFold human proteome v6 (https://ftp.ebi.ac.uk/pub/databases/alphafold/latest/)
+  # and the per-residue pLDDT table extracted from it by extract_alphafold_plddt
+  # (if alphafold_plddt_file is unset, it is built from the tar into tmp/)
+  alphafold_tar: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/alphafold/UP000005640_9606_HUMAN_v6.tar
+  alphafold_plddt_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/alphafold/alphafold_v6_plddt_residues.parquet
+  # ENCODE cCRE BED file – cCRE types in the BlockCount column (e.g. PLS, pELS, dELS, CA, ...)
+  encode_bed_file: ${PERLOF_DATA}/project/benchmark-lm/data/ENCFF420VPZ.bed
+  blosum62_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/blosum62.sij

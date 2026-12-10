@@ -1,6 +1,6 @@
 """Median of the precomputed AlphaGenome AVI / splicing and GPN-Star scores.
 
-Used as fixed fill values in annotation_config_general.yaml (annotation_specs),
+Used as fixed fill values in config/default.yaml (annotation_specs),
 like the genome-wide median used for gpn_score. Prints a YAML block to paste.
 
 The files hold billions of rows, more than one polars frame can index

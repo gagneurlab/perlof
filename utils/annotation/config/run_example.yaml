@@ -1,11 +1,10 @@
-# Run-specific configuration.
-# Stable settings (reference file paths, annotation_specs, column lists) live in
-# annotation_config_general.yaml, which the Snakefile loads automatically.
-#
-# Usage:
+# Run-specific configuration (an example: copy it next to the run).
+# config/default.yaml (loaded by the Snakefile) holds tool settings, fill values and column lists;
+# config/local.yaml our paths. Usage:
   # snakemake --snakefile ~/deeprvat2_sumstats/utils/annotation/Snakefile \
   #           --workflow-profile ~/snakemake_profile/profiles/prod/ \
-  #           --configfile annotation_config.yaml
+  #           --configfile ~/deeprvat2_sumstats/utils/annotation/config/local.yaml run.yaml \
+  #           [perlof | comparators]
 
 # annotation_dir: ${PERLOF_DATA}/project/deeprvat_wgs/input_data/annotations/annotation_pipeline_test
 # annotation_dir: ${PERLOF_DATA}/project/ukbbgym/annotation_files/clinvar
@@ -19,170 +18,8 @@ gene_filters:
 
 n_samples: 490_541
 
-# Score sources to run. Replaces the default list (all tools) in
-# annotation_config_general.yaml; anything not listed is skipped.
-tools:
-  - alphamissense
-  - absplice2
-  - gpn_msa
-  - gpn_star
-  - alphagenome_avi
-  - alphagenome_splicing
-  - abexp
-  - protein_domains
-  - encode
-  - cpt1
-  - esmc
-  - plddt
-  # - promoter_ai
-  # - pai3
-  - loftee2
-  - nmdetective
-  - genebayes_shet
-  # - cadd
-  - vesm
-  - vesm3b
-  - vesm3
-  - cactus241
-  - phastcons470
-  - revel
-  - popeve
-  - misfit
-  - rovher
-
-
-annotation_columns:
-  - id
-  - chrom
-  - pos
-  - ref
-  - alt
-  - region
-  - cds_position
-  - protein_position
-  - distance
-  - amino_acids
-  - gnomade_af
-  - gnomadg_af
-  - mac_cohort
-  - sc_cohort
-  - maf_cohort
-  - ac_cohort
-  - polyphen
-  - cadd_phred
-  - cadd_raw
-  - am_pathogenicity
-  - loftee_hc
-  - loftee_lc
-  - loftee2_relaxed
-  - loftee2_strict
-  - loftee2_is_na
-  - nmdetective_ai
-  - nmdetective_bplus
-  - shet_post_mean
-  - shet_post_lower_95
-  - shet_post_upper_95
-  - shet_log10_post_mean
-  - shet_log10_post_lower_95
-  - shet_log10_post_upper_95
-  - relative_cds_position
-  - next_in_frame_relative
-  - spliceai_delta_score
-  - pangolin_score
-  - delta_score
-  - absplice_dna_max
-  - absplice2_max
-  - abexp_abs_max
-  - abexp_min
-  - five_prime_utr_variant_consequence_uaug_gained
-  - five_prime_utr_variant_consequence_uaug_lost
-  - five_prime_utr_variant_consequence_uframeshift
-  - five_prime_utr_variant_consequence_ustop_gained
-  - five_prime_utr_variant_consequence_ustop_lost
-  - variant_length
-  - gpn_score
-  - gpn-star-hg38-v100-200m
-  - abs_gpn-star-hg38-v100-200m
-  - gpn-star-hg38-p243-200m
-  - abs_gpn-star-hg38-p243-200m
-  - gpn-star-hg38-m447-200m
-  - abs_gpn-star-hg38-m447-200m
-  - alphagenome_avi
-  - alphagenome_splicing
-  - vesm
-  - vesm3b
-  - vesm3
-  - cactus241_phylop
-  - phastcons470
-  - revel_score
-  - popeve
-  - misfit_d
-  - misfit_s
-  - rovher
-  - promoterai
-  - score_pai3d
-  - blosum62
-  - is_indel
-  - is_insertion
-  - is_deletion
-  - mobi_full_disorder_priority
-  - mobi_curated_disorder_priority
-  - mobi_full_lip_priority
-  - ted_domain
-  - low_complexity_domain
-  - cpt1_llr
-  - esmc_llr
-  - plddt_ordered
-  - encode_pls
-  - encode_pels
-  - encode_dels
-  - encode_ca
-  - encode_ca-ctcf
-  - encode_ca-tf
-  - encode_ca-h3k4me3
-  - encode_tf
-  - not_annotated_in_encode
-  - gene_length
-  - dist_to_tss
-  - aparent2
-  - cdspos
-  - cpg
-  - dst2splice
-  - esmscoreframeshift
-  - esmscoreinframe
-  - esmscoremissense
-  - gc
-  - gerpn
-  - gerps
-  - grantham
-  - remapoverlapcl
-  - remapoverlaptf
-  - roulette-ar
-  - roulette-mr
-  - zoopriphylop
-  - zoouce
-  - zooverphylop
-  - bstatistic
-  - cdnapos
-  - dbscsnv-ada_score
-  - dbscsnv-rf_score
-  - mamphcons
-  - mamphylop
-  - mindisttse
-  - mindisttss
-  - mirsvr-aln
-  - mirsvr-e
-  - mirsvr-score
-  - motifdist
-  - motifecount
-  - motifehipos
-  - motifescorechng
-  - priphcons
-  - priphylop
-  - relcdspos
-  - relprotpos
-  - relcdnapos
-  - toverlapmotifs
-  - targetscan
-  - verphcons
-  - verphylop
+# Extra annotations for the comparator table (config/default.yaml): neither PERLoF inputs nor
+# paper comparators
+extra_tools: []
+  # - genebayes_shet
+  # - encode
