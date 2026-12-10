@@ -288,19 +288,18 @@ def test_apply_routes_every_variant_to_a_model_that_has_not_seen_it(experiments,
         np.testing.assert_allclose(got["score"], got["direct"], rtol=1e-6)
 
 
-def test_cmd_vep_scores_nulls_as_zero(experiments, tmp_path):
-    """A null annotation is scored as 0 (as `apply_models` does), not passed on as NaN."""
+@pytest.mark.parametrize("missing", [None, float("nan")], ids=["null", "nan"])
+def test_cmd_vep_refuses_missing_values(experiments, tmp_path, missing):
+    """A null or NaN annotation is an error, not scored: a missing score has the pipeline's fill
+    value and its _is_na flag."""
     model_dir = experiments.members[0] / "crossfit" / "full"
     path, _ = _new_variants(experiments.table, tmp_path)
+    col = ANNOTATIONS[0]
+    broken = tmp_path / "missing.parquet"
     df = pl.read_parquet(path)
-    col = "consequence_missense_variant"
-    with_nulls = tmp_path / "nulls.parquet"
-    df.with_columns(pl.when(pl.col(col) == 0).then(None).otherwise(pl.col(col)).alias(col)).write_parquet(with_nulls)
-    score = lambda p: cmd_vep(SimpleNamespace(annotation_file=str(p), model_dir=str(model_dir),  # noqa: E731
-                                              model_name="s", return_only=True))["s"].to_numpy()
-    got = score(with_nulls)
-    assert np.isfinite(got).all()
-    np.testing.assert_allclose(got, score(path), rtol=1e-6)
+    df.with_columns(pl.when(pl.int_range(pl.len()) == 0).then(missing).otherwise(pl.col(col)).cast(df.schema[col]).alias(col)).write_parquet(broken)
+    with pytest.raises(ValueError, match=f"nulls or NaNs.*{col}"):
+        cmd_vep(SimpleNamespace(annotation_file=str(broken), model_dir=str(model_dir), model_name="s", return_only=True))
 
 
 def test_apply_ensemble_is_the_members_mean(experiments, tmp_path):

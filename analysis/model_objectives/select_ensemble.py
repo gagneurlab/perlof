@@ -99,7 +99,7 @@ def load_members(exp_dir, ensemble_file=None, device=None) -> list:
 def ensemble_scores(models, annotation_file, name="score") -> pl.DataFrame:
     """id, region and the members' mean logit (`name`) for every row of `annotation_file`.
 
-    Absent `consequence_*` inputs and nulls are 0, as for PERLoF (`fill_annotations`); any
+    Absent `consequence_*` inputs are 0, as for PERLoF (`fill_annotations`); a null, NaN or
     other missing input is an error."""
     anno_cols = list(models[0].hparams.annotations)
     device = next(models[0].parameters()).device
