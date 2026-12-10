@@ -11,7 +11,6 @@
 #SBATCH --mem=96G
 #SBATCH --partition=highperformance
 #SBATCH --gres=gpu:1
-#SBATCH --exclude=<cluster>
 #SBATCH --time=12:00:00
 set -euo pipefail
 REPO=${1:?give the repo dir}

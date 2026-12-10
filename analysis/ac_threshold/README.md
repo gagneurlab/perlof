@@ -2,7 +2,7 @@
 
 PERLoF trains on the Genebass effects of variants with AC ≤ 1 (`data.max_allele_count`).
 Here the same model, features, objective and training are trained with AC ≤ 5, 10, 20 and 50
-(`perlof_ac<T>` in `${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/`); AC 1 is
+(`perlof_ac<T>` in `$PERLOF_DATA/experiments/`); AC 1 is
 PERLoF itself.
 
 ```bash

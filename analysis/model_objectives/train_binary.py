@@ -42,6 +42,7 @@ from pytorch_lightning.loggers import CSVLogger
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from binary_objective import PerlofBinaryModel  # noqa: E402  (registers "perlof_binary")
 
+from perlof.paths import load_yaml  # noqa: E402
 from perlof.sumstats_data import NA_SUFFIX, _nan_where_flagged, annotation_columns, smart_standardize  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
@@ -60,11 +61,11 @@ def load_config(path) -> dict:
     consequence columns); `drop_annotations` (optional) are removed from them (the CADD control
     without the genomic language models; the arm config must then drop the scores from
     `model.score_columns` and `model.score_signs` too)."""
-    cfg = yaml.safe_load(open(path))
+    cfg = load_yaml(path)
     base_path = Path(cfg.get("base_config", "configs/genebass_sumstats.yaml"))
     if not base_path.is_absolute():
         base_path = REPO / base_path
-    base = yaml.safe_load(open(base_path))
+    base = load_yaml(base_path)
     model = copy.deepcopy(base["model"])
     model.update(cfg.get("model", {}))
     # as scripts/sumstats_ensemble.sh: relative to the experiment dir, default its training_table.parquet

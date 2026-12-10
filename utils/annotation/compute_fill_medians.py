@@ -9,14 +9,20 @@ loaded. Instead values are rounded to --decimals and counted per value, one
 chunk at a time (a GPN-Star parquet file / an AVI chromosome), and the median is
 read off the summed counts. The result is exact at that resolution.
 
-    python compute_fill_medians.py
-    python compute_fill_medians.py --skip-avi --skip-splicing   # GPN-Star only
+The inputs are those of the annotation workflow's configs (input_files.gpn_star_dir,
+alphagenome_avi_file, alphagenome_splicing_file; tabix_bin): config/default.yaml, then each
+--config in turn, as `snakemake --configfile` merges them.
+
+    python compute_fill_medians.py --config config/local.yaml
+    python compute_fill_medians.py --config config/local.yaml --skip-avi --skip-splicing   # GPN-Star only
 """
 
 import argparse
 import glob
+import os
 import subprocess
 import time
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import polars as pl
@@ -24,23 +30,37 @@ import polars as pl
 # tabix-indexed chr-prefixed TSVs: output column -> (file, score column hint).
 # The score column is the first header column containing the hint, or else the
 # last column after #CHROM POS REF ALT (as _tabix_fetch_scores picks it).
-TABIX_SCORES = {
-    "alphagenome_avi": (
-        "${PERLOF_DATA}/raw/alphagenome/alphagenome_variant_impact_score_snvs.tsv.gz",
-        "raw_score",
-    ),
-    "alphagenome_splicing": (
-        "${PERLOF_DATA}/raw/alphagenome/restricted/combined_alphagenome_splicing_snvs.tsv.gz",
-        "splicing",
-    ),
-}
-GPN_STAR_DIR = "${PERLOF_DATA}/raw/gpn_msa"
+# (set from the configs in main)
+TABIX_SCORES = {"alphagenome_avi": (None, "raw_score"), "alphagenome_splicing": (None, "splicing")}
+GPN_STAR_DIR = None
 GPN_STAR_MODELS = [
     "gpn-star-hg38-v100-200m",
     "gpn-star-hg38-p243-200m",
     "gpn-star-hg38-m447-200m",
 ]
-TABIX = "/opt/conda/envs/vep_v113/bin/tabix"
+TABIX = "tabix"
+HERE = Path(__file__).resolve().parent
+
+
+def _merge(base, over):
+    """`over` merged into `base` key by key (nested dicts merge), as snakemake's --configfile."""
+    out = dict(base)
+    for k, v in over.items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def load_configs(paths):
+    """config/default.yaml merged with each of `paths`, ${PERLOF_DATA} put in."""
+    import yaml
+
+    config = {}
+    for path in [HERE / "config" / "default.yaml", *paths]:
+        config = _merge(config, yaml.safe_load(open(path)) or {})
+    root = os.environ.get("PERLOF_DATA") or str(HERE.parents[1] / "data")
+    expand = lambda v: (v.replace("${PERLOF_DATA}", root) if isinstance(v, str)  # noqa: E731
+                        else {k: expand(x) for k, x in v.items()} if isinstance(v, dict) else v)
+    return expand(config)
 
 
 def _sum_counts(parts):
@@ -153,7 +173,17 @@ def main():
     parser.add_argument("--skip-avi", action="store_true")
     parser.add_argument("--skip-splicing", action="store_true")
     parser.add_argument("--skip-gpn-star", action="store_true")
+    parser.add_argument("--config", nargs="*", default=[],
+                        help="annotation configs merged over config/default.yaml (e.g. config/local.yaml)")
     args = parser.parse_args()
+
+    global GPN_STAR_DIR, TABIX
+    config = load_configs(args.config)
+    files = config["input_files"]
+    GPN_STAR_DIR = files["gpn_star_dir"]
+    TABIX_SCORES["alphagenome_avi"] = (files["alphagenome_avi_file"], TABIX_SCORES["alphagenome_avi"][1])
+    TABIX_SCORES["alphagenome_splicing"] = (files["alphagenome_splicing_file"], TABIX_SCORES["alphagenome_splicing"][1])
+    TABIX = config.get("tabix_bin") or "tabix"
 
     medians = {}
     if not args.skip_gpn_star:

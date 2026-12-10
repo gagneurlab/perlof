@@ -16,8 +16,8 @@ Only the needed columns are streamed out of the gzipped tables (zcat | cut), so 
 stays at the size of these columns.
 
     python analysis/model_objectives/cadd/cadd_variants.py \
-        --cadd-dir ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/model_objective/cadd \
-        --out-dir ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/model_objective/cadd/annotation
+        --cadd-dir $PERLOF_DATA/model_objective/cadd \
+        --out-dir $PERLOF_DATA/model_objective/cadd/annotation
 """
 
 import argparse

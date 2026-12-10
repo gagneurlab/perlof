@@ -51,6 +51,7 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 from scoring import score_variants  # noqa: E402
 
+from perlof.paths import load_yaml  # noqa: E402
 from perlof.vep_benchmarks import CODING_COLUMNS, COORDS, variant_id  # noqa: E402
 
 DEFAULT_CONFIG = REPO / "configs" / "perlof_benchmarks.yaml"
@@ -117,8 +118,9 @@ FALLBACK_COLOR = "#9E9E9E"
 
 
 def load_config(path=DEFAULT_CONFIG):
-    """configs/perlof_benchmarks.yaml with its relative paths resolved against the repo."""
-    cfg = yaml.safe_load(open(path))
+    """configs/perlof_benchmarks.yaml with the data root put in (perlof.paths) and its relative
+    paths resolved against the repo."""
+    cfg = load_yaml(path)
     cfg["scores_config"] = REPO / cfg["scores_config"]
     return cfg
 

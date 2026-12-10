@@ -14,12 +14,11 @@ are scored are chosen by their consequence instead (`coding_snvs.py`).
 
 ## Reference versions
 
-- **GENCODE 47.** The VEP 113 cache (`${PERLOF_DATA}/raw/vep/113`) is built on GENCODE 47
-  (`homo_sapiens/113_GRCh38/info.txt`: `source_gencode GENCODE 47`). There is no v47 copy under
-  `${PERLOF_DATA}/genomes/Gencode/Gencode_human/`, so download it once (on the login node):
+- **GENCODE 47.** The VEP 113 cache is built on GENCODE 47
+  (`homo_sapiens/113_GRCh38/info.txt`: `source_gencode GENCODE 47`). Download it once:
 
   ```bash
-  DEST=${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/reference
+  DEST=$PERLOF_DATA/annotation/reference
   mkdir -p $DEST
   curl -fsSL --retry 5 -o $DEST/gencode.v47.annotation.gtf.gz \
       https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_47/gencode.v47.annotation.gtf.gz
@@ -78,7 +77,7 @@ sbatch utils/precompute_coding_SNVs/build_exonic_variants.sbatch   # from the re
 
 `test_chrom22.sbatch` builds chr22 only, as a test.
 
-The output goes to `${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/exonic_snvs_gencode47/`:
+The output goes to `$PERLOF_DATA/annotation/exonic_snvs_gencode47/`:
 
 | File | Content |
 |---|---|
@@ -98,14 +97,14 @@ are scored: those with a coding consequence on the annotated transcript or a LOF
 intronic-flank and non-coding-exon rows are annotated but not scored.
 
 ```bash
-A=${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/exonic_snvs_gencode47
+A=$PERLOF_DATA/annotation/exonic_snvs_gencode47
 python utils/precompute_coding_SNVs/coding_snvs.py \
     --annotations $A/vep_annotations_processed_cadd_fill_na.parquet \
     --output $A/coding_vep_annotations_processed_cadd_fill_na.parquet
 python utils/precompute_coding_SNVs/score_perlof.py \
-    --exp-dir ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_final \
+    --exp-dir $PERLOF_DATA/experiments/perlof_final \
     --input $A/coding_vep_annotations_processed_cadd_fill_na.parquet \
-    --output ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_final/coding_snvs_gencode47_scores.parquet
+    --output $PERLOF_DATA/experiments/perlof_final/coding_snvs_gencode47_scores.parquet
 ```
 
 `coding_snvs.py --scores SCORES.parquet` instead keeps the coding rows of a scores table of all
@@ -125,10 +124,10 @@ models read it (filled values and `_is_na` flags), plus `MANIFEST.json` and `md5
 
 ```bash
 python utils/precompute_coding_SNVs/build_release_table.py \
-    --exp-dir ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_final \
+    --exp-dir $PERLOF_DATA/experiments/perlof_final \
     --annotations $A/coding_vep_annotations_processed_cadd_fill_na.parquet \
-    --scores ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_final/coding_snvs_gencode47_scores.parquet \
-    --output ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/release/perlof_coding_snvs_perlof_leakyt_gencode47
+    --scores $PERLOF_DATA/experiments/perlof_final/coding_snvs_gencode47_scores.parquet \
+    --output $PERLOF_DATA/release/perlof_coding_snvs_perlof_leakyt_gencode47
 ```
 
 ### Open: check on the cluster

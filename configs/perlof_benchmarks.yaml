@@ -8,64 +8,37 @@ scores_config: configs/benchmarks.yaml
 # `sumstats_crossfit.py --apply` (analysis/_shared/scoring.py), into
 # <exp_dir>/benchmark_scores/<variant set>.parquet.
 perlof_models:
-  perlof: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_leakyt
-  perlof_af_free: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_af_free
-  p29_permask_balanced_hcz3_ens4: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p29_permask_balanced_hcz3_ens4
-  p16_rawema_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p16_rawema_ens8
-  p19_feat_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p19_feat_ens8
-  p25_rawema_feat_ens4: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p25_rawema_feat_ens4
-  p25_mfree_l10_feat_ens4: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p25_mfree_l10_feat_ens4
-  p27_mfree_l10_warm100_pooled1_oldpairs_ens4: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p27_mfree_l10_warm100_pooled1_oldpairs_ens4
-  p27_mfree_l10_warm100_pooled0_oldpairs_ens4: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p27_mfree_l10_warm100_pooled0_oldpairs_ens4
-  p27_rawema_warm100_pooled1_oldpairs_ens4: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p27_rawema_warm100_pooled1_oldpairs_ens4
-  p27_rawema_warm100_pooled0_oldpairs_ens4: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p27_rawema_warm100_pooled0_oldpairs_ens4
-  # rsgmnb_ckema_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_ckema_ens8
-  # rsgmnb_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_ens8
-  # rsgm_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgm_ens8
-  # ckema_anc_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/ckema_anc_ens8
-  # ckema_mse_anc_ens8: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/ckema_mse_anc_ens8
-  # deeprvat: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/with_nmd
-  # deeprvat_non_comm: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/with_nmd_non_commercial
-  # the original gated_mono_v2_cv run (AC <= 10), scores only (its checkpoints are lost);
-  # this was "gated_mono_ac1", i.e. the copies in gated_mono_v2/v3/v4_cv, not those models
-  # gated_mono_ref_orig: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/gated_mono_ref_orig
-  # the same model trained on AC <= 1 (the perlof data)
-  # perlof_v5_nopolyphen_cv: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_v5_nopolyphen_cv
-  # gated_mono_ref_ac1: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/gated_mono_ref_ac1_cv
-  # perlof search (analysis/model_search): range-scaled scores + skip + gated_mono's
-  # regularization, missing scores masked, esmc / plddt NA flags, no BLOSUM62; seed repeats rep0-2
-  # rsgmnb: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_r0
-  # rsgmnb: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_ckema_r0
-  # rsgmnb_rep1: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_r1
-  # rsgmnb_rep2: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/rsgmnb_r2
-  # perlof_v1 with one change each: the score transformation (perlof_v1: zscore + asinh)
-  # perlof_v3_learnt: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_v3_learnt_cv
-  # perlof_v3_iqr: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_v3_iqr_cv
-  # perlof_v3_zscore: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_v3_zscore_cv
-  # gated_mono: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_v1_cv
-  # gated_mono_v2: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_v2_cv
-  # gated_mono: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/gated_mono_cv
-  # deeprvat_mono_tower: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/mono_tower_cv
-  # deeprvat_ensemble: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/mono_tower_ens_cv
+  perlof: ${PERLOF_DATA}/experiments/perlof_leakyt
+  perlof_af_free: ${PERLOF_DATA}/experiments/perlof_af_free
+  p29_permask_balanced_hcz3_ens4: ${PERLOF_DATA}/experiments/perlof_search/p29_permask_balanced_hcz3_ens4
+  p16_rawema_ens8: ${PERLOF_DATA}/experiments/perlof_search/p16_rawema_ens8
+  p19_feat_ens8: ${PERLOF_DATA}/experiments/perlof_search/p19_feat_ens8
+  p25_rawema_feat_ens4: ${PERLOF_DATA}/experiments/perlof_search/p25_rawema_feat_ens4
+  p25_mfree_l10_feat_ens4: ${PERLOF_DATA}/experiments/perlof_search/p25_mfree_l10_feat_ens4
+  p27_mfree_l10_warm100_pooled1_oldpairs_ens4: ${PERLOF_DATA}/experiments/perlof_search/p27_mfree_l10_warm100_pooled1_oldpairs_ens4
+  p27_mfree_l10_warm100_pooled0_oldpairs_ens4: ${PERLOF_DATA}/experiments/perlof_search/p27_mfree_l10_warm100_pooled0_oldpairs_ens4
+  p27_rawema_warm100_pooled1_oldpairs_ens4: ${PERLOF_DATA}/experiments/perlof_search/p27_rawema_warm100_pooled1_oldpairs_ens4
+  p27_rawema_warm100_pooled0_oldpairs_ens4: ${PERLOF_DATA}/experiments/perlof_search/p27_rawema_warm100_pooled0_oldpairs_ens4
 
 paths:
   # ukbbgym master table (Genebass carrier mean phenotypes) with PERLoF's Genebass annotation
-  # (utils/benchmarks.ipynb, UKBBGym; ukbbgym's own: ${PERLOF_DATA}/project/ukbbgym/data/genebass_annotated.parquet)
-  genebass_master: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/ukbbgym_genebass_annotated.parquet
+  # (utils/benchmarks.ipynb, UKBBGym; ukbbgym's own: genebass_annotated.parquet of the Hugging Face
+  # dataset gagneurlab/ukbbgym)
+  genebass_master: ${PERLOF_DATA}/benchmark_data/ukbbgym_genebass_annotated.parquet
   # the imputed annotation PERLoF is trained on; only the master table's (id, region) are scored
-  genebass_anno: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/genebass/vep_annotations_processed_cadd_fill_na.parquet
-  proteingym: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/proteingym_snv_annotated.parquet
+  genebass_anno: ${PERLOF_DATA}/annotation/genebass/vep_annotations_processed_cadd_fill_na.parquet
+  proteingym: ${PERLOF_DATA}/benchmark_data/proteingym_snv_annotated.parquet
   # Genebass associations of traits unrelated to the gene (ukbbgym): only for the per-trait
   # noise of the variance-explained benchmark
-  genebass_unassociated: ${PERLOF_DATA}/project/ukbbgym/data/genebass_unassociated.parquet
-  clinvar: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/clinvar_annotated.parquet
+  genebass_unassociated: ${PERLOF_DATA}/external/ukbbgym/genebass_unassociated.parquet  # Hugging Face gagneurlab/ukbbgym
+  clinvar: ${PERLOF_DATA}/benchmark_data/clinvar_annotated.parquet
   # songlab Hugging Face sets (analysis/benchmarks/gpn_msa/download.py)
-  gpn_msa_data_dir: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/gpn_msa
+  gpn_msa_data_dir: ${PERLOF_DATA}/benchmark_data/gpn_msa
   # annotation of the union of the songlab sets (analysis/benchmarks/gpn_msa/prepare_variants.py)
-  gpn_star_anno: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/benchmark_vars_gpn_star/vep_annotations_processed_cadd_fill_na.parquet
+  gpn_star_anno: ${PERLOF_DATA}/annotation/benchmark_vars_gpn_star/vep_annotations_processed_cadd_fill_na.parquet
   # frequent COSMIC variants (positives of the COSMIC benchmarks); gnomAD common = the MAF > 5%
   # variants of songlab/gnomad_balanced (in gpn_msa_data_dir), annotated in gpn_star_anno
-  cosmic_anno: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/cosmic/vep_annotations_processed_cadd_fill_na.parquet
+  cosmic_anno: ${PERLOF_DATA}/annotation/cosmic/vep_annotations_processed_cadd_fill_na.parquet
 
 # Scores to compare (categories of configs/benchmarks.yaml): only those every benchmark
 # variant set has (SCORE_FILES in benchmarks.py), so all benchmarks compare the same

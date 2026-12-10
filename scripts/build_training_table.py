@@ -33,6 +33,7 @@ from polars.testing import assert_frame_equal
 import yaml
 
 from perlof.models.perlof import ANCHOR_COLUMNS
+from perlof.paths import expand
 from perlof.sumstats_data import RECIPE_KEY, table_recipe
 
 REPO = Path(__file__).resolve().parents[1]
@@ -237,7 +238,7 @@ def main():
     p.add_argument("--overwrite", action="store_true", help="replace an output built from another `data`")
     args = p.parse_args()
     with open(args.config) as f:
-        config = yaml.safe_load(f)
+        config = expand(yaml.safe_load(f))  # ${PERLOF_DATA} -> the data root
     recipe = config["data"]
     output = args.output or Path(config["training_table"])
     if not output.exists():

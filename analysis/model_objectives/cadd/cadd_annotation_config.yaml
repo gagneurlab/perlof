@@ -22,7 +22,7 @@
 #             --configfile $R/utils/annotation/config/local.yaml \
 #                          $R/analysis/model_objectives/cadd/cadd_annotation_config.yaml perlof
 
-annotation_dir: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/model_objective/cadd/annotation
+annotation_dir: ${PERLOF_DATA}/model_objective/cadd/annotation
 
 gene_filters: null
 

@@ -4,7 +4,7 @@
 #   sbatch utils/precompute_coding_SNVs/build_exonic_variants.sbatch   (from the repo root)
 #
 #SBATCH --job-name=exonic_snvs
-#SBATCH --output=${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/slurm_exonic_snvs_%j.out
+#SBATCH --output=slurm_exonic_snvs_%j.out
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=64G
@@ -12,13 +12,14 @@
 #SBATCH --time=04:00:00
 
 set -euo pipefail
+: "${PERLOF_DATA:?set PERLOF_DATA to the data root (README.md)}"
 
 REPO=${SLURM_SUBMIT_DIR:?}
 cd "$REPO/utils/precompute_coding_SNVs"
 PY=${PYTHON:-$REPO/.venv-portable/bin/python}
-GTF=${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/reference/gencode.v47.annotation.gtf.gz
-FASTA=${PERLOF_DATA}/genomes/Gencode/Gencode_human/release_40/GRCh38.primary_assembly.genome.fa
-OUT=${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/exonic_snvs_gencode47
-EXTRA_VARIANTS=${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/genebass_more_vars/variant_metadata.parquet
+GTF=$PERLOF_DATA/annotation/reference/gencode.v47.annotation.gtf.gz
+FASTA=$PERLOF_DATA/external/gencode/release_40/GRCh38.primary_assembly.genome.fa
+OUT=$PERLOF_DATA/annotation/exonic_snvs_gencode47
+EXTRA_VARIANTS=$PERLOF_DATA/annotation/genebass_more_vars/variant_metadata.parquet
 
 "$PY" build_exonic_variants.py --gtf "$GTF" --fasta "$FASTA" --out-dir "$OUT" --flank 100 --regions exon --transcripts all --extra-variants "$EXTRA_VARIANTS"

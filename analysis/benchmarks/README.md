@@ -6,11 +6,8 @@ variant is penalised, not dropped.
 
 | notebook | what |
 |---|---|
-| `perlof_benchmarks.ipynb` | all benchmark panels of the paper for PERLoF, in one notebook (cluster) |
-| `perlof_benchmarks_data.ipynb` → `perlof_benchmarks_figure.ipynb` | the same split in two: data on the cluster to `analysis/data/perlof_benchmarks_<model>/`, figures anywhere |
-| `ukbbgym/ukbbgym_correlations.ipynb` | Spearman ρ with the Genebass carrier mean phenotype per gene-trait pair |
-| `ukbbgym/ukbbgym_variance_explained.ipynb` | variance explained: detectable ceiling and captured variance |
-| `ukbbgym/ukbbgym_binary_traits.ipynb` | **Fig 2b**: UKBBGym on Genebass binary traits (Spearman ρ with the SAIGE per-variant effect), the forest panel as Fig 1e (cluster: reads `${PERLOF_DATA}/project`; caches to `analysis/data/ukbbgym_binary_<model>/`). Needs `coding_snvs_competitor_scores.parquet` from `utils/precompute_coding_SNVs/add_competitor_scores.py`, which is not in git |
+| `perlof_benchmarks_data.ipynb` → `perlof_benchmarks_figure.ipynb` | the same split in two: data to `analysis/data/perlof_benchmarks_<model>/`, figures from it |
+| `ukbbgym/ukbbgym_binary_traits.ipynb` | **Fig 2b**: UKBBGym on Genebass binary traits (Spearman ρ with the SAIGE per-variant effect), the forest panel as Fig 1e (reads the Genebass tables under `$PERLOF_DATA`; caches to `analysis/data/ukbbgym_binary_<model>/`). Needs `coding_snvs_competitor_scores.parquet` from `utils/precompute_coding_SNVs/add_competitor_scores.py`, which is not in git |
 | `extract_benchmark_variants.ipynb` | the benchmark variant sets, as input for the annotation pipeline |
 
 REVEL, popEVE, MisFit and RovHer, the comparators that are not PERLoF inputs, come from the annotation

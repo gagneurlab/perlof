@@ -9,18 +9,19 @@
 # annotations (make_avi_labels.py --annotations default) and cadd/annotation/ (cadd/cadd_variants.py +
 # utils/annotation).
 #SBATCH --job-name=objectives_tables
-#SBATCH --output=${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/model_objective/%x_%j.out
+#SBATCH --output=%x_%j.out
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=256G
 #SBATCH --partition=standard
 #SBATCH --time=08:00:00
 set -euo pipefail
+: "${PERLOF_DATA:?set PERLOF_DATA to the data root (README.md)}"
 REPO=${SLURM_SUBMIT_DIR:?}
 [[ -f $REPO/src/perlof/__init__.py ]] || { echo "submit from the repo root ($REPO is not)" >&2; exit 1; }
 D=$REPO/analysis/model_objectives
-O=${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/model_objective
-E=${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments
+O=$PERLOF_DATA/model_objective
+E=$PERLOF_DATA/experiments
 export PYTHONPATH=$REPO/src
 cd "$REPO"
 

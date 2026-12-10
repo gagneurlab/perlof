@@ -1,8 +1,8 @@
 files:
-  protein_gym: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/ukbbgym_hugging_face/proteingym_snv_annotated.parquet
-  clinvar: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/ukbbgym_hugging_face/clinvar_annotated.parquet
+  protein_gym: ${PERLOF_DATA}/benchmark_data/ukbbgym_hugging_face/proteingym_snv_annotated.parquet
+  clinvar: ${PERLOF_DATA}/benchmark_data/ukbbgym_hugging_face/clinvar_annotated.parquet
 
-benchmark_annotation_dir: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/benchmark_vars_v1
+benchmark_annotation_dir: ${PERLOF_DATA}/annotation/benchmark_vars_v1
 
 
 variant_scores:

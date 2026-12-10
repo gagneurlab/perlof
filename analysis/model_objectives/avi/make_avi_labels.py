@@ -34,6 +34,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
+from perlof.paths import DATA_ROOT
 from perlof.release import CODING_COLUMNS, is_coding
 from perlof.sumstats_data import annotation_columns
 
@@ -159,18 +160,19 @@ def main():
     p.add_argument("--faf-dir", required=True)
     p.add_argument(
         "--annotations",
-        default="${PERLOF_DATA}/project/deeprvat_rd/ranks_from_sumstats/gnomad_v4.1_exomes_concat_genomes/total/vep_annotations_processed_cadd_fill_na.parquet",
+        default=f"{DATA_ROOT}/external/gnomad_v4.1_annotation/vep_annotations_processed_cadd_fill_na.parquet",
+        help="gnomAD v4.1 exome + genome variants annotated by utils/annotation",
     )
     p.add_argument("--out", required=True, help="output parquet")
-    p.add_argument("--bed", default="${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/exonic_snvs_gencode47/cds_regions.bed")
-    p.add_argument("--fasta", default="${PERLOF_DATA}/genomes/Gencode/Gencode_human/release_40/GRCh38.primary_assembly.genome.fa")
+    p.add_argument("--bed", default=f"{DATA_ROOT}/annotation/exonic_snvs_gencode47/cds_regions.bed")
+    p.add_argument("--fasta", default=f"{DATA_ROOT}/external/gencode/release_40/GRCh38.primary_assembly.genome.fa")
     p.add_argument(
         "--perlof-genes",
-        default="${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p29_permask_balanced_hcz3_r0/crossfit/gene_folds.parquet",
+        default=f"{DATA_ROOT}/experiments/perlof_search/p29_permask_balanced_hcz3_r0/crossfit/gene_folds.parquet",
     )
     p.add_argument(
         "--feature-table",
-        default="${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_final/training_table.parquet",
+        default=f"{DATA_ROOT}/experiments/perlof_final/training_table.parquet",
         help="a PERLoF training table: its annotation columns are the features written (default: PERLoF p29's 58, a superset of PERLoF's 47)",
     )
     p.add_argument("--chroms", nargs="*", default=CHROMS)

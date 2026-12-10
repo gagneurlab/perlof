@@ -2,11 +2,11 @@
 
 PERLoF for finding the causal gene of rare-disease probands (Solve-RD).
 
-1. `solverd_gene_ranking_data.ipynb` (cluster): per proband, candidate genes ranked by
+1. `solverd_gene_ranking_data.ipynb`: per proband, candidate genes ranked by
    PERLoF × s_het and by the other scores; recall@k of the causal gene (k = 1–20) with
    bootstrap CIs, and by inheritance mode. Writes `fig_solverd_*` to
    `analysis/data/`.
-2. `solverd_gene_ranking_figure.ipynb` (anywhere): `fig_solverd` and its supplement, plus the
+2. `solverd_gene_ranking_figure.ipynb`: `fig_solverd` and its supplement, plus the
    source data (xlsx, csv), to `analysis/paper_figures/output/`. Panel a comes from
    `gene_constraint/`, so run that first.
 

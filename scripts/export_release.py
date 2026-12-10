@@ -14,8 +14,8 @@ import argparse
 import logging
 import sys
 
-import yaml
 
+from perlof.paths import load_yaml
 from perlof.release import export
 
 
@@ -30,8 +30,8 @@ def main():
     p.add_argument("--label", default="PERLoF p29_permask_balanced_hcz3", help="the model's name in the manifest")
     args = p.parse_args()
     logging.basicConfig(format="[%(asctime)s] %(levelname)s:%(name)s: %(message)s", stream=sys.stderr, level=logging.INFO)
-    members = args.members or yaml.safe_load(open(args.ensemble))["ensemble_of"]
-    table = args.training_table or yaml.safe_load(open(f"{members[0]}/config.yaml")).get("training_table")
+    members = args.members or load_yaml(args.ensemble)["ensemble_of"]
+    table = args.training_table or load_yaml(f"{members[0]}/config.yaml").get("training_table")
     if table is None:
         p.error(f"{members[0]}/config.yaml names no training_table: give --training-table")
     export(members, args.output, table, name=args.name, label=args.label)

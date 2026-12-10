@@ -54,6 +54,21 @@ sys.path.insert(0, str(Path(workflow.snakefile).parent))
 #   <run>.yaml         annotation_dir, gene_filters, n_samples, extra_tools (config/run_example.yaml)
 configfile: str(Path(workflow.snakefile).parent / "config" / "default.yaml")
 
+
+def _with_data_root(value, root=os.environ.get("PERLOF_DATA") or str(Path(workflow.snakefile).parents[2] / "data")):
+    """${PERLOF_DATA} in the config's strings -> the data root (PERLOF_DATA, else data/ in the
+    repository; as perlof.paths, which this workflow's environment may not have)."""
+    if isinstance(value, str):
+        return value.replace("${PERLOF_DATA}", root).replace("$PERLOF_DATA", root)
+    if isinstance(value, dict):
+        return {k: _with_data_root(v, root) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_with_data_root(v, root) for v in value]
+    return value
+
+
+config.update(_with_data_root(dict(config)))
+
 ANNOTATION_DIR = config.get("annotation_dir", os.getcwd())
 TMP_DIR        = f"{ANNOTATION_DIR}/tmp"
 IN             = config["input_files"]

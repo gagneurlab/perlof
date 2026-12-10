@@ -41,6 +41,18 @@ pip install -e ".[dev,docs]"
 pre-commit install
 ```
 
+## Data
+
+Everything that is not in the repository (training tables, annotations, experiments, benchmark tables,
+third-party inputs) lives below one directory, the data root: the environment variable `PERLOF_DATA`,
+else `data/` in the repository (`src/perlof/paths.py`). Configs write such paths as
+`${PERLOF_DATA}/...`, scripts use `$PERLOF_DATA`, notebooks `paper_style.DATA_ROOT`. Third-party
+inputs go to `$PERLOF_DATA/external/` (e.g. `gencode/`, `genebass/`, `genebayes/`, `cadd/`, `ukbbgym/`).
+
+```bash
+export PERLOF_DATA=/path/to/perlof_data
+```
+
 ## Use
 
 ```bash

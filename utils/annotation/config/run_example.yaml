@@ -6,15 +6,14 @@
   #           --configfile $REPO/utils/annotation/config/local.yaml run.yaml \
   #           [perlof | comparators]
 
-# annotation_dir: ${PERLOF_DATA}/project/deeprvat_wgs/input_data/annotations/annotation_pipeline_test
-# annotation_dir: ${PERLOF_DATA}/project/ukbbgym/annotation_files/clinvar
+# where the run writes (default: the current directory); it must hold variant_metadata.parquet
+# annotation_dir: ${PERLOF_DATA}/annotation/<run>
 skip_vep: False
 gene_filters:
   biotypes:
     - protein_coding
     # - lncRNA
-  # generated in deeprvat_wgs/bcf2parquet/2_create_input_batch_files.ipynb
-  # genes_to_keep_file: ${PERLOF_DATA}/project/deeprvat_wgs/input_data/bcf2parquet/consolidated_file_lists/batch_1_covered_regions.parquet
+  # genes_to_keep_file: a parquet of the genes to keep (column gene_id, gene or region)
 
 n_samples: 490_541
 

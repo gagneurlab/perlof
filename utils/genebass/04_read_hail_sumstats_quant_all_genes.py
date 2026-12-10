@@ -47,8 +47,7 @@ import time
 
 import polars as pl
 
-# Spark needs a Java: the system Java 11 (not installed on every node: <cluster>, <cluster> and <cluster> lack it, the
-# .sbatch excludes them), else $JAVA_HOME
+# Spark needs a Java 11: the system one, else $JAVA_HOME
 JAVA_HOMES = ["/usr/lib/jvm/java-11-openjdk", os.environ.get("JAVA_HOME", "")]
 java_home = next((j for j in JAVA_HOMES if j and os.path.exists(f"{j}/bin/java")), None)
 if java_home is None:
@@ -59,10 +58,13 @@ os.environ["PATH"] = f"{java_home}/bin:" + os.environ["PATH"]
 
 import hail as hl  # noqa: E402
 
-MT_PATH = '${PERLOF_DATA}/project/g2p_shared_data_not_protected/summary_stats/genebass/variant_results.mt'
-BT_PATH = '${PERLOF_DATA}/project/g2p_shared_data_not_protected/summary_stats/genebass/results.mt'
-BASE = '${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/genebass'
-GTF = '${PERLOF_DATA}/project/ukbbgym/gencode/gencode.v29.annotation.gtf.gz'  # the gene set of Genebass's VEP 95
+# the data root (perlof.paths; this script's Hail env may not have perlof)
+DATA_ROOT = os.environ.get('PERLOF_DATA') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'data')
+# the Genebass Hail tables (from the Genebass authors), under external/genebass
+MT_PATH = f'{DATA_ROOT}/external/genebass/variant_results.mt'
+BT_PATH = f'{DATA_ROOT}/external/genebass/results.mt'
+BASE = f'{DATA_ROOT}/genebass'
+GTF = f'{DATA_ROOT}/external/gencode/gencode.v29.annotation.gtf.gz'  # the gene set of Genebass's VEP 95
 
 TRAITS_NAME = 'genebass_quant_traits_20missingness.parquet'
 SHARD_NAME = 'shards_quant_all_genes'

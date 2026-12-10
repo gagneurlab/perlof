@@ -16,4 +16,3 @@ dependencies:
   - ca-certificates
   - openssl
   - parallel
-prefix: /opt/conda/envs/vep_v113

@@ -65,7 +65,9 @@ def main():
     p.add_argument("--config", default=str(REPO / "configs" / "perlof_benchmarks.yaml"))
     args = p.parse_args()
 
-    paths = yaml.safe_load(open(args.config))["paths"]
+    from perlof.paths import load_yaml
+
+    paths = load_yaml(args.config)["paths"]
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     models = load_members(args.exp_dir, args.ensemble_file, device)
     out_dir = Path(args.out_dir) / "benchmark_scores"

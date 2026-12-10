@@ -48,6 +48,7 @@ import torch
 import yaml
 
 from perlof.models import load_model, score_variants
+from perlof.paths import expand
 from perlof.release import fill_annotations, route
 from perlof.scoring import cmd_vep
 from perlof.sumstats_data import (
@@ -73,7 +74,7 @@ def load_config(config_path, max_epochs=None, min_epochs=None):
     config_path = Path(config_path).resolve()  # relative to the current directory
     logger.info("Config: %s", config_path)
     with open(config_path, "rb") as f:
-        config = yaml.safe_load(f)
+        config = expand(yaml.safe_load(f))  # ${PERLOF_DATA} -> the data root
     if "training" in config:
         trainer = config["training"]["pl_trainer"]
         if max_epochs is not None:

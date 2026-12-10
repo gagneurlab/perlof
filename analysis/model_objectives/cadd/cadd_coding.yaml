@@ -8,11 +8,11 @@
 # Optimisation as the AVI arms (CADD fits a linear model with L-BFGS, which has no counterpart
 # here), so that between the AVI and CADD arms only the objective differs.
 
-base_config: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_leakyt/config.yaml
+base_config: ${PERLOF_DATA}/experiments/perlof_leakyt/config.yaml
 base_seed: 1000                                # global seed = base_seed + 100 * dataset + seed
 
 data:
-  table: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/model_objective/cadd/cadd_training_leakyt.parquet
+  table: ${PERLOF_DATA}/model_objective/cadd/cadd_training_leakyt.parquet
   label_column: label            # 1 simulated (proxy-deleterious), 0 human-derived (proxy-neutral)
   train_column: train_coding     # CADD's coding variants outside the validation genes
   val_column: val_coding         # the coding variants of the validation genes (10% of the genes outside PERLoF's 246)

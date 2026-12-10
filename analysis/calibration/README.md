@@ -1,8 +1,8 @@
 # Calibration
 
 Is a variant's effect the PERLoF fraction of its gene's pLoF effect?
-β̂(variant) = PERLoF × β(pLoF of the gene). All three notebooks run on the cluster (they read
-`${PERLOF_DATA}/project`); figures go to `figures/`, paper panel tables to `analysis/data/`.
+β̂(variant) = PERLoF × β(pLoF of the gene). The data notebook reads the inputs under
+the data root (`$PERLOF_DATA`); figures go to `figures/`, paper panel tables to `analysis/data/`.
 
 | notebook | traits | paper figures |
 |---|---|---|

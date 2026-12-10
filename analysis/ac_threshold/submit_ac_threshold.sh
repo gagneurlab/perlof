@@ -14,8 +14,9 @@
 # and its per-unit tables to fig_ac_threshold_units_<benchmark>.parquet (the tests of ac_threshold_figure.ipynb).
 # DRY_RUN=1 prints the sbatch calls instead of submitting.
 set -euo pipefail
+: "${PERLOF_DATA:?set PERLOF_DATA to the data root (README.md)}"
 STEP=${1:?train, score or eval}
-EXPERIMENTS=${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments
+EXPERIMENTS=$PERLOF_DATA/experiments
 REFERENCE=$EXPERIMENTS/perlof_leakyt
 ACS=(5 10 20 50)
 EVAL_DIR=$EXPERIMENTS/ac_threshold_eval

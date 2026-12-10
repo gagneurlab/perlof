@@ -20,9 +20,9 @@ n_seeds: 4
 
 # How the training data is made, the recipe of scripts/build_training_table.py.
 data:
-  sumstats_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/genebass/genebass_variant_effects_more_genes_allburdens_burden_P6.7e-7.parquet
-  annotation_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/genebass_more_vars/vep_annotations_processed_cadd_fill_na.parquet
-  mask_pairs_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/genebass/genebass_gene_trait_pairs_pLoF_missense_P0.05_20missingness.parquet
+  sumstats_file: ${PERLOF_DATA}/genebass/genebass_variant_effects_more_genes_allburdens_burden_P6.7e-7.parquet
+  annotation_file: ${PERLOF_DATA}/annotation/genebass_more_vars/vep_annotations_processed_cadd_fill_na.parquet
+  mask_pairs_file: ${PERLOF_DATA}/genebass/genebass_gene_trait_pairs_pLoF_missense_P0.05_20missingness.parquet
   masks:
   - pLoF
   - missense|LC

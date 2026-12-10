@@ -94,7 +94,8 @@ def fetch_task(task):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--bed", default="${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/exonic_snvs_gencode47/cds_regions.bed")
+    data_root = os.environ.get("PERLOF_DATA") or str(Path(__file__).resolve().parents[3] / "data")
+    p.add_argument("--bed", default=f"{data_root}/annotation/exonic_snvs_gencode47/cds_regions.bed")
     p.add_argument("--out", required=True, help="output directory")
     p.add_argument("--chroms", nargs="*", default=CHROMS)
     p.add_argument("--chunk-bp", type=int, default=2_000_000, help="queried bp per task (before merging gaps)")

@@ -8,7 +8,6 @@
 #SBATCH --mem=80G
 #SBATCH --ntasks=1
 #SBATCH --array=0-23
-#SBATCH --exclude=<cluster>,<cluster>,<cluster>,<cluster>,<cluster>
 
 # One chromosome per array task (04_read_hail_sumstats_quant_all_genes.py --contigs); a finished chromosome is
 # skipped, so resubmitting the array resumes. Then, once, the gene symbol mapping:
@@ -19,8 +18,8 @@
 # The array tasks all read the same 877 GB MT: lower the concurrency (--array=0-23%8) if the file system is the
 # bottleneck. chr1 is the largest; spark.driver.memory is 64g.
 #
-# <cluster>, <cluster> and <cluster> have no Java 11 in /usr/lib/jvm (Spark fails at start): excluded above. To run on any
-# node, put a Java 11 on the shared file system and export JAVA_HOME before sbatch (the script falls back to it):
+# Spark needs a Java 11 on every node (/usr/lib/jvm/java-11-openjdk). Where there is none, put one on a shared file
+# system and export JAVA_HOME before sbatch (the script falls back to it):
 #     mamba create -p <shared dir>/jdk11 -c conda-forge openjdk=11 && export JAVA_HOME=<shared dir>/jdk11
 
 set -euo pipefail

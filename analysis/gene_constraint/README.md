@@ -6,9 +6,9 @@ design.
 
 Run order:
 
-1. `gene_constraint_bias.ipynb` (cluster): all possible coding SNVs, per gene the mean score
+1. `gene_constraint_bias.ipynb`: all possible coding SNVs, per gene the mean score
    per class against s_het; writes `analysis/data/constraint_gene_means.parquet`.
 2. `gene_constraint_data.ipynb`: from those gene means, the tables of the figure
    (`fig_constraint_genes`, `fig_constraint_rho`) in `analysis/data/`.
-3. `gene_constraint_figure.ipynb` (anywhere): `fig_constraint` (box by s_het decile, scatter),
+3. `gene_constraint_figure.ipynb`: `fig_constraint` (box by s_het decile, scatter),
    saved to `analysis/paper_figures/output/`. Its box panel is panel a of the Solve-RD figure.

@@ -37,9 +37,9 @@ Steps:
 Writes --out (parquet) and prints the counts per arm, split, label and consequence class.
 
     python analysis/model_objectives/cadd/make_cadd_labels.py \\
-        --labels ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/model_objective/cadd/annotation/cadd_labels.parquet \\
-        --annotations ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/model_objective/cadd/annotation/vep_annotations_processed_cadd_fill_na.parquet \\
-        --out ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/model_objective/cadd/cadd_training.parquet
+        --labels $PERLOF_DATA/model_objective/cadd/annotation/cadd_labels.parquet \\
+        --annotations $PERLOF_DATA/model_objective/cadd/annotation/vep_annotations_processed_cadd_fill_na.parquet \\
+        --out $PERLOF_DATA/model_objective/cadd/cadd_training.parquet
 """
 
 import argparse
@@ -49,6 +49,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
+from perlof.paths import DATA_ROOT
 from perlof.release import CODING_COLUMNS, is_coding
 from perlof.sumstats_data import annotation_columns
 
@@ -58,7 +59,7 @@ from avi.make_avi_labels import CLASSES, SEVERITY  # noqa: E402
 CHROMS = [f"chr{c}" for c in [*range(1, 23), "X", "Y"]]
 VAL_FRACTION = 0.1
 BLOCK = 1_000_000
-ANNOTATION_DIR = "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/model_objective/cadd/annotation"
+ANNOTATION_DIR = f"{DATA_ROOT}/model_objective/cadd/annotation"
 
 
 def extra_consequences(schema, features):
@@ -80,11 +81,11 @@ def main():
     p.add_argument("--out", required=True, help="output parquet")
     p.add_argument(
         "--perlof-genes",
-        default="${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p29_permask_balanced_hcz3_r0/crossfit/gene_folds.parquet",
+        default=f"{DATA_ROOT}/experiments/perlof_search/p29_permask_balanced_hcz3_r0/crossfit/gene_folds.parquet",
     )
     p.add_argument(
         "--feature-table",
-        default="${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_final/training_table.parquet",
+        default=f"{DATA_ROOT}/experiments/perlof_final/training_table.parquet",
         help="a PERLoF training table: its annotation columns are the features written (default: PERLoF p29's 58, a superset of PERLoF's 47)",
     )
     args = p.parse_args()

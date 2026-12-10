@@ -19,7 +19,7 @@ commands in `scripts/`, and the data-preparation pipelines in `utils/`.
 Local only (in `.gitignore`, not tracked): `data/` and `paper_figures/output/` (saved figures).
 
 `data/` (`paper_style.DATA_DIR`) holds every table the notebooks share: the panel tables directly in it, each
-cluster export with several files in a folder of its own (`perlof_benchmarks_<PERLOF>/`, `perlof_atlas_<PERLOF>/`,
+data-notebook export with several files in a folder of its own (`perlof_benchmarks_<PERLOF>/`, `perlof_atlas_<PERLOF>/`,
 `model_objectives/`), and downloaded data in `external/`.
 
 ## Conventions
@@ -30,7 +30,7 @@ cluster export with several files in a folder of its own (`perlof_benchmarks_<PE
   non-coding benchmarks.
 * Run every notebook from its own folder: paths are relative to it, and the notebooks put
   `_shared/` on `sys.path` themselves.
-* `*_data.ipynb` runs on the cluster (it reads `${PERLOF_DATA}/project`) and writes small tables to `data/`;
+* `*_data.ipynb` reads the inputs under the data root (`PERLOF_DATA`, `paper_style.DATA_ROOT`) and writes small tables to `data/`;
   `*_figure.ipynb` reads only those tables, so it runs anywhere. Run the data notebook first,
   or copy its export into `data/` (each figure notebook names the folder it reads).
 * Tables are parquet and never committed (`.gitignore`: they derive from UK Biobank data).

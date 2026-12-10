@@ -20,7 +20,7 @@ annotates; the variants coding only in other transcripts are annotated against i
 UTR).
 
 Use the GTF of the GENCODE release of the VEP cache (VEP 113 = GENCODE 47, see
-${PERLOF_DATA}/raw/vep/113/homo_sapiens/113_GRCh38/info.txt) so the regions match VEP's transcripts.
+<VEP cache>/homo_sapiens/113_GRCh38/info.txt) so the regions match VEP's transcripts.
 
 Outputs (in `--out-dir`):
   variant_metadata.parquet  chrom, pos (1-based), ref, alt, id = chrom:pos:ref:alt; sorted

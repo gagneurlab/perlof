@@ -1,9 +1,9 @@
 seed: 1000
 n_seeds: 4
 data:
-  sumstats_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/genebass/genebass_variant_effects_more_genes_allburdens_burden_P6.7e-7.parquet
-  annotation_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/genebass_more_vars/vep_annotations_processed_cadd_fill_na.parquet
-  mask_pairs_file: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/genebass/genebass_gene_trait_pairs_pLoF_missense_P0.05_20missingness.parquet
+  sumstats_file: ${PERLOF_DATA}/genebass/genebass_variant_effects_more_genes_allburdens_burden_P6.7e-7.parquet
+  annotation_file: ${PERLOF_DATA}/annotation/genebass_more_vars/vep_annotations_processed_cadd_fill_na.parquet
+  mask_pairs_file: ${PERLOF_DATA}/genebass/genebass_gene_trait_pairs_pLoF_missense_P0.05_20missingness.parquet
   masks:
   - pLoF
   - missense|LC
@@ -146,7 +146,7 @@ training:
 
 # Written by scripts/sumstats_ensemble.sh: the members, whose mean score is this experiment's.
 ensemble_of:
-- ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_leakyt/seed0
-- ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_leakyt/seed1
-- ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_leakyt/seed2
-- ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_leakyt/seed3
+- ${PERLOF_DATA}/experiments/perlof_leakyt/seed0
+- ${PERLOF_DATA}/experiments/perlof_leakyt/seed1
+- ${PERLOF_DATA}/experiments/perlof_leakyt/seed2
+- ${PERLOF_DATA}/experiments/perlof_leakyt/seed3

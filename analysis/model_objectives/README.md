@@ -23,15 +23,15 @@ figures: coding, ProteinGym missense (as Fig. 2c; `STRATA` in `eval_objectives.p
 | `build_tables.sbatch` | step 1: the AVI and CADD training tables (CPU job) |
 | `submit_arms.sh` | step 2: submits the training sweeps of the four arms (three GPU jobs) |
 | `score_and_eval.sbatch` | step 3: ensembles, benchmark scores, benchmarks (GPU job) |
-| `model_objectives_data.ipynb` | step 4, cluster: collects step 3's outputs into `analysis/data/model_objectives/` |
-| `model_objectives_figure.ipynb` | step 5, anywhere: the figure (Fig. 2d) from the export |
+| `model_objectives_data.ipynb` | step 4: collects step 3's outputs into `analysis/data/model_objectives/` |
+| `model_objectives_figure.ipynb` | step 5: the figure (Fig. 2d) from the export |
 | `avi/`, `cadd/` | per objective: the label builders (`make_*_labels.py`), the arm configs (`avi_*.yaml`, `cadd_*.yaml`), the sweep job (`train_*.sbatch`), and the one-off input builders |
 | `add_gene_arm.py` | adds the PERLoF-gene control arm to a training table |
 | `train_binary.py`, `binary_objective.py` | trains one model on a binary objective (`perlof_binary`: PERLoF's model, a log-odds score, binary cross-entropy) |
 | `select_ensemble.py`, `score_benchmarks.py`, `eval_objectives.py` | ensemble selection, scoring of the benchmark sets, benchmarks (per-unit values and means with CIs) |
 | `dev/` | planning notes (local only, `.gitignore`) |
 
-The data live in `${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/model_objective/` (`$O` below).
+The data live in `$PERLOF_DATA/model_objective/` (`$O` below).
 
 ## Run
 
@@ -42,7 +42,7 @@ checks that the previous one is done.
 sbatch analysis/model_objectives/build_tables.sbatch      # 1. tables (< 30 min, 256 GB)
 bash   analysis/model_objectives/submit_arms.sh         # 2. training: 3 GPU jobs (DRY_RUN=1 to print them)
 sbatch analysis/model_objectives/score_and_eval.sbatch    # 3. after the training jobs
-# 4. model_objectives_data.ipynb (cluster), 5. model_objectives_figure.ipynb (anywhere)
+# 4. model_objectives_data.ipynb, 5. model_objectives_figure.ipynb
 ```
 
 Job logs: `$O/objectives_{tables,eval}_<jobid>.out`, the sweeps' in `$O/{avi,cadd}/experiments/`. The
@@ -137,7 +137,7 @@ change when the coding arms' definition does. Trained with 4 seeds started 10 mi
 root; not part of the pipeline above):
 
 ```bash
-EXP=${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/model_objective/cadd/experiments
+EXP=$PERLOF_DATA/model_objective/cadd/experiments
 D=$PWD/analysis/model_objectives/cadd  # absolute: the job runs in $EXP
 PARALLEL=4 STAGGER=600 sbatch --chdir "$EXP" --output "$EXP/cadd_sweep_%j.out" \
     "$D/train_cadd.sbatch" "$D/cadd_all.yaml" "$EXP/cadd_all_leakyt"

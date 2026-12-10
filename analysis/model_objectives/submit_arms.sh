@@ -10,9 +10,10 @@
 # DRY_RUN=1 prints the sbatch calls instead of submitting.
 #   bash analysis/model_objectives/submit_arms.sh   (from anywhere; the jobs are submitted from the repo root)
 set -euo pipefail
+: "${PERLOF_DATA:?set PERLOF_DATA to the data root (README.md)}"
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cd "$DIR/../.."  # the repo root: train_*.sbatch read it from SLURM_SUBMIT_DIR
-OBJ=${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/model_objective
+OBJ=$PERLOF_DATA/model_objective
 AVI=$OBJ/avi/experiments
 CADD=$OBJ/cadd/experiments
 for t in "$OBJ/avi/avi_training_leakyt.parquet" "$OBJ/cadd/cadd_training_leakyt.parquet"; do

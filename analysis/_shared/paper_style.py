@@ -21,7 +21,10 @@ from plotnine.composition import Beside, Compose, Stack
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-DATA_DIR = HERE.parent / "data"  # all tables the notebooks share: panel tables, cluster exports (one folder each), downloads
+DATA_DIR = HERE.parent / "data"  # all tables the notebooks share: panel tables, data-notebook exports (one folder each), downloads
+# the data root (as perlof.paths, without importing perlof): PERLOF_DATA, else data/ in the repository; the inputs of
+# the data notebooks (annotations, experiments, Genebass tables, third-party files under external/)
+DATA_ROOT = Path(os.environ.get("PERLOF_DATA") or REPO / "data")
 OUTPUT_DIR = HERE.parent / "paper_figures" / "output"  # <name>.{pdf,png,svg}
 DEFAULT_OUTPUT_DIR = OUTPUT_DIR
 # PAPER_OUTPUT_DIR overrides it (paper_figures_for_models.py: one output folder per model)
@@ -43,7 +46,7 @@ FONT_FAMILY = next(family for family in FONT_FAMILIES if family in _installed_fo
 
 PERLOF = "perlof"
 PERLOF = os.environ.get("PERLOF_MODEL") or PERLOF
-# the model's experiment directory on the cluster: the released model was trained as perlof_leakyt
+# the model's experiment directory (under DATA_ROOT/experiments): the released model was trained as perlof_leakyt
 PERLOF_EXPERIMENT = {"perlof": "perlof_leakyt"}.get(PERLOF, PERLOF)
 
 print('using PERLoF model', PERLOF)

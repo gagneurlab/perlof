@@ -125,7 +125,7 @@ NMDetective-B+.
 ### Download
 
 ```bash
-DEST=${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/nmdetective
+DEST=$PERLOF_DATA/external/nmdetective
 URL=https://github.com/Vejni/NMDetectiveAI/raw/main/manuscript/predictions
 mkdir -p $DEST
 for model in NMDetectiveAI NMDetectiveBPlus; do
@@ -184,7 +184,7 @@ GeneBayes from gnomAD LoF counts plus gene features.
 ### Download
 
 ```bash
-DEST=${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/genebayes
+DEST=$PERLOF_DATA/external/genebayes
 mkdir -p $DEST
 curl -fsSL --retry 5 -o $DEST/s_het_estimates.genebayes.tsv \
     https://zenodo.org/api/records/10403680/files/s_het_estimates.genebayes.tsv/content
@@ -229,9 +229,9 @@ deleterious value and `<col>_is_na` = 1.
 | `rovher` | `rovher_file`: RovHer release (Pang et al. 2026, zenodo 21908110), tab-separated | variant | `rovher`, as 1 − FDR when the file's median is > 0.5 | `min` |
 
 Until 2026-12 these scores were added afterwards by patch scripts that rewrote the finished
-benchmark tables on `${PERLOF_DATA}/project` in place (`analysis/benchmarks/add_revel_popeve.py`,
-`add_misfit.py`, `rovher/extract_rovher.py` + `add_rovher.py`; in the git history). The tables
-on `${PERLOF_DATA}/project` are still those patched ones until the pipeline is rerun on them.
+benchmark tables in place (`analysis/benchmarks/add_revel_popeve.py`,
+`add_misfit.py`, `rovher/extract_rovher.py` + `add_rovher.py`; in the git history). Our tables
+are still those patched ones until the pipeline is rerun on them.
 
 
 ## Open: check on the cluster
@@ -251,8 +251,8 @@ runs (both targets, extra_tools, partitioned mode). Before relying on them:
       cache and plugins by a small `perlof` run with `vep.conda_env` set). Only the s_het,
       UTRannotator and NMDetective-B+ downloads were run (locally); the others only dry-run.
 - [ ] The cluster scripts that ran the old layout pass `config/local.yaml` and the run config with
-      `--configfile` (the Snakefile no longer reads `./annotation_config.yaml`), and the run
-      configs on `${PERLOF_DATA}/project` have no `tools` / `annotation_columns` any more.
+      `--configfile` (the Snakefile no longer reads `./annotation_config.yaml`), and our run
+      configs have no `tools` / `annotation_columns` any more.
 
 - [ ] The four `input_files` paths exist and the headers match: REVEL `chr, grch38_pos, ref, alt,
       REVEL, Ensembl_transcriptid`; popEVE VCF `INFO popEVE=`; MisFit `Chrom, Pos, Ref, Alt, GeneID,
@@ -260,7 +260,7 @@ runs (both targets, extra_tools, partitioned mode). Before relying on them:
       `step2_rovher` prints the columns it picked and the median).
 - [ ] Rerun the pipeline on one benchmark set (e.g. ClinVar) and compare `revel_score`, `popeve`,
       `misfit_d`, `misfit_s`, `rovher` and their `_is_na` counts per (id, region) with the patched
-      table on `${PERLOF_DATA}/project`. Expected differences:
+      table. Expected differences:
   - REVEL maps transcripts to genes with the pipeline's `gtf_path` (GENCODE 40); the patch
     script used GENCODE 47, so a few retired / new transcripts may fall back differently.
   - RovHer's fill is now the dataset's minimum (`min`); the patch script used the minimum over the
@@ -273,4 +273,4 @@ runs (both targets, extra_tools, partitioned mode). Before relying on them:
       Check how it is rebuilt now, so it does not lose these columns.
 - [ ] Rerun the pipeline on every benchmark set of `configs/perlof_benchmarks.yaml`, then rerun
       `perlof_benchmarks_data.ipynb`; afterwards the `*_before_revel_popeve`, `*_before_misfit` and
-      `*_before_rovher` copies on `${PERLOF_DATA}/project` can go.
+      `*_before_rovher` copies can go.

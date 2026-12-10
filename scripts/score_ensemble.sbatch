@@ -21,14 +21,14 @@
 #SBATCH --mem=128G
 #SBATCH --partition=highperformance
 #SBATCH --gres=gpu:1
-#SBATCH --exclude=<cluster>
 #SBATCH --time=24:00:00
 set -euo pipefail
+: "${PERLOF_DATA:?set PERLOF_DATA to the data root (README.md)}"
 EXP_DIR=${1:?give the experiment dir}
 NAME=${2:?give the model name}
 OUT_DIR=${3:?give the benchmark plot dir}
 REPO=$(pwd)
-CODING=${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/exonic_snvs_gencode47/coding_vep_annotations_processed_cadd_fill_na.parquet
+CODING=$PERLOF_DATA/annotation/exonic_snvs_gencode47/coding_vep_annotations_processed_cadd_fill_na.parquet
 RELEASED=p29_permask_balanced_hcz3_ens4
 export PYTHONPATH=$REPO/src${PYTHONPATH:+:$PYTHONPATH}
 export TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1
@@ -43,7 +43,7 @@ echo "$(hostname): $PYTHON, $EXP_DIR as $NAME"
 # 1. the ensemble's crossfit/
 mkdir -p "$EXP_DIR/crossfit"
 cp "$EXP_DIR/seed0/crossfit/training_variant_scores.parquet" "$EXP_DIR/crossfit/"
-ANNOTATION=$("$PYTHON" -c "import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))['data']['annotation_file'])" "$EXP_DIR/config.yaml")
+ANNOTATION=$("$PYTHON" -c "import sys; from perlof.paths import load_yaml; print(load_yaml(sys.argv[1])['data']['annotation_file'])" "$EXP_DIR/config.yaml")
 "$PYTHON" scripts/sumstats_crossfit.py --apply "$ANNOTATION" --exp-dir "$EXP_DIR" \
     --config "$EXP_DIR/config.yaml" --output "$EXP_DIR/crossfit/variant_scores.parquet"
 
@@ -54,7 +54,7 @@ if [[ -z "${SKIP_CODING:-}" ]]; then
 fi
 
 # 3. benchmarks, next to the released PERLoF (not re-scored)
-RELEASED_DIR=$("$PYTHON" -c "import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))['perlof_models'][sys.argv[2]])" \
+RELEASED_DIR=$("$PYTHON" -c "import sys; from perlof.paths import load_yaml; print(load_yaml(sys.argv[1])['perlof_models'][sys.argv[2]])" \
     configs/perlof_benchmarks.yaml "$RELEASED")
 "$PYTHON" analysis/_shared/benchmarks.py --out-dir "$OUT_DIR" \
     --models "$RELEASED=$RELEASED_DIR" "$NAME=$EXP_DIR" --rerun "$NAME"

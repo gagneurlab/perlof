@@ -9,12 +9,11 @@
 # the largest single GPN-Star parquet file is what has to fit.
 #SBATCH --mem=64G
 #SBATCH --ntasks=1
-#SBATCH --exclude=<cluster>,<cluster>
 
 set -euo pipefail
 
-# any env with polars >= 1.30, e.g. the deeprvat2 one
-PYTHON=${PYTHON:-/opt/conda/envs/deeprvat2/bin/python}
+# any env with polars >= 1.30 and pyyaml
+PYTHON=${PYTHON:-python}
 
 # submitted from the repo root
 SCRIPT_DIR=${SLURM_SUBMIT_DIR:?}/utils/annotation
