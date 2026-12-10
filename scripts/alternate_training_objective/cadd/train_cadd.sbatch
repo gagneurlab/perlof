@@ -8,7 +8,7 @@
 # minute; ~12 GB after) does not overlap; 0 keeps avi's random 0-20 s.
 # A finished run (EXP_DIR/d0_s{seed}/best_model.ckpt) is skipped, so resubmitting resumes.
 # Per-model logs: EXP_DIR/slurm_logs/. PYTHON: the interpreter (default: the portable venv).
-# submit_cadd.sh submits the three arms.
+# submit_arms.sh submits arm B (cadd_coding.yaml).
 #SBATCH --job-name=cadd_sweep
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=32

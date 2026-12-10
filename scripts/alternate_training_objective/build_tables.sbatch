@@ -1,6 +1,6 @@
 #!/bin/bash
-# Step 1 of the alternate-training-objective pipeline (README.md): the AVI and CADD training tables, with the
-# PERLoF gene arms. CPU, ~30 min, peak memory from the CADD table (31M annotation rows).
+# Step 1 of the alternate-training-objective pipeline (README.md): the AVI and CADD training tables.
+# CPU, ~30 min, peak memory from the CADD table (31M annotation rows).
 # Submit from the repo root, in the env with polars / torch / perlof (the job inherits it):
 #   sbatch scripts/alternate_training_objective/build_tables.sbatch
 # Writes, in $O (below): avi/avi_training.parquet and cadd/cadd_training.parquet. Then: submit_arms.sh.
@@ -25,13 +25,12 @@ cd "$REPO"
 
 # Runs trained on the current tables would be skipped by the sweeps (a finished run is not retrained)
 # and would no longer match the rebuilt tables: move them away first.
-for x in avi/experiments/avi_coding avi/experiments/avi_perlof_genes \
-         cadd/experiments/cadd_coding cadd/experiments/cadd_perlof_genes; do
+for x in avi/experiments/avi_coding cadd/experiments/cadd_coding; do
     [[ ! -e $O/$x ]] || { echo "$O/$x exists: these runs were trained on the current tables; move it away to rebuild" >&2; exit 1; }
 done
 
-# the tables: labels, one coding row per variant, splits, resamples (all genes and PERLoF's
-# training genes), the released PERLoF's features (its training table, --perlof-table)
+# the tables: labels, one coding row per variant, splits, resamples, the released PERLoF's features
+# (its training table, --perlof-table)
 python $D/avi/make_avi_labels.py --faf-dir $O/avi/gnomad_faf --out $O/avi/avi_training.parquet
 python $D/cadd/make_cadd_labels.py --out $O/cadd/cadd_training.parquet
 echo "tables done; next: bash scripts/alternate_training_objective/submit_arms.sh"

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""The primary benchmarks of PERLoF and the objective arms: per-unit values and their means.
 
-    python eval_objectives.py --out-dir OUT --models PERLOF=PERLOF_DIR avi_coding=SCORES_A avi_perlof_genes=SCORES_B
+    python eval_objectives.py --out-dir OUT --models PERLOF=PERLOF_DIR avi_coding=SCORES
 
 Every model is benchmarked by analysis/_shared/benchmarks.py, unchanged (configs/
 perlof_benchmarks.yaml), on the strata of the paper's figures (STRATA: those of
@@ -20,9 +20,9 @@ Each benchmark runs on two variant subsets:
 - unseen (--exclude-ids): AVI's test rule, the benchmark variants at genomic positions that no
   training or validation variant has. The positions are those of the rows of the --exclude-ids
   tables, with --seen-columns those where any matching boolean column is true:
-  - AVI arms: `--exclude-ids avi_training.parquet --seen-columns '^(a_d\d+|perlof_d\d+|val_balanced)$'`
-    (every resample of both arms and the validation set);
-  - CADD arms: `--exclude-ids cadd_labels.parquet` (all of CADD's training variants, which CADD v1.7
+  - AVI: `--exclude-ids avi_training.parquet --seen-columns '^(a_d\d+|val_balanced)$'`
+    (every resample and the validation set);
+  - CADD: `--exclude-ids cadd_labels.parquet` (all of CADD's training variants, which CADD v1.7
     saw too).
 
 Writes OUT/<subset>/<benchmark>.parquet (per unit and score), and OUT/summary.parquet / .tsv:

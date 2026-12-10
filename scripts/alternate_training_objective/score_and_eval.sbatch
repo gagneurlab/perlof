@@ -31,16 +31,14 @@ check() {  # <exp dir> <expected runs>
     [[ $n -eq $2 ]] || { echo "$1: $n of $2 runs finished" >&2; exit 1; }
 }
 check $O/avi/experiments/avi_coding 50
-check $O/avi/experiments/avi_perlof_genes 50
 check $O/cadd/experiments/cadd_coding 4
-check $O/cadd/experiments/cadd_perlof_genes 4
 
-for arm in avi_coding avi_perlof_genes; do       # AVI: the 6 best runs, one per resample
+for arm in avi_coding; do       # AVI: the 6 best runs, one per resample
     mkdir -p $OUT/$arm
     python $D/select_ensemble.py select --exp-dir $O/avi/experiments/$arm --ensemble-file $OUT/$arm/ensemble.yaml
     python $D/score_benchmarks.py --exp-dir $O/avi/experiments/$arm --ensemble-file $OUT/$arm/ensemble.yaml --out-dir $OUT/$arm
 done
-for arm in cadd_coding cadd_perlof_genes; do     # CADD: all 4 seeds
+for arm in cadd_coding; do     # CADD: all 4 seeds
     mkdir -p $OUT/$arm
     python $D/select_ensemble.py select --exp-dir $O/cadd/experiments/$arm --all-runs --ensemble-file $OUT/$arm/ensemble.yaml
     python $D/score_benchmarks.py --exp-dir $O/cadd/experiments/$arm --ensemble-file $OUT/$arm/ensemble.yaml --out-dir $OUT/$arm
@@ -48,9 +46,9 @@ done
 
 # subset `unseen`: without the benchmark variants at positions of any training or validation variant
 python $D/eval_objectives.py --out-dir $OUT/bench_avi \
-    --models perlof=$E/perlof avi_coding=$OUT/avi_coding avi_perlof_genes=$OUT/avi_perlof_genes \
-    --exclude-ids $O/avi/avi_training.parquet --seen-columns '^(a_d\d+|perlof_d\d+|val_balanced)$'
+    --models perlof=$E/perlof avi_coding=$OUT/avi_coding \
+    --exclude-ids $O/avi/avi_training.parquet --seen-columns '^(a_d\d+|val_balanced)$'
 python $D/eval_objectives.py --out-dir $OUT/bench_cadd \
-    --models perlof=$E/perlof cadd_coding=$OUT/cadd_coding cadd_perlof_genes=$OUT/cadd_perlof_genes \
+    --models perlof=$E/perlof cadd_coding=$OUT/cadd_coding \
     --exclude-ids $O/cadd/annotation/cadd_labels.parquet
 echo "done; next: analysis/alternate_training_objective/alternate_training_objective_data.ipynb"

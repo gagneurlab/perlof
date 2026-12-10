@@ -4,9 +4,9 @@
 # Features and architecture: base_config's annotations (its training table's) and model (perlof:
 # leaky tanh, LOFTEE HC/LC among the inputs, of the GPN scores only GPN-Star M), plus cadd_all.yaml's 12
 # non-coding consequence columns, with only the overrides below. The training table comes from
-# make_cadd_labels.py (the same table as the coding arms').
+# make_cadd_labels.py (the same table as the coding arm).
 # Optimisation as the AVI arms, and with 28M training variants one epoch is 600 random
-# batches (pl_trainer.limit_train_batches; each epoch a new random order), about an epoch of AVI's arm A.
+# batches (pl_trainer.limit_train_batches; each epoch a new random order), about an epoch of the AVI model.
 
 base_config: ${PERLOF_DATA}/experiments/perlof/config.yaml
 base_seed: 1000                                # global seed = base_seed + 100 * dataset + seed
@@ -15,11 +15,11 @@ data:
   table: ${PERLOF_DATA}/alternate_training_objective/cadd/cadd_training.parquet
   label_column: label            # 1 simulated (proxy-deleterious), 0 human-derived (proxy-neutral)
   train_column: train_all        # every CADD training variant outside the validation genes / blocks
-  val_column: val_all            # the variants of the validation genes (10% of the genes outside PERLoF's training genes)
+  val_column: val_all            # the variants of the validation genes (10% of the genes)
                                  # and, without a gene, of 10% of the 1-Mb blocks
 
-# the VEP consequences that are not among PERLoF's features, for the non-coding variants (arms B and C
-# keep exactly PERLoF's features); consequence columns, so they enter the context tower and the gate
+# the VEP consequences that are not among PERLoF's features, for the non-coding variants (arm B
+# keeps exactly PERLoF's features); consequence columns, so they enter the context tower and the gate
 # like PERLoF's
 extra_annotations:
   - consequence_3_prime_utr_variant

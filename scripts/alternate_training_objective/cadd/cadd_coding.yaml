@@ -14,7 +14,7 @@ data:
   table: ${PERLOF_DATA}/alternate_training_objective/cadd/cadd_training.parquet
   label_column: label            # 1 simulated (proxy-deleterious), 0 human-derived (proxy-neutral)
   train_column: train_coding     # CADD's coding variants outside the validation genes
-  val_column: val_coding         # the coding variants of the validation genes (10% of the genes outside PERLoF's training genes)
+  val_column: val_coding         # the coding variants of the validation genes (10% of the genes)
 
 model:
   model_class: perlof_binary

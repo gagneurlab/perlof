@@ -1,10 +1,9 @@
 #!/bin/bash
 # Submits the AVI and CADD objective arms with PERLoF's features and architecture
-# (avi/avi_*.yaml, cadd/cadd_*.yaml), coding variants only, as three GPU jobs on the highperformance queue, several
-# models per GPU:
-# - AVI arm A (all genes): 10 resamples x 5 seeds, 16 models at a time on one GPU;
-# - AVI arm B (PERLoF's training genes): 10 resamples x 5 seeds, 16 at a time on one GPU;
-# - CADD arms B (all genes) and C (PERLoF's training genes): 4 seeds each, all 8 at once.
+# (avi/avi_coding.yaml, cadd/cadd_coding.yaml), coding variants only, as two GPU jobs on the highperformance
+# queue, several models per GPU:
+# - AVI: 10 resamples x 5 seeds, 16 models at a time on one GPU;
+# - CADD (arm B, coding variants): 4 seeds, all at once.
 # The training tables must exist (build_tables.sbatch, see the README).
 # Finished runs are skipped, so running this again resumes. Job logs: <EXP>/<job>_<jobid>.out.
 # DRY_RUN=1 prints the sbatch calls instead of submitting.
@@ -25,9 +24,5 @@ SBATCH=sbatch
 PARALLEL=16 $SBATCH --chdir "$AVI" --output "$AVI/avi_sweep_%j.out" "$DIR/avi/train_avi.sbatch" \
     "$DIR/avi/avi_coding.yaml" "$AVI/avi_coding"
 
-PARALLEL=16 $SBATCH --chdir "$AVI" --output "$AVI/avi_sweep_%j.out" "$DIR/avi/train_avi.sbatch" \
-    "$DIR/avi/avi_perlof_genes.yaml" "$AVI/avi_perlof_genes"
-
-PARALLEL=8 $SBATCH --chdir "$CADD" --output "$CADD/cadd_sweep_%j.out" "$DIR/cadd/train_cadd.sbatch" \
-    "$DIR/cadd/cadd_coding.yaml" "$CADD/cadd_coding" \
-    "$DIR/cadd/cadd_perlof_genes.yaml" "$CADD/cadd_perlof_genes"
+PARALLEL=4 $SBATCH --chdir "$CADD" --output "$CADD/cadd_sweep_%j.out" "$DIR/cadd/train_cadd.sbatch" \
+    "$DIR/cadd/cadd_coding.yaml" "$CADD/cadd_coding"
