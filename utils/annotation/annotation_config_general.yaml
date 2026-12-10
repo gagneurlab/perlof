@@ -194,7 +194,7 @@ annotation_specs:
     - 0 #checked
   aparent2:
     - 0 #checked
-  cdspos: #Do not use in DeepRVAT!
+  cdspos: #Do not use as a model input!
     - 0 #checked
   cpg:
     - 0 #checked
@@ -236,7 +236,7 @@ annotation_specs:
     - 0.133 #median across cadd precomputed, missing for almost no variant
   bstatistic:
     - 850 #median across cadd precomputed, missing for almost no variant
-  cdnapos: #Do not use in DeepRVAT!
+  cdnapos: #Do not use as a model input!
     - 0
   dbscsnv-ada_score:
     - 0 #checked

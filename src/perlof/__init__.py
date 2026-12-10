@@ -1,1 +1,1 @@
-"""DeepRVAT2 trained from single-variant summary statistics."""
+"""PERLoF: a variant score trained from single-variant summary statistics."""

@@ -12,7 +12,7 @@
 #   e.g. sbatch scripts/score_ensemble.sbatch .../experiments/perlof_af_free perlof_af_free \
 #            analysis/benchmarks/figures/perlof_af_free
 #
-# NAME labels the model (configs/benchmarks.yaml, `deeprvat`). Run from the repo root.
+# NAME labels the model (configs/benchmarks.yaml, `perlof`). Run from the repo root.
 # SKIP_CODING=1 leaves out step 2 (~100M rows). PYTHON as in sumstats_crossfit_packed.sbatch.
 #SBATCH --job-name=score_ensemble
 #SBATCH --output=score_ensemble_%j.out
@@ -54,8 +54,8 @@ if [[ -z "${SKIP_CODING:-}" ]]; then
 fi
 
 # 3. benchmarks, next to the released PERLoF (not re-scored)
-RELEASED_DIR=$("$PYTHON" -c "import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))['deeprvat_models'][sys.argv[2]])" \
-    configs/deeprvat_benchmarks.yaml "$RELEASED")
+RELEASED_DIR=$("$PYTHON" -c "import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))['perlof_models'][sys.argv[2]])" \
+    configs/perlof_benchmarks.yaml "$RELEASED")
 "$PYTHON" analysis/_shared/benchmarks.py --out-dir "$OUT_DIR" \
     --models "$RELEASED=$RELEASED_DIR" "$NAME=$EXP_DIR" --rerun "$NAME"
 echo "done: $EXP_DIR, plots in $OUT_DIR"

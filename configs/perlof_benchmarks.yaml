@@ -1,13 +1,13 @@
-# DeepRVAT benchmark suite: analysis/_shared/benchmarks.py and deeprvat_benchmarks.ipynb.
+# PERLoF benchmark suite: analysis/_shared/benchmarks.py and analysis/benchmarks/perlof_benchmarks_data.ipynb.
 # Labels, colors and directions of all scores: configs/benchmarks.yaml (scores_config).
 
 scores_config: configs/benchmarks.yaml
 
-# DeepRVAT versions to benchmark: score name (labels/colors from scores_config, if listed
+# PERLoF versions to benchmark: score name (labels/colors from scores_config, if listed
 # there) -> crossfit experiment. Each is scored on every benchmark variant set with
 # `sumstats_crossfit.py --apply` (analysis/_shared/scoring.py), into
 # <exp_dir>/benchmark_scores/<variant set>.parquet.
-deeprvat_models:
+perlof_models:
   perlof_leakyt: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_leakyt
   perlof_af_free: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_af_free
   p29_permask_balanced_hcz3_ens4: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/perlof_search/p29_permask_balanced_hcz3_ens4
@@ -49,10 +49,10 @@ deeprvat_models:
   # deeprvat_ensemble: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/experiments/mono_tower_ens_cv
 
 paths:
-  # ukbbgym master table (Genebass carrier mean phenotypes) with the DeepRVAT2 Genebass annotation
+  # ukbbgym master table (Genebass carrier mean phenotypes) with PERLoF's Genebass annotation
   # (utils/benchmarks.ipynb, UKBBGym; ukbbgym's own: ${PERLOF_DATA}/project/ukbbgym/data/genebass_annotated.parquet)
   genebass_master: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/ukbbgym_genebass_annotated.parquet
-  # the imputed annotation DeepRVAT is trained on; only the master table's (id, region) are scored
+  # the imputed annotation PERLoF is trained on; only the master table's (id, region) are scored
   genebass_anno: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/genebass/vep_annotations_processed_cadd_fill_na.parquet
   proteingym: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/benchmark_data/proteingym_snv_annotated.parquet
   # Genebass associations of traits unrelated to the gene (ukbbgym): only for the per-trait
@@ -70,7 +70,7 @@ paths:
 # Scores to compare (categories of configs/benchmarks.yaml): only those every benchmark
 # variant set has (SCORE_FILES in benchmarks.py), so all benchmarks compare the same
 # scores. A section's own selected_categories narrows this for that benchmark.
-selected_categories: [deeprvat, plof, missense, heritability, genetic_diversity, conservation, splicing, expression]
+selected_categories: [perlof, plof, missense, heritability, genetic_diversity, conservation, splicing, expression]
 
 # Every benchmark is on coding variants only (benchmarks.py: CODING), the variants PERLoF is
 # trained on and scores meaningfully.
@@ -81,7 +81,7 @@ min_units: 5        # a (benchmark, stratum) with fewer units (genes, gene-trait
 ukbbgym:
   # the shared scores without the pLoF ones (LOFTEE): binary pLoF flags rank variant classes,
   # not variants within a class; ukbbgym_plddt has its own (no splicing)
-  selected_categories: [deeprvat, missense, heritability, genetic_diversity, conservation, splicing, expression]
+  selected_categories: [perlof, missense, heritability, genetic_diversity, conservation, splicing, expression]
   mac: 20
   only_snps: true
   min_variants: 99    # gene-trait pairs need more variants than this: at least 100 coding variants
@@ -90,7 +90,7 @@ ukbbgym:
 
 proteingym:
   # narrows the shared scores to those that rate missense variants (ProteinGym is missense only)
-  selected_categories: [deeprvat, missense, heritability, genetic_diversity, conservation, expression]
+  selected_categories: [perlof, missense, heritability, genetic_diversity, conservation, expression]
   min_variants: 100   # (gene, assay) units need more variants than this
   # a score constant within a unit counts as rho = 0 (penalized) instead of dropping the unit
   constant_score_as_zero: true
@@ -112,7 +112,7 @@ cosmic:
 # Uses ukbbgym's mac and only_snps, and the shared scores.
 ukbbgym_plddt:
   # no splicing scores: mostly constant on missense variants, so they leave out ~80 of the gene-trait pairs
-  selected_categories: [deeprvat, missense, heritability, genetic_diversity, conservation, expression]
+  selected_categories: [perlof, missense, heritability, genetic_diversity, conservation, expression]
   constant_score_as_zero: true  # a score constant on one side of a pair (its NA fill value) gets rho 0 there, as in proteingym
   plddt_threshold: 70  # structured: AlphaFold pLDDT > this (the master table's `plddt`), as the annotation's plddt_ordered
   min_variants: 50     # (gene, trait, score) need more variants than this on each side
@@ -121,7 +121,7 @@ ukbbgym_plddt:
 # the singleton (AC = 1) carrier mean phenotypes and the part each score captures
 ukbbgym_variance:
   # as ukbbgym: without the pLoF flags
-  selected_categories: [deeprvat, missense, heritability, genetic_diversity, conservation, splicing, expression]
+  selected_categories: [perlof, missense, heritability, genetic_diversity, conservation, splicing, expression]
   only_snps: false
   min_n_pair: 10   # gene-trait pairs need at least this many singletons
   n_boot: 2000     # resamples of the gene-trait pairs for the 95% CIs
@@ -132,6 +132,6 @@ ukbbgym_variance:
 proteingym_plddt:
   min_variants: 50   # (gene, assay) units need more variants than this on each side
 clinvar_plddt:
-  selected_categories: [deeprvat, missense, heritability, genetic_diversity, conservation, expression]
+  selected_categories: [perlof, missense, heritability, genetic_diversity, conservation, expression]
   min_pos: 5         # P/LP variants per gene and side
   min_neg: 5         # B/LB variants per gene and side

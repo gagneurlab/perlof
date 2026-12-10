@@ -1,4 +1,4 @@
-"""Adds REVEL and popEVE to the benchmark annotation files of configs/deeprvat_benchmarks.yaml
+"""Adds REVEL and popEVE to the benchmark annotation files of configs/perlof_benchmarks.yaml
 that lack them (ProteinGym, ClinVar, the songlab sets, COSMIC; the Genebass master table has
 them from ukbbgym), so they are among the scores every benchmark compares
 (benchmarks.SCORE_FILES).
@@ -28,7 +28,7 @@ import polars as pl
 import yaml
 
 REPO = Path(__file__).resolve().parents[2]
-CONFIG = REPO / "configs" / "deeprvat_benchmarks.yaml"
+CONFIG = REPO / "configs" / "perlof_benchmarks.yaml"
 REVEL = "${PERLOF_DATA}/project/ukbbgym/annotation_files/revel/revel_with_transcript_ids"
 POPEVE = "${PERLOF_DATA}/raw/popEVE/grch38_popEVE_ukbb_20250715.vcf.gz"
 GTF = "${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats/annotation/reference/gencode.v47.annotation.gtf.gz"

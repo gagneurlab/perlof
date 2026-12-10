@@ -1,4 +1,4 @@
-<!-- Companion section to 2_model.tex: training DeepRVAT2 from single-variant
+<!-- Companion section to 2_model.tex: training PERLoF from single-variant
 association summary statistics instead of individual-level phenotypes. -->
 
 # Training from Single-Variant Summary Statistics

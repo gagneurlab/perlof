@@ -6,7 +6,7 @@ commands in `scripts/`, and the data-preparation pipelines in `utils/`.
 | folder | what |
 |---|---|
 | `_shared/` | modules the notebooks import: paper style and saving, calibration estimator, benchmark suite |
-| `benchmarks/` | PERLoF and DeepRVAT against other scores: UKBBGym, ProteinGym, ClinVar, COSMIC, the coding GPN-MSA sets |
+| `benchmarks/` | PERLoF against other scores: UKBBGym, ProteinGym, ClinVar, COSMIC, the coding GPN-MSA sets |
 | `calibration/` | is PERLoF the fraction of the gene's pLoF effect? Quantitative traits, Genebass disease, BRCA1/2 |
 | `gene_constraint/` | do the scores depend on the gene's constraint (s_het)? |
 | `rare_disease/` | Solve-RD: ranking the causal gene of rare-disease probands |

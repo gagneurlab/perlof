@@ -11,7 +11,7 @@ Writes SCORES_DIR/benchmark_scores/<set>.parquet (id, region, score, model) for 
 - genebass: the (id, region) of the ukbbgym master table, from the Genebass training annotation;
 - proteingym: proteingym_snv_annotated.parquet, ids with the `chr` prefix, (id, region) unique;
 - clinvar: clinvar_annotated.parquet.
-The paths are those of configs/deeprvat_benchmarks.yaml. SCORES_DIR has no checkpoints, so the
+The paths are those of configs/perlof_benchmarks.yaml. SCORES_DIR has no checkpoints, so the
 benchmark code reads these scores as they are (--no-rerun). The score is the ensemble's mean
 logit (select_ensemble.py); `model` is "ensemble".
 """
@@ -62,7 +62,7 @@ def main():
     p.add_argument("--ensemble-file", help="default: EXP_DIR/ensemble.yaml")
     p.add_argument("--out-dir", required=True)
     p.add_argument("--sets", nargs="*", default=list(SETS))
-    p.add_argument("--config", default=str(REPO / "configs" / "deeprvat_benchmarks.yaml"))
+    p.add_argument("--config", default=str(REPO / "configs" / "perlof_benchmarks.yaml"))
     args = p.parse_args()
 
     paths = yaml.safe_load(open(args.config))["paths"]

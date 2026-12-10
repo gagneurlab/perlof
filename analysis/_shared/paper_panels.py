@@ -554,10 +554,10 @@ def _note(x, y, text, va="top", size=7, ha="left"):
     return annotate("text", x=x, y=y, label=text, color=NOTE_COLOR, size=size, family=FONT_FAMILY, ha=ha, va=va)
 
 
-# the score groups of configs/benchmarks.yaml (the scores' colours), as the legend names them, in its order; "deeprvat"
+# the score groups of configs/benchmarks.yaml (the scores' colours), as the legend names them, in its order; "perlof"
 # is PERLoF's colour; RovHer (trained on association significance) has its own group, "heritability"
 SCORE_GROUP_LABELS = {
-    "deeprvat": "Phenotype objective", "heritability": "Heritability objective", "plof": "pLoF (LOFTEE)", "missense": "Missense", "genetic_diversity": "Genetic diversity",
+    "perlof": "Phenotype objective", "heritability": "Heritability objective", "plof": "pLoF (LOFTEE)", "missense": "Missense", "genetic_diversity": "Genetic diversity",
     "conservation": "Conservation", "splicing": "Splicing", "expression": "Expression",
 }
 
@@ -571,7 +571,7 @@ def panel_score_legend(annotations, ncol=None, figure_size=mm(DOUBLE_COLUMN_MM, 
     colors = {}
     for annotation in annotations:
         if annotation in SCORE_GROUPS:
-            group = "deeprvat" if SCORE_COLORS[annotation] == PERLOF_COLOR else SCORE_GROUPS[annotation]
+            group = "perlof" if SCORE_COLORS[annotation] == PERLOF_COLOR else SCORE_GROUPS[annotation]
             colors.setdefault(group, SCORE_COLORS[annotation])
     groups = [group for group in SCORE_GROUP_LABELS if group in colors]
     labels = [SCORE_GROUP_LABELS[g] for g in groups]

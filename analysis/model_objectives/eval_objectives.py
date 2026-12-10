@@ -4,7 +4,7 @@
     python eval_objectives.py --out-dir OUT --models PERLOF=PERLOF_DIR avi_coding=SCORES_A avi_genes246=SCORES_B
 
 Every model is benchmarked by analysis/_shared/benchmarks.py, unchanged (configs/
-deeprvat_benchmarks.yaml), on the strata of the paper's figures (STRATA: those of
+perlof_benchmarks.yaml), on the strata of the paper's figures (STRATA: those of
 analysis/benchmarks/perlof_benchmarks_data.ipynb, Fig. 1-2), next to the baseline scores it compares:
 - UKBB-Gym: mean Spearman rho per (gene, trait) (`ukbbgym_benchmark`), coding;
 - variance explained: F_captured of the singletons' carrier mean phenotypes, missing values

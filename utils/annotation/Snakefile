@@ -1,5 +1,5 @@
 """
-Snakemake pipeline for DeepRVAT WGS variant annotation.
+Snakemake pipeline for the variant annotation
 
 DAG overview:
               variant_metadata.parquet

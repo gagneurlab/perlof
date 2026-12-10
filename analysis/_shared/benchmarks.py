@@ -28,7 +28,7 @@ PERLoF versions are scored with ``sumstats_crossfit.py --apply``
 (`scoring.score_variants`): each (id, region) by a model that has not seen it.
 
     python analysis/_shared/benchmarks.py --out-dir figures/benchmarks
-    python analysis/_shared/benchmarks.py --models deeprvat=<exp_dir> --benchmarks clinvar --no-rerun
+    python analysis/_shared/benchmarks.py --models perlof_leakyt=<exp_dir> --benchmarks clinvar --no-rerun
 """
 
 import argparse
@@ -53,7 +53,7 @@ from scoring import score_variants  # noqa: E402
 
 from perlof.vep_benchmarks import CODING_COLUMNS, COORDS, variant_id  # noqa: E402
 
-DEFAULT_CONFIG = REPO / "configs" / "deeprvat_benchmarks.yaml"
+DEFAULT_CONFIG = REPO / "configs" / "perlof_benchmarks.yaml"
 PAPER_FIG_DIR = REPO / "analysis" / "paper_figures" / "benchmarks"  # where the notebooks save their svgs
 SCORE_DIR = "benchmark_scores"  # score_variants output, in each experiment dir
 
@@ -117,7 +117,7 @@ FALLBACK_COLOR = "#9E9E9E"
 
 
 def load_config(path=DEFAULT_CONFIG):
-    """configs/deeprvat_benchmarks.yaml with its relative paths resolved against the repo."""
+    """configs/perlof_benchmarks.yaml with its relative paths resolved against the repo."""
     cfg = yaml.safe_load(open(path))
     cfg["scores_config"] = REPO / cfg["scores_config"]
     return cfg
@@ -126,18 +126,18 @@ def load_config(path=DEFAULT_CONFIG):
 def anno_config(scores_config, categories, models):
     """annotation, category, label, color, annotation_dir of every score of `categories`
     in configs/benchmarks.yaml, plus the PERLoF versions `models` (always; labelled with
-    their name if the config doesn't list them). The config's other `deeprvat`-category
+    their name if the config doesn't list them). The config's other `perlof`-category
     entries (versions not benchmarked, elastic nets) are left out."""
     variant_scores = yaml.safe_load(open(scores_config))["variant_scores"]
     rows = [
         {"category": c, "annotation": a, "label": p["label"], "color": p["color"], "annotation_dir": p.get("direction", 1)}
         for c, annos in variant_scores.items()
         for a, p in annos.items()
-        if a in models or (c in categories and c != "deeprvat")
+        if a in models or (c in categories and c != "perlof")
     ]
     listed = {r["annotation"] for r in rows}
     rows += [
-        {"category": "deeprvat", "annotation": m, "label": m, "color": FALLBACK_COLOR, "annotation_dir": 1}
+        {"category": "perlof", "annotation": m, "label": m, "color": FALLBACK_COLOR, "annotation_dir": 1}
         for m in models
         if m not in listed
     ]
@@ -1475,7 +1475,7 @@ def run(cfg, models=None, rerun=True, benchmarks=BENCHMARKS, strata=DEFAULT_STRA
     Returns (results {benchmark: {stratum: per_unit or None}}, figures {(benchmark, kind):
     {stratum: plot}}). With `out_dir`, writes <benchmark>_<stratum>.parquet (per unit) and
     <benchmark>_<kind>_<stratum>.svg."""
-    models = models or cfg["deeprvat_models"]
+    models = models or cfg["perlof_models"]
     names = list(models)
     strata = {st: STRATA[st] for st in strata}
     benchmarks = list(benchmarks)
@@ -1522,7 +1522,7 @@ def main():
     parser.add_argument("--config", default=DEFAULT_CONFIG)
     parser.add_argument("--out-dir", required=True)
     parser.add_argument("--models", nargs="+", metavar="NAME=EXP_DIR",
-                        help="PERLoF versions to benchmark instead of the config's deeprvat_models")
+                        help="PERLoF versions to benchmark instead of the config's perlof_models")
     parser.add_argument("--no-rerun", action="store_true", help="reuse the PERLoF scores in <exp_dir>/benchmark_scores")
     parser.add_argument("--rerun", nargs="+", metavar="NAME", help="re-score only these models (the others: as --no-rerun)")
     parser.add_argument("--benchmarks", nargs="+", default=BENCHMARKS, choices=BENCHMARKS)

@@ -7,7 +7,7 @@ benchmark_annotation_dir: ${PERLOF_DATA}/project/deeprvat_wgs/deeprvat2_sumstats
 
 variant_scores:
 
-  deeprvat:
+  perlof:
     deeprvat:
       color: "#713E72"
       label: "DeepRVAT2"

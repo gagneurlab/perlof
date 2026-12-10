@@ -1,7 +1,7 @@
 """
 annotation_functions.py
 -----------------------
-All helper functions for the DeepRVAT WGS annotation pipeline.
+All helper functions for the variant annotation pipeline (adapted from DeepRVAT WGS).
 
 Pipeline steps implemented here:
   chunk_variant_metadata – split variant_metadata.parquet into per-chunk VCF files

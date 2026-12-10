@@ -1,5 +1,5 @@
 """Adds RovHer (Pang et al., Nat Genet 58:2502, 2026) to the benchmark annotation files of
-configs/deeprvat_benchmarks.yaml (benchmarks.SCORE_FILES), as add_revel_popeve.py does for REVEL
+configs/perlof_benchmarks.yaml (benchmarks.SCORE_FILES), as add_revel_popeve.py does for REVEL
 and popEVE, so the existing suite (perlof_benchmarks_data.ipynb) compares it everywhere.
 
 * Input: the full parquet of extract_rovher.py --all (id, rovher_gene, rovher), on the cluster.
@@ -30,7 +30,7 @@ import polars as pl
 import yaml
 
 REPO = Path(__file__).resolve().parents[3]
-CONFIG = REPO / "configs" / "deeprvat_benchmarks.yaml"
+CONFIG = REPO / "configs" / "perlof_benchmarks.yaml"
 FILES = ("genebass_master", "proteingym", "clinvar", "gpn_star_anno", "cosmic_anno")
 COL = "rovher"
 

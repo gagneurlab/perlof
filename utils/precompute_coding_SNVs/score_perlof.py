@@ -44,7 +44,7 @@ REPO_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_DIR / "scripts"))
 
 import sumstats_crossfit as sc  # noqa: E402
-import perlof.models as deeprvat_models  # noqa: E402
+import perlof.models as perlof_models  # noqa: E402
 
 logger = logging.getLogger("score_perlof")
 logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(levelname)s:%(name)s: %(message)s")
@@ -80,7 +80,7 @@ def load_scorer(ckpt, anno_cols, device):
             shift[i] = stats["median"]
             if stats["iqr"] > 1e-6:
                 mult[i] = 1.0 / stats["iqr"]
-    model = deeprvat_models.load_model(ckpt).to(device)
+    model = perlof_models.load_model(ckpt).to(device)
     as_t = lambda a: torch.tensor(a, dtype=torch.float32, device=device)  # noqa: E731
     return model, as_t(shift), as_t(mult)
 
@@ -172,10 +172,10 @@ def score_batch(scorers, x, code, n_full):
     fold_rows = [(k, idx) for k, idx in fold_rows if idx.numel()]
     for member in scorers:
         model, shift, mult = member[n_full]
-        s = deeprvat_models.score_variants(model, (x - shift) * mult).float()
+        s = perlof_models.score_variants(model, (x - shift) * mult).float()
         for k, idx in fold_rows:
             model, shift, mult = member[k]
-            s[idx] = deeprvat_models.score_variants(model, (x[idx] - shift) * mult).float()
+            s[idx] = perlof_models.score_variants(model, (x[idx] - shift) * mult).float()
         total += s
     return total / len(scorers)
 
