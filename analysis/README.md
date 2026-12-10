@@ -19,7 +19,7 @@ non-coding benchmarks.
 | `benchmarks/` | PERLoF against other scores: UKBBGym, ProteinGym, ClinVar | `perlof_benchmarks_data` → `perlof_benchmarks_figure`; `ukbbgym/ukbbgym_binary_traits`; `extract_benchmark_variants` (the variant sets for the annotation pipeline) | 1e, 1f, 2b, 2c; supplement. See its README |
 | `variant_effects/` | is a variant's effect the PERLoF fraction of its gene's pLoF effect? | `variant_effects_data` → `variant_effects_figure` | 1c, 2a |
 | `perlof_atlas/` | PERLoF on every possible coding SNV: per consequence and LOFTEE call, along the transcript, by trinucleotide context | `perlof_atlas_data` → `perlof_atlas_figure` | 1d; supplement |
-| `model_objectives/` | the same model trained on AVI's and CADD's objectives: is PERLoF's objective the better one? | the jobs of its README → `model_objectives_data` → `model_objectives_figure` | 2d |
+| `alternate_training_objective/` | the same model trained on AVI's and CADD's objectives: is PERLoF's objective the better one? | the jobs in `scripts/alternate_training_objective/` → `alternate_training_objective_data` → `alternate_training_objective_figure` | 2d |
 | `gene_constraint/` | does a variant's frequency follow s_het × PERLoF (mutation–selection balance)? | `af_dependency` | 2e, 2f |
 | `rare_disease/gene_prioritization/` | rank of the causal SNV of rare-disease cases (Genomics England, Solve-RD) | `solverd_variant_ranking` → `solverd_gene_ranking_figure_GEL` | 2g; supplement |
 | `ac_threshold/` | does training on variants up to a higher allele count change PERLoF? | the jobs of its README → `ac_threshold_figure` | supplement |

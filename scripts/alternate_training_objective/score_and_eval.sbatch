@@ -1,13 +1,11 @@
 #!/bin/bash
-# Step 3 of the model-objectives pipeline (README.md), after the training jobs of submit_arms.sh:
+# Step 3 of the alternate-training-objective pipeline (README.md), after the training jobs of submit_arms.sh:
 # per arm its ensemble (select_ensemble.py), its scores of the benchmark variant sets
 # (score_benchmarks.py, on the GPU), then the benchmarks against PERLoF (eval_objectives.py).
 # Submit from the repo root, in the env with polars / torch / perlof (the job inherits it):
-#   sbatch analysis/model_objectives/score_and_eval.sbatch
-# The arms' run and output directories keep their training-time names (<arm>_leakyt); the
-# benchmarks name them avi_coding, avi_perlof_genes, cadd_coding and cadd_perlof_genes.
+#   sbatch scripts/alternate_training_objective/score_and_eval.sbatch
 # Writes $OUT/<arm>/{ensemble.yaml,benchmark_scores/} and $OUT/bench_{avi,cadd}/ ({all,unseen}/ per
-# unit, summary.parquet). Then: model_objectives_data.ipynb.
+# unit, summary.parquet). Then: alternate_training_objective_data.ipynb.
 #SBATCH --job-name=objectives_eval
 #SBATCH --output=%x_%j.out
 #SBATCH --ntasks=1
@@ -20,10 +18,10 @@ set -euo pipefail
 : "${PERLOF_DATA:?set PERLOF_DATA to the data root (README.md)}"
 REPO=${SLURM_SUBMIT_DIR:?}
 [[ -f $REPO/src/perlof/__init__.py ]] || { echo "submit from the repo root ($REPO is not)" >&2; exit 1; }
-D=$REPO/analysis/model_objectives
-O=$PERLOF_DATA/model_objective
+D=$REPO/scripts/alternate_training_objective
+O=$PERLOF_DATA/alternate_training_objective
 E=$PERLOF_DATA/experiments
-OUT=$O/eval_leakyt_coding
+OUT=$O/eval_coding
 export PYTHONPATH=$REPO/src
 cd "$REPO"
 
@@ -32,17 +30,17 @@ check() {  # <exp dir> <expected runs>
     n=$(ls "$1"/d*_s*/best_model.ckpt 2>/dev/null | wc -l)
     [[ $n -eq $2 ]] || { echo "$1: $n of $2 runs finished" >&2; exit 1; }
 }
-check $O/avi/experiments/avi_coding_leakyt 50
-check $O/avi/experiments/avi_leakyt_genes 50
-check $O/cadd/experiments/cadd_coding_leakyt 4
-check $O/cadd/experiments/cadd_leakyt_genes 4
+check $O/avi/experiments/avi_coding 50
+check $O/avi/experiments/avi_perlof_genes 50
+check $O/cadd/experiments/cadd_coding 4
+check $O/cadd/experiments/cadd_perlof_genes 4
 
-for arm in avi_coding_leakyt avi_leakyt_genes; do       # AVI: the 6 best runs, one per resample
+for arm in avi_coding avi_perlof_genes; do       # AVI: the 6 best runs, one per resample
     mkdir -p $OUT/$arm
     python $D/select_ensemble.py select --exp-dir $O/avi/experiments/$arm --ensemble-file $OUT/$arm/ensemble.yaml
     python $D/score_benchmarks.py --exp-dir $O/avi/experiments/$arm --ensemble-file $OUT/$arm/ensemble.yaml --out-dir $OUT/$arm
 done
-for arm in cadd_coding_leakyt cadd_leakyt_genes; do     # CADD: all 4 seeds
+for arm in cadd_coding cadd_perlof_genes; do     # CADD: all 4 seeds
     mkdir -p $OUT/$arm
     python $D/select_ensemble.py select --exp-dir $O/cadd/experiments/$arm --all-runs --ensemble-file $OUT/$arm/ensemble.yaml
     python $D/score_benchmarks.py --exp-dir $O/cadd/experiments/$arm --ensemble-file $OUT/$arm/ensemble.yaml --out-dir $OUT/$arm
@@ -50,9 +48,9 @@ done
 
 # subset `unseen`: without the benchmark variants at positions of any training or validation variant
 python $D/eval_objectives.py --out-dir $OUT/bench_avi \
-    --models perlof=$E/perlof_leakyt avi_coding=$OUT/avi_coding_leakyt avi_perlof_genes=$OUT/avi_leakyt_genes \
-    --exclude-ids $O/avi/avi_training_leakyt.parquet --seen-columns '^(a_d\d+|leakyt_d\d+|val_balanced)$'
+    --models perlof=$E/perlof avi_coding=$OUT/avi_coding avi_perlof_genes=$OUT/avi_perlof_genes \
+    --exclude-ids $O/avi/avi_training.parquet --seen-columns '^(a_d\d+|perlof_d\d+|val_balanced)$'
 python $D/eval_objectives.py --out-dir $OUT/bench_cadd \
-    --models perlof=$E/perlof_leakyt cadd_coding=$OUT/cadd_coding_leakyt cadd_perlof_genes=$OUT/cadd_leakyt_genes \
+    --models perlof=$E/perlof cadd_coding=$OUT/cadd_coding cadd_perlof_genes=$OUT/cadd_perlof_genes \
     --exclude-ids $O/cadd/annotation/cadd_labels.parquet
-echo "done; next: analysis/model_objectives/model_objectives_data.ipynb"
+echo "done; next: analysis/alternate_training_objective/alternate_training_objective_data.ipynb"

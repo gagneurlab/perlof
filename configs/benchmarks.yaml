@@ -20,15 +20,6 @@ variant_scores:
     deeprvat_elastic_net:
       color: "#56B4E9"
       label: "Elastic net (DeepRVAT features)"
-    p16_rawema_ens8:
-      color: "#713E72"
-      label: "PERLoF p16 (old)"
-    p19_feat_ens8:
-      color: "#713E72"
-      label: "PERLoF+ p19 (old)"
-    p29_permask_balanced_hcz3_ens4:
-      color: "#713E72"
-      label: "PERLoF"
     perlof_af_free:
       color: "#713E72"
       label: "PERLoF"

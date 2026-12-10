@@ -46,8 +46,6 @@ FONT_FAMILY = next(family for family in FONT_FAMILIES if family in _installed_fo
 
 PERLOF = "perlof"
 PERLOF = os.environ.get("PERLOF_MODEL") or PERLOF
-# the model's experiment directory (under DATA_ROOT/experiments): the released model was trained as perlof_leakyt
-PERLOF_EXPERIMENT = {"perlof": "perlof_leakyt"}.get(PERLOF, PERLOF)
 
 print('using PERLoF model', PERLOF)
 
@@ -550,7 +548,7 @@ FIGURE_LAYOUTS = {
             "fig2_b_disease_rho": (250, 6, 166, 169, "panel"),          # ukbbgym_binary_traits.ipynb (UKBBGym, binary traits); its x axis at the height of a's
             "fig2_b_legend": (418, 30, 100, 90, "panel"),               # perlof_benchmarks_figure.ipynb: the score groups of b and c, one column
             "fig2_c_proteingym_clinvar": (12, 176, 240, 175, "panel"),  # perlof_benchmarks_figure.ipynb
-            "fig2_d_objectives": (268, 176, 250, 175, "panel"),         # model_objectives_figure.ipynb: the three benchmarks side by side
+            "fig2_d_objectives": (268, 176, 250, 175, "panel"),         # alternate_training_objective_figure.ipynb: the three benchmarks side by side
             "fig2_e_constraint": (12, 361, 222, 74, "panel"),           # gene_constraint/af_dependency.ipynb: the equations
             "fig2_f_af": (12, 441, 222, 155, "panel"),                  # gene_constraint/af_dependency.ipynb
             "fig2_g_rank": (252, 361, 266, 234, "panel"),               # solverd_gene_ranking_figure_GEL.ipynb: GEL | Solve-RD, the legend above; its x axis at the height of f's

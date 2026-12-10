@@ -29,7 +29,7 @@ NAME=${2:?give the model name}
 OUT_DIR=${3:?give the benchmark plot dir}
 REPO=$(pwd)
 CODING=$PERLOF_DATA/annotation/exonic_snvs_gencode47/coding_vep_annotations_processed_cadd_fill_na.parquet
-RELEASED=p29_permask_balanced_hcz3_ens4
+RELEASED=perlof
 export PYTHONPATH=$REPO/src${PYTHONPATH:+:$PYTHONPATH}
 export TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1
 if [[ -z "${PYTHON:-}" ]]; then

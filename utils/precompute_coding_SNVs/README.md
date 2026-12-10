@@ -9,7 +9,7 @@ reduced to their coding rows (`coding_snvs.py`) and scored (`score_perlof.py`).
 `build_exonic_variants.py` builds the variant set the coding SNVs are taken from: every SNV in the exons of the
 GENCODE 47 protein-coding genes (all transcripts, UTRs included), extended by 100 bp on each
 side of every exon, plus every Genebass SNV outside these regions. `cds_regions.bed` holds the
-CDS and stop codons ±100 bp (the coding regions of `analysis/model_objectives`); the SNVs that
+CDS and stop codons ±100 bp (the coding regions of `scripts/alternate_training_objective`); the SNVs that
 are scored are chosen by their consequence instead (`coding_snvs.py`).
 
 ## Reference versions
@@ -100,9 +100,9 @@ python utils/precompute_coding_SNVs/coding_snvs.py \
     --annotations $A/vep_annotations_processed_cadd_fill_na.parquet \
     --output $A/coding_vep_annotations_processed_cadd_fill_na.parquet
 python utils/precompute_coding_SNVs/score_perlof.py \
-    --exp-dir $PERLOF_DATA/experiments/perlof_final \
+    --exp-dir $PERLOF_DATA/experiments/perlof \
     --input $A/coding_vep_annotations_processed_cadd_fill_na.parquet \
-    --output $PERLOF_DATA/experiments/perlof_final/coding_snvs_gencode47_scores.parquet
+    --output $PERLOF_DATA/experiments/perlof/coding_snvs_gencode47_scores.parquet
 ```
 
 `coding_snvs.py --scores SCORES.parquet` instead keeps the coding rows of a scores table of all
@@ -122,8 +122,8 @@ models read it (filled values and `_is_na` flags), plus `MANIFEST.json` and `md5
 
 ```bash
 python utils/precompute_coding_SNVs/build_release_table.py \
-    --exp-dir $PERLOF_DATA/experiments/perlof_final \
+    --exp-dir $PERLOF_DATA/experiments/perlof \
     --annotations $A/coding_vep_annotations_processed_cadd_fill_na.parquet \
-    --scores $PERLOF_DATA/experiments/perlof_final/coding_snvs_gencode47_scores.parquet \
-    --output $PERLOF_DATA/release/perlof_coding_snvs_perlof_leakyt_gencode47
+    --scores $PERLOF_DATA/experiments/perlof/coding_snvs_gencode47_scores.parquet \
+    --output $PERLOF_DATA/release/perlof_coding_snvs_perlof_gencode47
 ```

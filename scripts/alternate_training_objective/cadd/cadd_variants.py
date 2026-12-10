@@ -15,9 +15,9 @@ and writes into --out-dir:
 Only the needed columns are streamed out of the gzipped tables (zcat | cut), so memory
 stays at the size of these columns.
 
-    python analysis/model_objectives/cadd/cadd_variants.py \
-        --cadd-dir $PERLOF_DATA/model_objective/cadd \
-        --out-dir $PERLOF_DATA/model_objective/cadd/annotation
+    python scripts/alternate_training_objective/cadd/cadd_variants.py \
+        --cadd-dir $PERLOF_DATA/alternate_training_objective/cadd \
+        --out-dir $PERLOF_DATA/alternate_training_objective/cadd/annotation
 """
 
 import argparse

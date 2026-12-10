@@ -1,4 +1,4 @@
-"""PerlofBinaryModel and its trainer (analysis/model_objectives): PERLoF's φ on a binary
+"""PerlofBinaryModel and its trainer (scripts/alternate_training_objective): PERLoF's φ on a binary
 variant objective, and the class-balanced resamples of make_avi_labels.py. Synthetic data only."""
 
 import importlib.util
@@ -22,7 +22,7 @@ from conftest import MODEL_CONFIG, SCORE_SIGNS
 from conftest import random_annotations as _annotations
 from conftest import training_table
 
-OBJECTIVES = Path(__file__).resolve().parents[1] / "analysis" / "model_objectives"
+OBJECTIVES = Path(__file__).resolve().parents[1] / "scripts" / "alternate_training_objective"
 sys.path.insert(0, str(OBJECTIVES))
 from binary_objective import PerlofBinaryModel, auroc, average_precision  # noqa: E402
 import train_binary  # noqa: E402

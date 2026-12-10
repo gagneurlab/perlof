@@ -10,7 +10,7 @@
 The features (the annotation columns of base_config's `training_table`) and `model` are those of
 `base_config` (default configs/genebass_sumstats.yaml, the current PERLoF model); the arm config overrides only what the objective changes (`model`: the
 score signs, no genes, the warm-up and the lr schedule) and sets the data and the training. See
-binary_objective.py for the model and analysis/model_objectives/README.md for the arms.
+binary_objective.py for the model and scripts/alternate_training_objective/README.md for the arms.
 
 Training (`train`):
 - the training rows are those with `data.train_column` (with {dataset} filled in) true, the

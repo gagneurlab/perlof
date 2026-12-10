@@ -11,7 +11,7 @@ bash analysis/ac_threshold/submit_ac_threshold.sh score   # once those are done
 bash analysis/ac_threshold/submit_ac_threshold.sh eval    # once those are done: analysis/data/fig_ac_threshold_{bench,units_*}
 ```
 
-`ac_threshold_figure.ipynb` plots it as `model_objectives_figure.ipynb` does the objectives: the mean over units per
+`ac_threshold_figure.ipynb` plots it as `alternate_training_objective_figure.ipynb` does the objectives: the mean over units per
 benchmark (UKBBGym, ProteinGym, ClinVar) and threshold, as bars and as a forest plot, with the p-value of the paired
 difference to AC 1 (two-sided Wilcoxon signed-rank test over the units, `benchmarks.pairwise_order`, as Fig. 1e).
 
