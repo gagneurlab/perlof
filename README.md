@@ -1,87 +1,177 @@
 # PERLoF
 
-PERLoF (Phenotypic Effect Relative to Loss-of-Function) scores a variant by the fraction of its gene's pLoF effect. The model
-(`PerlofModel`) is monotone in the input variant scores and is trained from
-**single-variant summary statistics** (Genebass) instead of individual-level genotypes
-and phenotypes: per gene-trait pair, a variant's effect is modelled as PERLoF × the
-gene's pLoF effect, with the inverse-variance-weighted summary-statistic loss. See
-[docs/method.md](docs/method.md) and [docs/training.md](docs/training.md).
+PERLoF (Phenotypic Effect Relative to Loss-of-Function) scores a coding variant by the fraction of
+its gene's loss-of-function effect that it carries.
 
-## Layout
+The model (`PerlofModel`) is trained on single-variant summary statistics from Genebass rather than
+on individual-level genotypes. For each gene-trait pair, a variant's effect is modelled as its
+PERLoF score times the pLoF effect of its gene, and the model is fitted with an inverse-variance
+weighted loss. Its inputs are 35 variant annotations (VEP consequences, LOFTEE, splicing, DNA and
+protein language model scores, protein structure), and the score is monotone in the variant effect
+scores among them.
 
-```
-src/perlof/
-  models/                PerlofModel (perlof.py), the shared base class and annotation classes
-  sumstats_data.py       the training table, gene splits, batches, annotation scaling
-  train.py               training of one model (train_once) and its callbacks
-  release.py             the portable model bundle and scoring with it (CLI: perlof-predict)
-  scoring.py             scoring variants with a trained model (CLI: perlof-score)
-  vep_benchmarks.py      benchmark metrics used by analysis/
-scripts/                 the training table (build_training_table.py), crossfit training and
-                         scoring (sumstats_crossfit.py), seed ensembles (sumstats_ensemble.sh),
-                         the model trained on other objectives (alternate_training_objective/)
-configs/                 genebass_sumstats.yaml (the PERLoF model, its training and, under `data`,
-                         how its training data is made), benchmark configs
-analysis/                analyses and paper figures, see analysis/README.md
-utils/                   data preparation: annotation pipeline, Genebass extraction, precomputed scores
-docs/                    mkdocs site
-tests/                   synthetic-data tests (no real data)
-```
-
-`sumstats_data.py`, `train.py` and `scoring.py` started as files of
-[deeprvat2](https://github.com/ShubhankarLondhe/deeprvat2) and
-[deeprvat2_analysis](https://github.com/HolEv/deeprvat2_analysis), extracted with their
-git history: `git log --follow <file>` shows where each came from.
+PERLoF is trained and calibrated for coding variants only. A (variant, gene) row is coding if it has a coding consequence or a LOFTEE call on the
+gene's annotated transcript (MANE Select, else the canonical one); `perlof.release.CODING_COLUMNS`
+lists the columns that define this.
 
 ## Install
 
+With [uv](https://docs.astral.sh/uv/), from a clone of the repository:
+
 ```bash
-mamba env create -f environment.yaml
-mamba activate perlof
-pip install -e ".[dev,docs]"
-pre-commit install
+uv sync --extra dev
+```
+
+This creates `.venv/` with the `perlof` package and two command-line tools: `perlof-predict` scores
+variants with the released model, `perlof-score` with a single checkpoint. Run them with `uv run`
+(for example `uv run perlof-predict --help`) or after `source .venv/bin/activate`. The notebooks in
+`analysis/` need `--extra notebooks`, the annotation pipeline `--extra annotation`, and the Genebass
+extraction `--extra genebass`.
+
+## Score variants
+
+The released model and the precomputed scores will be available on Zenodo and Hugging Face.
+<!-- TODO: add the Zenodo DOI and the Hugging Face repository once uploaded -->
+
+### Look up precomputed scores
+
+`coding_snvs_gencode47_scores.parquet` holds the score of every coding SNV of the GENCODE 47
+protein-coding genes, one row per (variant, gene), 103.75 million rows. `id` is
+`chrom:pos:ref:alt` on GRCh38 (for example `chr1:6871698:C:A`) and `region` is the Ensembl gene id.
+
+```python
+import polars as pl
+
+scores = pl.scan_parquet("coding_snvs_gencode47_scores.parquet")
+mine = pl.scan_parquet("my_variants.parquet")  # columns id, region
+mine.join(scores, on=["id", "region"], how="left").collect()
+```
+
+A variant that overlaps two genes has a score for each. A (variant, gene) pair that is missing from
+the table is not a coding SNV of that gene. `utils/precompute_coding_SNVs/` builds the table.
+
+### Score with the model
+
+Indels and variants the table does not cover need the model itself. The released model is a
+directory, the bundle, that needs no training data or config:
+
+```
+perlof_model/
+  manifest.yaml                      annotation columns in order, fill values, seeds, models, checksums
+  routing.parquet                    id, region and gene fold of every training variant
+  seed0/{fold0..fold4,full}.ckpt     ... seed3/
+```
+
+```bash
+perlof-predict --model perlof_model --annotations my_variants.parquet --output scores.parquet --coding-only
+```
+
+or from Python:
+
+```python
+from perlof.release import load_bundle, score
+
+bundle = load_bundle("perlof_model")   # on the GPU if there is one
+scores = score(bundle, "my_variants.parquet", coding_only=True)
+```
+
+The input is a parquet, csv or tsv file with one row per (variant, gene): `id`, `region` and the
+model's raw (unscaled) annotation columns, listed in `manifest.yaml`. A missing annotation score can
+be null: it is filled with the value the annotation pipeline uses and its `<score>_is_na` flag is
+set, so the flag columns can be left out. Absent `consequence_*` columns are taken as 0; any other
+absent column is an error. Rows that are not coding are scored with a warning, or dropped with
+`--coding-only`.
+
+`utils/annotation/` is the Snakemake pipeline that computes these annotations for a list of
+variants. Its output, `vep_annotations_processed_cadd_fill_na.parquet`, can be passed to
+`perlof-predict` as it is.
+
+### Held-out scores of training variants
+
+The score is the mean over 4 seeds. Each seed has 6 models: `fold0` to `fold4`, each trained without
+one fifth of the 259 training genes, and `full`, trained on all of them. Every variant is scored by a
+model that did not train on it:
+
+- a variant of a training gene by the fold model that held out that gene;
+- a variant of another gene whose id is a training variant (of some other gene) by a fold model that
+  held out that id;
+- every other variant by `full`.
+
+The bundle ships all 24 models and the routing is always on, so the scores of training genes can be
+compared with those of every other gene. The precomputed scores are made the same way. Next to
+`id`, `region` and `score`, the output says how each row was scored:
+
+| column | meaning |
+|---|---|
+| `model` | the model that scored the row in each seed: `fold0` to `fold4`, or `full` |
+| `is_training_row` | the (id, region) pair is a training variant |
+| `in_training_gene` | the gene is a training gene |
+| `id_in_training_data` | the id is a training variant, of this gene or another |
+
+## Train
+
+`configs/genebass_sumstats.yaml` describes the released model: how its training table is built
+(`data`), the model, the training settings, the seed and the number of seeds. It is also the
+template for a new experiment.
+
+```bash
+mkdir EXP_DIR && cp configs/genebass_sumstats.yaml EXP_DIR/config.yaml   # then edit it
+scripts/sumstats_ensemble.sh EXP_DIR
+```
+
+`sumstats_ensemble.sh` builds the training table (`scripts/build_training_table.py`), submits one
+SLURM GPU job per seed that trains its 6 models, and then writes the bundle to
+`EXP_DIR/perlof_model` (`scripts/export_release.py`). A trained experiment directory can also score
+variants directly, with the same routing:
+
+```bash
+python scripts/sumstats_crossfit.py --apply VARIANTS.parquet --exp-dir EXP_DIR \
+    --config EXP_DIR/config.yaml --output OUT.parquet
 ```
 
 ## Data
 
-Everything that is not in the repository (training tables, annotations, experiments, benchmark tables,
-third-party inputs) lives below one directory, the data root: the environment variable `PERLOF_DATA`,
-else `data/` in the repository (`src/perlof/paths.py`). Configs write such paths as
-`${PERLOF_DATA}/...`, scripts use `$PERLOF_DATA`, notebooks `paper_style.DATA_ROOT`. Third-party
-inputs go to `$PERLOF_DATA/external/` (e.g. `gencode/`, `genebass/`, `genebayes/`, `cadd/`, `ukbbgym/`).
+The data are not part of the repository. Training tables, annotations, experiments, benchmark tables
+and third-party inputs live under one data root: the environment variable `PERLOF_DATA`, or `data/`
+in the repository if it is unset (`src/perlof/paths.py`). Configs refer to it as
+`${PERLOF_DATA}/...`, scripts as `$PERLOF_DATA` and notebooks as `paper_style.DATA_ROOT`.
+Third-party inputs go to `$PERLOF_DATA/external/`.
 
 ```bash
 export PERLOF_DATA=/path/to/perlof_data
 ```
 
-## Use
+## Repository layout
 
-```bash
-# the training table (the `data` recipe of configs/genebass_sumstats.yaml), the one data file training reads
-python scripts/build_training_table.py --output training_table.parquet
-# train the cross-fitted models of one seed and score their held-out variants
-python scripts/sumstats_crossfit.py --help
-# an ensemble over seeds
-scripts/sumstats_ensemble.sh EXP_DIR 4
-# score new variants with the released model (a bundle directory)
-perlof-predict --model perlof_model --annotations variants.parquet --output scores.parquet
+```
+src/perlof/
+  models/            PerlofModel and its base class
+  sumstats_data.py   training table, gene splits, batches, annotation scaling
+  train.py           training of one model
+  release.py         the model bundle and perlof-predict
+  scoring.py         scoring with one checkpoint (perlof-score)
+  vep_benchmarks.py  benchmark metrics used by analysis/
+scripts/             training table, cross-fitted training and scoring, seed ensembles, bundle
+                     export, and the models trained on other objectives (alternate_training_objective/)
+configs/             the released model's config and the benchmark configs
+analysis/            analyses and paper figures (see analysis/README.md)
+utils/               annotation pipeline, Genebass extraction, precomputed scores
+tests/               tests on synthetic data
 ```
 
-What a bundle holds, the input columns and the precomputed exonic scores: [docs/scoring.md](docs/scoring.md).
-
-Full example in [docs/training.md](docs/training.md).
+`sumstats_data.py`, `train.py` and `scoring.py` come from
+[deeprvat2](https://github.com/ShubhankarLondhe/deeprvat2) and
+[deeprvat2_analysis](https://github.com/HolEv/deeprvat2_analysis) with their git history;
+`git log --follow <file>` shows it.
 
 ## Development
 
 ```bash
-pytest               # runs on synthetic data, CPU only
-mkdocs serve         # docs at http://127.0.0.1:8000
+uv run pre-commit install
+uv run pytest        # synthetic data, CPU only
 ```
-
-Data never goes into the repository: `.gitignore` excludes parquet / pickle /
-checkpoint / wandb files, and the `nbstripout` pre-commit hook strips notebook outputs,
-which can contain UK Biobank data.
 
 ## License
 
-MIT for the source code; see [LICENSE](LICENSE).
+The source code is under the MIT license and the pre-trained models under CC BY-NC 4.0; see
+[LICENSE](LICENSE).
