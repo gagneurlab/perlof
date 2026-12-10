@@ -1,4 +1,4 @@
-# Model objectives
+# Alternate training objectives
 
 Is PERLoF's training objective the better one? PERLoF is trained to predict a variant's phenotypic
 effect as a fraction of its gene's pLoF effect (Genebass summary statistics). Here the released model,
@@ -13,7 +13,7 @@ difference in the benchmarks can only come from the objective:
 All four arms train on coding variants only, with PERLoF's definition (`perlof.release.is_coding`: a
 coding consequence or a LOFTEE call), the one the benchmarks and the released scores use. Each arm's
 ensemble is benchmarked against PERLoF on UKBBGym, ProteinGym, ClinVar and the variance
-explained of UKBBGym's singletons (`../_shared/benchmarks.py`), on the variants of the paper's
+explained of UKBBGym's singletons (`analysis/_shared/benchmarks.py`), on the variants of the paper's
 figures: coding, ProteinGym missense (as Fig. 2c; `STRATA` in `eval_objectives.py`).
 
 ## Layout
@@ -23,15 +23,13 @@ figures: coding, ProteinGym missense (as Fig. 2c; `STRATA` in `eval_objectives.p
 | `build_tables.sbatch` | step 1: the AVI and CADD training tables (CPU job) |
 | `submit_arms.sh` | step 2: submits the training sweeps of the four arms (three GPU jobs) |
 | `score_and_eval.sbatch` | step 3: ensembles, benchmark scores, benchmarks (GPU job) |
-| `model_objectives_data.ipynb` | step 4: collects step 3's outputs into `analysis/data/model_objectives/` |
-| `model_objectives_figure.ipynb` | step 5: the figure (Fig. 2d) from the export |
+| `analysis/alternate_training_objective/` | steps 4 and 5: the data notebook (step 3's outputs into `analysis/data/alternate_training_objective/`) and the figure (Fig. 2d) |
 | `avi/`, `cadd/` | per objective: the label builders (`make_*_labels.py`), the arm configs (`avi_*.yaml`, `cadd_*.yaml`), the sweep job (`train_*.sbatch`), and the one-off input builders |
 | `add_gene_arm.py` | adds the PERLoF-gene control arm to a training table |
 | `train_binary.py`, `binary_objective.py` | trains one model on a binary objective (`perlof_binary`: PERLoF's model, a log-odds score, binary cross-entropy) |
 | `select_ensemble.py`, `score_benchmarks.py`, `eval_objectives.py` | ensemble selection, scoring of the benchmark sets, benchmarks (per-unit values and means with CIs) |
-| `dev/` | planning notes (local only, `.gitignore`) |
 
-The data live in `$PERLOF_DATA/model_objective/` (`$O` below).
+The data live in `$PERLOF_DATA/alternate_training_objective/` (`$O` below).
 
 ## Run
 
@@ -39,10 +37,11 @@ From the repo root, in the env with polars, torch and perlof (`sbatch` jobs inhe
 checks that the previous one is done.
 
 ```bash
-sbatch analysis/model_objectives/build_tables.sbatch      # 1. tables (< 30 min, 256 GB)
-bash   analysis/model_objectives/submit_arms.sh         # 2. training: 3 GPU jobs (DRY_RUN=1 to print them)
-sbatch analysis/model_objectives/score_and_eval.sbatch    # 3. after the training jobs
-# 4. model_objectives_data.ipynb, 5. model_objectives_figure.ipynb
+sbatch scripts/alternate_training_objective/build_tables.sbatch      # 1. tables (< 30 min, 256 GB)
+bash   scripts/alternate_training_objective/submit_arms.sh         # 2. training: 3 GPU jobs (DRY_RUN=1 to print them)
+sbatch scripts/alternate_training_objective/score_and_eval.sbatch    # 3. after the training jobs
+# 4. analysis/alternate_training_objective/alternate_training_objective_data.ipynb
+# 5. analysis/alternate_training_objective/alternate_training_objective_figure.ipynb
 ```
 
 Job logs: `$O/objectives_{tables,eval}_<jobid>.out`, the sweeps' in `$O/{avi,cadd}/experiments/`. The
@@ -69,7 +68,7 @@ to run while trained runs of the current tables exist (move them away to retrain
 | `$O/{avi,cadd}/experiments/<arm>/d<resample>_s<seed>/` | one run: `best_model.ckpt`, `summary.yaml`, `logs/metrics.csv` |
 | `$O/eval_leakyt_coding/<arm>/` | the ensemble (`ensemble.yaml`) and its scores of the benchmark sets (`benchmark_scores/`) |
 | `$O/eval_leakyt_coding/bench_{avi,cadd}/` | the benchmarks: per unit (`{all,unseen}/<benchmark>.parquet`) and `summary.parquet` |
-| `analysis/data/model_objectives/` | the data notebook's tables: `bench.parquet` (the figure's), `arms.parquet`, `units_<benchmark>.parquet`, `meta.json` |
+| `analysis/data/alternate_training_objective/` | the data notebook's tables: `bench.parquet` (the figure's), `arms.parquet`, `units_<benchmark>.parquet`, `meta.json` |
 
 Subset `unseen` leaves out the benchmark variants at positions of the objective's training or
 validation variants, so it differs between the AVI and the CADD evaluation; the figure uses `all`.
@@ -137,8 +136,8 @@ change when the coding arms' definition does. Trained with 4 seeds started 10 mi
 root; not part of the pipeline above):
 
 ```bash
-EXP=$PERLOF_DATA/model_objective/cadd/experiments
-D=$PWD/analysis/model_objectives/cadd  # absolute: the job runs in $EXP
+EXP=$PERLOF_DATA/alternate_training_objective/cadd/experiments
+D=$PWD/scripts/alternate_training_objective/cadd  # absolute: the job runs in $EXP
 PARALLEL=4 STAGGER=600 sbatch --chdir "$EXP" --output "$EXP/cadd_sweep_%j.out" \
     "$D/train_cadd.sbatch" "$D/cadd_all.yaml" "$EXP/cadd_all_leakyt"
 ```

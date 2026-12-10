@@ -2,7 +2,7 @@
 # The AVI sweep on one GPU: for each (arm config, experiment dir) pair, one model per resample
 # (dataset 0 .. DATASETS-1, default 10) and initialisation seed (0 .. SEEDS-1, default 5), PARALLEL
 # (default 16) trainings at a time, as analysis/model_search/crossfit_multi.sbatch does for PERLoF.
-#   sbatch analysis/model_objectives/avi/train_avi.sbatch CONFIG EXP_DIR [CONFIG EXP_DIR ...]
+#   sbatch scripts/alternate_training_objective/avi/train_avi.sbatch CONFIG EXP_DIR [CONFIG EXP_DIR ...]
 # A finished run (EXP_DIR/d{dataset}_s{seed}/best_model.ckpt) is skipped, so resubmitting resumes.
 # Per-model logs: EXP_DIR/slurm_logs/. PYTHON: the interpreter (default: the portable venv).
 #SBATCH --job-name=avi_sweep
@@ -16,7 +16,7 @@
 set -euo pipefail
 REPO=${SLURM_SUBMIT_DIR:?}  # submitted from the repo root (submit_arms.sh does)
 [[ -f $REPO/src/perlof/__init__.py ]] || { echo "submit from the repo root ($REPO is not)" >&2; exit 1; }
-SCRIPT=$REPO/analysis/model_objectives/train_binary.py
+SCRIPT=$REPO/scripts/alternate_training_objective/train_binary.py
 PORTABLE=$REPO/.venv-portable/bin/python
 export PYTHONPATH=$REPO/src
 if [[ -z "${PYTHON:-}" ]]; then

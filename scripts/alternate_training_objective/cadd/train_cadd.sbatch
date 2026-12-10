@@ -2,7 +2,7 @@
 # The CADD sweep on one GPU: for each (arm config, experiment dir) pair, one model per initialisation
 # seed (0 .. SEEDS-1, default 4; CADD has one training set, dataset 0), PARALLEL (default 8)
 # trainings at a time, as avi/train_avi.sbatch.
-#   sbatch analysis/model_objectives/cadd/train_cadd.sbatch CONFIG EXP_DIR [CONFIG EXP_DIR ...]
+#   sbatch scripts/alternate_training_objective/cadd/train_cadd.sbatch CONFIG EXP_DIR [CONFIG EXP_DIR ...]
 # STAGGER (seconds, default 0): start the k-th model k * STAGGER s after the first, so that the
 # data loading of large arms (A: 28M training rows, 65 GB peak per model while loading, under a
 # minute; ~12 GB after) does not overlap; 0 keeps avi's random 0-20 s.
@@ -19,7 +19,7 @@
 set -euo pipefail
 REPO=${SLURM_SUBMIT_DIR:?}  # submitted from the repo root (submit_arms.sh does)
 [[ -f $REPO/src/perlof/__init__.py ]] || { echo "submit from the repo root ($REPO is not)" >&2; exit 1; }
-SCRIPT=$REPO/analysis/model_objectives/train_binary.py
+SCRIPT=$REPO/scripts/alternate_training_objective/train_binary.py
 PORTABLE=$REPO/.venv-portable/bin/python
 export PYTHONPATH=$REPO/src
 if [[ -z "${PYTHON:-}" ]]; then

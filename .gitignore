@@ -63,7 +63,6 @@ analysis/model_search/
 analysis/training_sweeps/
 analysis/extra_features/
 analysis/paper_figures/
-analysis/model_objectives/dev/
 
 *.log
 *.csv

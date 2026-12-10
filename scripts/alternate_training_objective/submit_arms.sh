@@ -8,16 +8,16 @@
 # The training tables with the leakyt-gene columns must exist (build_tables.sbatch, see the README).
 # Finished runs are skipped, so running this again resumes. Job logs: <EXP>/<job>_<jobid>.out.
 # DRY_RUN=1 prints the sbatch calls instead of submitting.
-#   bash analysis/model_objectives/submit_arms.sh   (from anywhere; the jobs are submitted from the repo root)
+#   bash scripts/alternate_training_objective/submit_arms.sh   (from anywhere; the jobs are submitted from the repo root)
 set -euo pipefail
 : "${PERLOF_DATA:?set PERLOF_DATA to the data root (README.md)}"
 DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cd "$DIR/../.."  # the repo root: train_*.sbatch read it from SLURM_SUBMIT_DIR
-OBJ=$PERLOF_DATA/model_objective
+OBJ=$PERLOF_DATA/alternate_training_objective
 AVI=$OBJ/avi/experiments
 CADD=$OBJ/cadd/experiments
 for t in "$OBJ/avi/avi_training_leakyt.parquet" "$OBJ/cadd/cadd_training_leakyt.parquet"; do
-    [[ -f $t ]] || { echo "$t is missing: sbatch analysis/model_objectives/build_tables.sbatch first" >&2; exit 1; }
+    [[ -f $t ]] || { echo "$t is missing: sbatch scripts/alternate_training_objective/build_tables.sbatch first" >&2; exit 1; }
 done
 SBATCH=sbatch
 [[ -n "${DRY_RUN:-}" ]] && SBATCH="echo sbatch"

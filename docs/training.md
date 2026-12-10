@@ -131,5 +131,5 @@ perlof-score --annotation-file annotations.parquet --model-dir <model dir> \
     --model-name perlof --output scores.parquet
 ```
 
-Only checkpoints of p29 (and of models built on its architecture, `analysis/model_objectives`)
+Only checkpoints of p29 (and of models built on its architecture, `scripts/alternate_training_objective`)
 load; those of the earlier releases `p16_rawema` (PERLoF) and `p19_feat` (PERLoF+) no longer do.

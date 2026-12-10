@@ -1,5 +1,5 @@
-# PERLoF's model trained on CADD v1.7's objective, arm C: CADD's coding variants of PERLoF's
-# 259 training genes (none of them in validation). Validated on the same set as arm B. See ../README.md.
+# PERLoF's model trained on CADD v1.7's objective, arm B: CADD's training variants in the coding regions
+# (a coding consequence or a LOFTEE call, perlof.release.is_coding), all genes. See ../README.md.
 #
 # Features and architecture: base_config's annotations (its training table's) and model (perlof:
 # leaky tanh, LOFTEE HC/LC among the inputs, of the GPN scores only GPN-Star M), with only the
@@ -12,9 +12,9 @@ base_config: ${PERLOF_DATA}/experiments/perlof_leakyt/config.yaml
 base_seed: 1000                                # global seed = base_seed + 100 * dataset + seed
 
 data:
-  table: ${PERLOF_DATA}/model_objective/cadd/cadd_training_leakyt.parquet
+  table: ${PERLOF_DATA}/alternate_training_objective/cadd/cadd_training_leakyt.parquet
   label_column: label            # 1 simulated (proxy-deleterious), 0 human-derived (proxy-neutral)
-  train_column: train_leakyt_genes  # CADD's coding variants of PERLoF's training genes
+  train_column: train_coding     # CADD's coding variants outside the validation genes
   val_column: val_coding         # the coding variants of the validation genes (10% of the genes outside PERLoF's 246)
 
 model:

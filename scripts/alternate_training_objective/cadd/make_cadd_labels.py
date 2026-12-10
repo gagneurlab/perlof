@@ -36,10 +36,10 @@ Steps:
 
 Writes --out (parquet) and prints the counts per arm, split, label and consequence class.
 
-    python analysis/model_objectives/cadd/make_cadd_labels.py \\
-        --labels $PERLOF_DATA/model_objective/cadd/annotation/cadd_labels.parquet \\
-        --annotations $PERLOF_DATA/model_objective/cadd/annotation/vep_annotations_processed_cadd_fill_na.parquet \\
-        --out $PERLOF_DATA/model_objective/cadd/cadd_training.parquet
+    python scripts/alternate_training_objective/cadd/make_cadd_labels.py \\
+        --labels $PERLOF_DATA/alternate_training_objective/cadd/annotation/cadd_labels.parquet \\
+        --annotations $PERLOF_DATA/alternate_training_objective/cadd/annotation/vep_annotations_processed_cadd_fill_na.parquet \\
+        --out $PERLOF_DATA/alternate_training_objective/cadd/cadd_training.parquet
 """
 
 import argparse
@@ -59,7 +59,7 @@ from avi.make_avi_labels import CLASSES, SEVERITY  # noqa: E402
 CHROMS = [f"chr{c}" for c in [*range(1, 23), "X", "Y"]]
 VAL_FRACTION = 0.1
 BLOCK = 1_000_000
-ANNOTATION_DIR = f"{DATA_ROOT}/model_objective/cadd/annotation"
+ANNOTATION_DIR = f"{DATA_ROOT}/alternate_training_objective/cadd/annotation"
 
 
 def extra_consequences(schema, features):

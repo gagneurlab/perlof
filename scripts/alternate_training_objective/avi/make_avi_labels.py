@@ -6,7 +6,7 @@ Inputs:
 - --annotations: the processed gnomAD annotation table (one row per variant and gene);
 - --fasta: the GRCh38 FASTA of the VEP runs (with .fai), for the trinucleotide context.
 
-Steps (model_objectives/AVI_PLAN.md, sections 1-3):
+Steps (AVI's Methods, medRxiv 10.64898/2026.09.16.26363192; README.md):
 1. Observed genome variants (AC > 0; PASS only unless --all-filters) inside cds_regions.bed (CDS and
    stop codons +-100 bp; only a prefilter, the region fetch_gnomad_faf.py downloads).
 2. Label (FAF95_GRPMAX = fafmax_faf95_max): 1 rare if < 0.001 or missing (too few carriers for a FAF),

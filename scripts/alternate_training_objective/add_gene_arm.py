@@ -13,7 +13,7 @@ The new columns follow the rules of the table's builder exactly, only with these
 The table's row order is kept, which the resamples depend on; as a check, b_d{k} / train_genes246 are
 rebuilt from in_perlof_genes the same way and must equal the stored columns.
 
-    python analysis/model_objectives/add_gene_arm.py avi \\
+    python scripts/alternate_training_objective/add_gene_arm.py avi \\
         --table .../avi/avi_training.parquet --out .../avi/avi_training_leakyt.parquet \\
         --genes-from .../experiments/perlof_leakyt/training_table.parquet --name leakyt
 """

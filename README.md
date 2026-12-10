@@ -18,7 +18,8 @@ src/perlof/
   scoring.py             scoring variants with a trained model (CLI: perlof-score)
   vep_benchmarks.py      benchmark metrics used by analysis/
 scripts/                 the training table (build_training_table.py), crossfit training and
-                         scoring (sumstats_crossfit.py), seed ensembles (sumstats_ensemble.sh)
+                         scoring (sumstats_crossfit.py), seed ensembles (sumstats_ensemble.sh),
+                         the model trained on other objectives (alternate_training_objective/)
 configs/                 genebass_sumstats.yaml (the PERLoF model and its training),
                          training_table.yaml (how its training data is made), benchmark configs
 analysis/                analyses and paper figures, see analysis/README.md

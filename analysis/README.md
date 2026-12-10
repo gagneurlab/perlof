@@ -14,13 +14,13 @@ commands in `scripts/`, and the data-preparation pipelines in `utils/`.
 | `perlof_atlas/` | PERLoF on every possible coding SNV |
 | `score_monotonicity/` | how PERLoF responds when one input score is varied |
 | `feature_correlations/` | how PERLoF depends on its inputs: monotonicity of the current model (p29) in every input |
-| `model_objectives/` | the same model trained on other objectives (AVI's rare vs common, CADD's): is PERLoF's objective the better one? |
+| `alternate_training_objective/` | the same model trained on other objectives (AVI's rare vs common, CADD's): is PERLoF's objective the better one? Training and benchmarks in `scripts/alternate_training_objective/` |
 
 Local only (in `.gitignore`, not tracked): `data/` and `paper_figures/output/` (saved figures).
 
 `data/` (`paper_style.DATA_DIR`) holds every table the notebooks share: the panel tables directly in it, each
 data-notebook export with several files in a folder of its own (`perlof_benchmarks_<PERLOF>/`, `perlof_atlas_<PERLOF>/`,
-`model_objectives/`), and downloaded data in `external/`.
+`alternate_training_objective/`), and downloaded data in `external/`.
 
 ## Conventions
 

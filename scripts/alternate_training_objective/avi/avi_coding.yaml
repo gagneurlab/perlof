@@ -10,7 +10,7 @@ base_config: ${PERLOF_DATA}/experiments/perlof_leakyt/config.yaml
 base_seed: 1000                                # global seed = base_seed + 100 * dataset + seed
 
 data:
-  table: ${PERLOF_DATA}/model_objective/avi/avi_training_leakyt.parquet
+  table: ${PERLOF_DATA}/alternate_training_objective/avi/avi_training_leakyt.parquet
   label_column: label            # 1 rare (FAF95_GRPMAX < 0.001), 0 common
   train_column: a_d{dataset}     # AVI's balanced resample k of the training chromosomes
   val_column: val_balanced       # the validation chromosomes, balanced once (seed 0)

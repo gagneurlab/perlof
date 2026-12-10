@@ -3,7 +3,7 @@
 code reads for PERLoF.
 
     python score_benchmarks.py --exp-dir EXP_DIR --out-dir SCORES_DIR [--sets genebass proteingym clinvar]
-    python ../_shared/benchmarks.py --out-dir OUT --models perlof=PERLOF_DIR avi_coding=SCORES_DIR \\
+    python analysis/_shared/benchmarks.py --out-dir OUT --models perlof=PERLOF_DIR avi_coding=SCORES_DIR \\
         --no-rerun --benchmarks ukbbgym proteingym clinvar --strata coding
 
 Writes SCORES_DIR/benchmark_scores/<set>.parquet (id, region, score, model) for the same rows

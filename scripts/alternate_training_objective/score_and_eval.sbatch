@@ -3,11 +3,11 @@
 # per arm its ensemble (select_ensemble.py), its scores of the benchmark variant sets
 # (score_benchmarks.py, on the GPU), then the benchmarks against PERLoF (eval_objectives.py).
 # Submit from the repo root, in the env with polars / torch / perlof (the job inherits it):
-#   sbatch analysis/model_objectives/score_and_eval.sbatch
+#   sbatch scripts/alternate_training_objective/score_and_eval.sbatch
 # The arms' run and output directories keep their training-time names (<arm>_leakyt); the
 # benchmarks name them avi_coding, avi_perlof_genes, cadd_coding and cadd_perlof_genes.
 # Writes $OUT/<arm>/{ensemble.yaml,benchmark_scores/} and $OUT/bench_{avi,cadd}/ ({all,unseen}/ per
-# unit, summary.parquet). Then: model_objectives_data.ipynb.
+# unit, summary.parquet). Then: alternate_training_objective_data.ipynb.
 #SBATCH --job-name=objectives_eval
 #SBATCH --output=%x_%j.out
 #SBATCH --ntasks=1
@@ -20,8 +20,8 @@ set -euo pipefail
 : "${PERLOF_DATA:?set PERLOF_DATA to the data root (README.md)}"
 REPO=${SLURM_SUBMIT_DIR:?}
 [[ -f $REPO/src/perlof/__init__.py ]] || { echo "submit from the repo root ($REPO is not)" >&2; exit 1; }
-D=$REPO/analysis/model_objectives
-O=$PERLOF_DATA/model_objective
+D=$REPO/scripts/alternate_training_objective
+O=$PERLOF_DATA/alternate_training_objective
 E=$PERLOF_DATA/experiments
 OUT=$O/eval_leakyt_coding
 export PYTHONPATH=$REPO/src
@@ -55,4 +55,4 @@ python $D/eval_objectives.py --out-dir $OUT/bench_avi \
 python $D/eval_objectives.py --out-dir $OUT/bench_cadd \
     --models perlof=$E/perlof_leakyt cadd_coding=$OUT/cadd_coding_leakyt cadd_perlof_genes=$OUT/cadd_leakyt_genes \
     --exclude-ids $O/cadd/annotation/cadd_labels.parquet
-echo "done; next: analysis/model_objectives/model_objectives_data.ipynb"
+echo "done; next: analysis/alternate_training_objective/alternate_training_objective_data.ipynb"

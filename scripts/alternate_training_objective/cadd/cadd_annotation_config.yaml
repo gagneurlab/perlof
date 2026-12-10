@@ -20,9 +20,9 @@
 #   snakemake --snakefile $R/utils/annotation/Snakefile \
 #             --workflow-profile <your snakemake profile> \
 #             --configfile $R/utils/annotation/config/local.yaml \
-#                          $R/analysis/model_objectives/cadd/cadd_annotation_config.yaml perlof
+#                          $R/scripts/alternate_training_objective/cadd/cadd_annotation_config.yaml perlof
 
-annotation_dir: ${PERLOF_DATA}/model_objective/cadd/annotation
+annotation_dir: ${PERLOF_DATA}/alternate_training_objective/cadd/annotation
 
 gene_filters: null
 

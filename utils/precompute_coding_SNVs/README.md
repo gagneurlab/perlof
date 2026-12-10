@@ -9,7 +9,7 @@ reduced to their coding rows (`coding_snvs.py`) and scored (`score_perlof.py`).
 `build_exonic_variants.py` builds the variant set the coding SNVs are taken from: every SNV in the exons of the
 GENCODE 47 protein-coding genes (all transcripts, UTRs included), extended by 100 bp on each
 side of every exon, plus every Genebass SNV outside these regions. `cds_regions.bed` holds the
-CDS and stop codons ±100 bp (the coding regions of `analysis/model_objectives`); the SNVs that
+CDS and stop codons ±100 bp (the coding regions of `scripts/alternate_training_objective`); the SNVs that
 are scored are chosen by their consequence instead (`coding_snvs.py`).
 
 ## Reference versions
