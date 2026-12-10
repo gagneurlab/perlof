@@ -6,9 +6,10 @@
 
 `--model-dir` holds `best_model.ckpt`. The checkpoint carries the annotation list, the scaling
 fitted on its training variants and the model class, so nothing else is needed. The annotation
-file needs `id`, `region` and the model's annotation columns, raw (unscaled); absent consequence one-hots and nulls are 0. The output has the
-columns id, region and `<model-name>`. `scripts/sumstats_crossfit.py --apply` scores each variant
-with the models of a crossfit experiment that have not seen it, through `cmd_vep`.
+file needs `id`, `region` and the model's annotation columns, raw (unscaled), without nulls or
+NaNs; absent consequence one-hots are 0. The output has the columns id, region and
+`<model-name>`. `scripts/sumstats_crossfit.py --apply` scores each variant with the models of a
+crossfit experiment that have not seen it, through `cmd_vep`.
 """
 
 import argparse
@@ -52,7 +53,7 @@ def cmd_vep(args):
     logger.info(f"{type(model).__name__} on {device}: {len(anno_cols)} annotations, {len(standardize_dict)} scaled")
 
     logger.info(f"Scoring variants from {args.annotation_file}")
-    # absent consequence one-hots and nulls become 0; any other missing column is an error
+    # absent consequence one-hots become 0; a null, NaN or other missing column is an error
     annotations = fill_annotations(pl.scan_parquet(args.annotation_file), anno_cols, args.annotation_file)
     # Collect id+region once; use this same frame for scoring to guarantee
     # that row order is identical between the id/region columns and variant_scores.

@@ -124,23 +124,29 @@ def route(keys, rows):
 
 
 def fill_annotations(annotations: pl.LazyFrame, anno_cols, source="the annotations") -> pl.LazyFrame:
-    """`annotations` with the consequence one-hots it lacks (no variant has that consequence) as 0
-    and nulls in the annotation columns as 0 (older files left the protein domain flags null for
-    variants outside any gene). Any other missing annotation is an error."""
+    """`annotations` with the consequence one-hots it lacks (no variant has that consequence) as 0.
+    A null or NaN in an annotation column is an error: a missing score has the annotation pipeline's
+    fill value and its `_is_na` flag (`fill_missing` writes them), never a 0. So is any other
+    missing column."""
     present = set(annotations.collect_schema().names())
     absent = [c for c in anno_cols if c not in present and c.startswith("consequence_")]
     if absent:
         logger.warning("Filling absent consequence columns with 0: %s", absent)
         annotations = annotations.with_columns(pl.lit(0, dtype=pl.Float32).alias(c) for c in absent)
-    missing = [c for c in [*KEY, *anno_cols] if c not in annotations.collect_schema().names()]
+    schema = annotations.collect_schema()
+    missing = [c for c in [*KEY, *anno_cols] if c not in schema.names()]
     if missing:
         raise ValueError(f"{source} lacks {len(missing)} column(s) the model needs: {missing}")
-    schema = annotations.collect_schema()
-    n_null = annotations.select(pl.col(anno_cols).null_count()).collect().row(0, named=True)
-    n_null = {c: n for c, n in n_null.items() if n}
-    if n_null:
-        logger.warning("Filling nulls with 0 in %s (null counts: %s)", source, n_null)
-        annotations = annotations.with_columns(pl.col(c).fill_null(pl.lit(0).cast(schema[c])) for c in n_null)
+    n_missing = annotations.select(
+        (pl.col(c).is_null() | pl.col(c).is_nan()).sum() if schema[c].is_float() else pl.col(c).null_count()
+        for c in anno_cols
+    ).collect().row(0, named=True)
+    n_missing = {c: n for c, n in n_missing.items() if n}
+    if n_missing:
+        raise ValueError(
+            f"{source} has nulls or NaNs in {len(n_missing)} annotation column(s) (counts: {n_missing}); "
+            "a missing score needs the annotation pipeline's fill value and its _is_na flag"
+        )
     return annotations
 
 
@@ -392,7 +398,7 @@ def score(bundle, annotations, coding_only=False, chunk_size=CHUNK_SIZE) -> pl.D
 
     A missing score may be given as null: it gets the annotation pipeline's fill value and its
     `_is_na` flag set (`fill_missing`; the flag columns may then be left out). Absent consequence
-    columns and any other null are 0 (`fill_annotations`).
+    columns are 0; any other null or NaN is an error (`fill_annotations`).
 
     Rows that are not coding (`is_coding`) get a score that means nothing: they are counted in a
     warning, and dropped with `coding_only`."""
