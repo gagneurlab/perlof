@@ -20,7 +20,7 @@ PATTERN = re.compile(
     r"|\bouga\d"
 )
 # our local config (removed before publication), generated metadata
-EXEMPT = {"utils/annotation/config/local.yaml"}
+EXEMPT = {"utils/annotation/config/local.yaml", "tests/test_public_paths.py"}
 EXEMPT_PREFIXES = ("analysis/data/",)
 TEXT_SUFFIXES = {".py", ".sh", ".sbatch", ".yaml", ".yml", ".md", ".toml", ".cfg", ".txt", ".smk", ".ipynb", ""}
 
