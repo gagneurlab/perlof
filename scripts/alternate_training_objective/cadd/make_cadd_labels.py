@@ -1,8 +1,8 @@
 """Build the CADD-objective training table: CADD v1.7's training variants with CADD's labels, PERLoF's
-features and the splits of the three arms.
+features and the splits of the two arms.
 
 PERLoF is the released model: its training table (--perlof-table) gives the features (its
-annotation columns) and the training genes (the genes of its units).
+annotation columns). The splits do not depend on PERLoF's training genes.
 
 Inputs:
 - --labels: cadd_labels.parquet of cadd_variants.py (one row per CADD training line: id, label 1
@@ -21,21 +21,18 @@ Steps:
    - arm_a_row: the rule over all of the variant's rows (arm A). Variants without a gene
      (intergenic) have one row.
    - is_coding: the rule over the variant's coding rows only (a coding consequence or a LOFTEE call,
-     `perlof.release.is_coding`, PERLoF's coding definition; as make_avi_labels.py); arms B and C.
+     `perlof.release.is_coding`, PERLoF's coding definition; as make_avi_labels.py); arm B.
      A variant without a coding row has none.
    Usually both pick the same row. Where they differ (arm A's row is not coding, e.g. CADD's gene
    is one where the variant is intronic), the variant has two rows, one per flag.
    The label rows keep their duplicates: the 79,186 variants in both CADD classes enter twice, once
    per label, as in CADD's training matrix.
-3. in_perlof_genes: the row's gene is one of PERLoF's training genes.
-4. Validation: 10% of the genes outside PERLoF's training genes (seed 0), and for variants without a gene 10% of
-   the 1-Mb blocks (seed 0), both drawn from arm A's rows (so arm A's splits do not depend on the
-   coding rows); a row is in validation if its gene / block is. A coding row whose gene has no arm A
-   row is never in validation. PERLoF's genes are never in validation, so arm C trains on all their
-   coding variants and is validated on the same set as arm B (as the AVI arms).
+3. Validation: 10% of the genes (seed 0), and for variants without a gene 10% of the 1-Mb blocks
+   (seed 0), both drawn from arm A's rows (so arm A's splits do not depend on the coding rows); a row
+   is in validation if its gene / block is. A coding row whose gene has no arm A row is never in
+   validation.
    - train_all / val_all: arm A (arm_a_row);
-   - train_coding / val_coding: arm B (is_coding); arm C validates on val_coding too;
-   - train_perlof_genes: arm C (train_coding and in_perlof_genes).
+   - train_coding / val_coding: arm B (is_coding).
 
 Writes --out (parquet) and prints the counts per arm, split, label and consequence class.
 
@@ -57,7 +54,7 @@ from perlof.release import CODING_COLUMNS, is_coding
 from perlof.sumstats_data import annotation_columns
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from avi.make_avi_labels import CLASSES, SEVERITY, training_genes  # noqa: E402
+from avi.make_avi_labels import CLASSES, SEVERITY  # noqa: E402
 
 CHROMS = [f"chr{c}" for c in [*range(1, 23), "X", "Y"]]
 VAL_FRACTION = 0.1
@@ -85,13 +82,11 @@ def main():
     p.add_argument(
         "--perlof-table",
         default=f"{DATA_ROOT}/experiments/perlof/training_table.parquet",
-        help="the released PERLoF's training table: its annotation columns are the features written, "
-        "the genes of its units PERLoF's training genes",
+        help="the released PERLoF's training table: its annotation columns are the features written",
     )
     args = p.parse_args()
 
     features = annotation_columns(args.perlof_table)
-    perlof_genes = training_genes(args.perlof_table)
     schema = pl.scan_parquet(args.annotations).collect_schema()
     missing = [c for c in features if c not in schema]
     if missing:
@@ -114,7 +109,7 @@ def main():
     print(f"annotations: {ann.height:,} rows, {ann['id'].n_unique():,} variants", flush=True)
 
     # 2. one row per variant and arm: CADD's gene, else the most severe consequence, then gene id;
-    #    over all rows (arm A) and over the coding rows (arms B, C)
+    #    over all rows (arm A) and over the coding rows (arm B)
     labels = pl.read_parquet(args.labels)
     cadd_gene = labels.group_by("id").agg(pl.col("cadd_gene_id").drop_nulls().min())
     rank = pl.lit(len(severity))
@@ -149,15 +144,10 @@ def main():
     if n_a != labels.height:
         raise ValueError(f"{labels.height - n_a:,} label rows without annotation")
 
-    # 3. PERLoF genes
-    d = d.with_columns(
-        pl.col("region").is_in(list(perlof_genes)).fill_null(False).alias("in_perlof_genes"),
-        (pl.col("chrom") + ":" + (pl.col("pos") // BLOCK).cast(pl.String)).alias("_block"),
-    )
-
-    # 4. splits, drawn from arm A's rows
+    # 3. splits, drawn from arm A's rows
+    d = d.with_columns((pl.col("chrom") + ":" + (pl.col("pos") // BLOCK).cast(pl.String)).alias("_block"))
     a = d.filter(pl.col("arm_a_row"))
-    genes = a.filter(pl.col("region").is_not_null() & ~pl.col("in_perlof_genes"))["region"].unique()
+    genes = a.filter(pl.col("region").is_not_null())["region"].unique()
     val_genes = sample(genes.to_numpy(), VAL_FRACTION, 0)
     blocks = a.filter(pl.col("region").is_null())["_block"].unique()
     val_blocks = sample(blocks.to_numpy(), VAL_FRACTION, 0)
@@ -169,12 +159,9 @@ def main():
         (~pl.col("_val") & pl.col("arm_a_row")).alias("train_all"),
         (pl.col("_val") & pl.col("is_coding")).alias("val_coding"),
         (~pl.col("_val") & pl.col("is_coding")).alias("train_coding"),
-        (~pl.col("_val") & pl.col("is_coding") & pl.col("in_perlof_genes")).alias("train_perlof_genes"),
     )
-    if d.filter(pl.col("in_perlof_genes") & pl.col("_val")).height:
-        raise AssertionError("a PERLoF training gene is in validation")
     d = d.drop("_block", "_val")
-    print(f"val genes {len(val_genes):,} of {genes.len():,} (outside PERLoF's training genes); val blocks {len(val_blocks):,} of {blocks.len():,}")
+    print(f"val genes {len(val_genes):,} of {genes.len():,}; val blocks {len(val_blocks):,} of {blocks.len():,}")
 
     order = {c: i for i, c in enumerate(CHROMS)}
     d = d.with_columns(pl.col("chrom").replace_strict(order, default=99).alias("_c")).sort(
@@ -182,8 +169,8 @@ def main():
     ).drop("_c")
     front = [
         "id", "chrom", "pos", "ref", "alt", "region", "label", "kind", "cadd_consequence", "cadd_gene_id",
-        "cadd_raw", "cadd_phred", "arm_a_row", "is_coding", "in_perlof_genes",
-        "train_all", "val_all", "train_coding", "val_coding", "train_perlof_genes",
+        "cadd_raw", "cadd_phred", "arm_a_row", "is_coding",
+        "train_all", "val_all", "train_coding", "val_coding",
     ]
     d = d.select(front + features + extra)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
@@ -197,8 +184,7 @@ def main():
     with pl.Config(tbl_rows=-1, tbl_cols=-1, tbl_width_chars=200):
         rows = []
         for arm, col in [
-            ("A train", "train_all"), ("A val", "val_all"), ("B train", "train_coding"),
-            ("B/C val", "val_coding"), ("C train", "train_perlof_genes"),
+            ("A train", "train_all"), ("A val", "val_all"), ("B train", "train_coding"), ("B val", "val_coding"),
         ]:
             rows.append(d.filter(pl.col(col)).with_columns(cls).group_by("class", "label").len().with_columns(pl.lit(arm).alias("set")))
         print("rows by set, class and label:")
@@ -208,7 +194,7 @@ def main():
             {"set": col, "SNV": int(d.filter(pl.col(col) & (pl.col("kind") == "SNV")).height),
              "InDel": int(d.filter(pl.col(col) & (pl.col("kind") == "InDel")).height),
              "genes": int(d.filter(pl.col(col))["region"].n_unique())}
-            for col in ["train_all", "val_all", "train_coding", "val_coding", "train_perlof_genes"]
+            for col in ["train_all", "val_all", "train_coding", "val_coding"]
         ]))
 
 

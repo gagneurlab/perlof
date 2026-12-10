@@ -1,5 +1,5 @@
 # PERLoF's model trained on AVI's objective and training strategy (AlphaGenome Atlas, Methods),
-# arm A: gnomAD v4.1 genome coding variants of all genes. See ../README.md.
+# gnomAD v4.1 genome coding variants of all genes. See ../README.md.
 #
 # Features and architecture: base_config's annotations (its training table's) and model (perlof:
 # leaky tanh, LOFTEE HC/LC among the inputs, of the GPN scores only GPN-Star M), with only the
