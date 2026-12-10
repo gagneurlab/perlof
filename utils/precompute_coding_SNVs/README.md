@@ -127,7 +127,7 @@ python utils/precompute_coding_SNVs/build_release_table.py \
     --exp-dir $PERLOF_DATA/experiments/perlof_final \
     --annotations $A/coding_vep_annotations_processed_cadd_fill_na.parquet \
     --scores $PERLOF_DATA/experiments/perlof_final/coding_snvs_gencode47_scores.parquet \
-    --output $PERLOF_DATA/release/perlof_coding_snvs_perlof_leakyt_gencode47
+    --output $PERLOF_DATA/release/perlof_coding_snvs_perlof_gencode47
 ```
 
 ### Open: check on the cluster

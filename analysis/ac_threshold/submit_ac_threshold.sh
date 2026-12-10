@@ -1,6 +1,6 @@
 #!/bin/bash
 # PERLoF trained on the variants up to a higher allele count: one ensemble experiment per
-# threshold in ACS, perlof_ac<T> (directory perlof_leakyt_ac<T>), whose config is PERLoF's with only
+# threshold in ACS, perlof_ac<T>, whose config is PERLoF's with only
 # data.max_allele_count = T. AC 1 is PERLoF itself (not trained again).
 #
 #   bash analysis/ac_threshold/submit_ac_threshold.sh train    # build the tables, submit the seed jobs
@@ -17,7 +17,7 @@ set -euo pipefail
 : "${PERLOF_DATA:?set PERLOF_DATA to the data root (README.md)}"
 STEP=${1:?train, score or eval}
 EXPERIMENTS=$PERLOF_DATA/experiments
-REFERENCE=$EXPERIMENTS/perlof_leakyt
+REFERENCE=$EXPERIMENTS/perlof
 ACS=(5 10 20 50)
 EVAL_DIR=$EXPERIMENTS/ac_threshold_eval
 REPO=$(pwd)
@@ -32,7 +32,7 @@ export PYTHON
 
 if [[ $STEP == eval ]]; then
     models=("perlof=$REFERENCE")
-    for ac in "${ACS[@]}"; do models+=("perlof_ac$ac=$EXPERIMENTS/perlof_leakyt_ac$ac"); done
+    for ac in "${ACS[@]}"; do models+=("perlof_ac$ac=$EXPERIMENTS/perlof_ac$ac"); done
     "$PYTHON" scripts/alternate_training_objective/eval_objectives.py --out-dir "$EVAL_DIR" --subsets all --models "${models[@]}"
     cp "$EVAL_DIR/summary.parquet" analysis/data/fig_ac_threshold_bench.parquet
     for b in ukbbgym proteingym clinvar; do
@@ -42,7 +42,7 @@ if [[ $STEP == eval ]]; then
 fi
 
 for ac in "${ACS[@]}"; do
-    exp=$EXPERIMENTS/perlof_leakyt_ac$ac
+    exp=$EXPERIMENTS/perlof_ac$ac
     case $STEP in
     train)
         mkdir -p "$exp"
@@ -71,7 +71,7 @@ import yaml
 
 path, ac = sys.argv[1], int(sys.argv[2])
 cfg = yaml.safe_load(open(path))
-if cfg["data"]["max_allele_count"] != ac or any("/perlof_leakyt/" in m for m in cfg.get("ensemble_of", [])):
+if cfg["data"]["max_allele_count"] != ac or any("/perlof/" in m for m in cfg.get("ensemble_of", [])):
     sys.exit(f"{path} is not PERLoF with max_allele_count {ac}: remove it and run again")
 PY
         scripts/sumstats_ensemble.sh "$exp"

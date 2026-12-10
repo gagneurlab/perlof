@@ -64,10 +64,10 @@ to run while trained runs of the current tables exist (move them away to retrain
 
 | path | what |
 |---|---|
-| `$O/avi/avi_training_leakyt.parquet`, `$O/cadd/cadd_training_leakyt.parquet` | the training tables (labels, splits, resamples, features) |
+| `$O/avi/avi_training.parquet`, `$O/cadd/cadd_training.parquet` | the training tables (labels, splits, resamples, features) |
 | `$O/{avi,cadd}/experiments/<arm>/d<resample>_s<seed>/` | one run: `best_model.ckpt`, `summary.yaml`, `logs/metrics.csv` |
-| `$O/eval_leakyt_coding/<arm>/` | the ensemble (`ensemble.yaml`) and its scores of the benchmark sets (`benchmark_scores/`) |
-| `$O/eval_leakyt_coding/bench_{avi,cadd}/` | the benchmarks: per unit (`{all,unseen}/<benchmark>.parquet`) and `summary.parquet` |
+| `$O/eval_coding/<arm>/` | the ensemble (`ensemble.yaml`) and its scores of the benchmark sets (`benchmark_scores/`) |
+| `$O/eval_coding/bench_{avi,cadd}/` | the benchmarks: per unit (`{all,unseen}/<benchmark>.parquet`) and `summary.parquet` |
 | `analysis/data/alternate_training_objective/` | the data notebook's tables: `bench.parquet` (the figure's), `arms.parquet`, `units_<benchmark>.parquet`, `meta.json` |
 
 Subset `unseen` leaves out the benchmark variants at positions of the objective's training or
@@ -139,5 +139,5 @@ root; not part of the pipeline above):
 EXP=$PERLOF_DATA/alternate_training_objective/cadd/experiments
 D=$PWD/scripts/alternate_training_objective/cadd  # absolute: the job runs in $EXP
 PARALLEL=4 STAGGER=600 sbatch --chdir "$EXP" --output "$EXP/cadd_sweep_%j.out" \
-    "$D/train_cadd.sbatch" "$D/cadd_all.yaml" "$EXP/cadd_all_leakyt"
+    "$D/train_cadd.sbatch" "$D/cadd_all.yaml" "$EXP/cadd_all"
 ```

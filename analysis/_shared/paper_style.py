@@ -46,8 +46,6 @@ FONT_FAMILY = next(family for family in FONT_FAMILIES if family in _installed_fo
 
 PERLOF = "perlof"
 PERLOF = os.environ.get("PERLOF_MODEL") or PERLOF
-# the model's experiment directory (under DATA_ROOT/experiments): the released model was trained as perlof_leakyt
-PERLOF_EXPERIMENT = {"perlof": "perlof_leakyt"}.get(PERLOF, PERLOF)
 
 print('using PERLoF model', PERLOF)
 

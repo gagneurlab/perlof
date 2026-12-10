@@ -146,7 +146,7 @@ training:
 
 # Written by scripts/sumstats_ensemble.sh: the members, whose mean score is this experiment's.
 ensemble_of:
-- ${PERLOF_DATA}/experiments/perlof_leakyt/seed0
-- ${PERLOF_DATA}/experiments/perlof_leakyt/seed1
-- ${PERLOF_DATA}/experiments/perlof_leakyt/seed2
-- ${PERLOF_DATA}/experiments/perlof_leakyt/seed3
+- ${PERLOF_DATA}/experiments/perlof/seed0
+- ${PERLOF_DATA}/experiments/perlof/seed1
+- ${PERLOF_DATA}/experiments/perlof/seed2
+- ${PERLOF_DATA}/experiments/perlof/seed3

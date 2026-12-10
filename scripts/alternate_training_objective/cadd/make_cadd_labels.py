@@ -39,7 +39,7 @@ Writes --out (parquet) and prints the counts per arm, split, label and consequen
     python scripts/alternate_training_objective/cadd/make_cadd_labels.py \\
         --labels $PERLOF_DATA/alternate_training_objective/cadd/annotation/cadd_labels.parquet \\
         --annotations $PERLOF_DATA/alternate_training_objective/cadd/annotation/vep_annotations_processed_cadd_fill_na.parquet \\
-        --out $PERLOF_DATA/alternate_training_objective/cadd/cadd_training.parquet
+        --out $PERLOF_DATA/alternate_training_objective/cadd/cadd_training_base.parquet
 """
 
 import argparse

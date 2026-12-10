@@ -3,14 +3,14 @@
 #
 # Features and architecture: base_config's annotations (its training table's) and model (perlof:
 # leaky tanh, LOFTEE HC/LC among the inputs, of the GPN scores only GPN-Star M), with only the
-# overrides below. The training table comes from make_avi_labels.py and add_gene_arm.py (the leakyt_d
+# overrides below. The training table comes from make_avi_labels.py and add_gene_arm.py (the released_d
 # columns).
 
-base_config: ${PERLOF_DATA}/experiments/perlof_leakyt/config.yaml
+base_config: ${PERLOF_DATA}/experiments/perlof/config.yaml
 base_seed: 1000                                # global seed = base_seed + 100 * dataset + seed
 
 data:
-  table: ${PERLOF_DATA}/alternate_training_objective/avi/avi_training_leakyt.parquet
+  table: ${PERLOF_DATA}/alternate_training_objective/avi/avi_training.parquet
   label_column: label            # 1 rare (FAF95_GRPMAX < 0.001), 0 common
   train_column: a_d{dataset}     # AVI's balanced resample k of the training chromosomes
   val_column: val_balanced       # the validation chromosomes, balanced once (seed 0)

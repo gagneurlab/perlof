@@ -14,8 +14,8 @@ The table's row order is kept, which the resamples depend on; as a check, b_d{k}
 rebuilt from in_perlof_genes the same way and must equal the stored columns.
 
     python scripts/alternate_training_objective/add_gene_arm.py avi \\
-        --table .../avi/avi_training.parquet --out .../avi/avi_training_leakyt.parquet \\
-        --genes-from .../experiments/perlof_leakyt/training_table.parquet --name leakyt
+        --table .../avi/avi_training_base.parquet --out .../avi/avi_training.parquet \\
+        --genes-from .../experiments/perlof/training_table.parquet --name released
 """
 
 import argparse
@@ -56,7 +56,7 @@ def main():
     p.add_argument("objective", choices=["avi", "cadd"])
     p.add_argument("--table", required=True, help="the training table of make_avi_labels.py / make_cadd_labels.py")
     p.add_argument("--genes-from", required=True, help="a PERLoF training table: its units' genes")
-    p.add_argument("--name", required=True, help="names the new columns, e.g. leakyt")
+    p.add_argument("--name", required=True, help="names the new columns, e.g. released")
     p.add_argument("--out", required=True)
     args = p.parse_args()
 
