@@ -104,8 +104,6 @@ def at_part(path, wildcards):
 
 
 # ── Targets: which tools and columns each table has ──────────────────────────
-# TODO: a third target for scoring indels without the SNV-only scores (README.md, "TODO: indel
-# scoring setup").
 
 # PERLoF's inputs come from VEP (step 1) and these sources
 PERLOF_TOOLS = [

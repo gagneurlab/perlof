@@ -68,3 +68,5 @@ analysis/model_objectives/dev/
 *.log
 *.csv
 *.json
+# local notes (open tasks)
+/dev/
