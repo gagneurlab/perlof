@@ -43,7 +43,6 @@ import pandas as pd
 import polars as pl
 import yaml
 from plotnine import *
-from plotnine.composition import Beside, Stack, plot_spacer
 from scipy import stats
 
 HERE = Path(__file__).resolve().parent
@@ -55,7 +54,6 @@ from perlof.paths import load_yaml  # noqa: E402
 from perlof.vep_benchmarks import CODING_COLUMNS, COORDS, variant_id  # noqa: E402
 
 DEFAULT_CONFIG = REPO / "configs" / "perlof_benchmarks.yaml"
-PAPER_FIG_DIR = REPO / "analysis" / "paper_figures" / "benchmarks"  # where the notebooks save their svgs
 SCORE_DIR = "benchmark_scores"  # score_variants output, in each experiment dir
 
 BENCHMARKS = ["ukbbgym", "proteingym", "clinvar", "pg_vs_clinvar", "cosmic_vs_clinvar_benign", "cosmic_vs_gnomad"]
@@ -109,8 +107,6 @@ SNP = (pl.col("ref").str.len_chars() == 1) & (pl.col("alt").str.len_chars() == 1
 # structured protein regions in the benchmark annotation: plddt_ordered = AlphaFold pLDDT > 70,
 # and 0 with plddt_ordered_is_na = 1 where the variant has no protein position / model
 PLDDT_COLS = ["plddt_ordered", "plddt_ordered_is_na"]
-HAS_PLDDT = pl.col("plddt_ordered_is_na") == 0
-STRUCTURED = pl.col("plddt_ordered") == 1
 FALLBACK_COLOR = "#9E9E9E"
 
 
@@ -735,55 +731,6 @@ def _not_applicable(a, names):
     return missing | (pl.col(f"{a}_is_na") == 1) if f"{a}_is_na" in names else missing
 
 
-VARIANT_CLASS = (
-    pl.when(pl.col("loftee_hc").fill_null(0) == 1).then(pl.lit("LOFTEE HC"))
-    .when(MISSENSE).then(pl.lit("missense"))
-    .when(pl.col("consequence_synonymous_variant").fill_null(0) == 1).then(pl.lit("synonymous"))
-    .otherwise(pl.lit("other"))
-)
-
-
-def ukbbgym_variance_missing_values(cfg, models, genebass_scores, stratum="coding"):
-    """How the master table holds a score that does not apply to a variant: per score and variant
-    class (LOFTEE HC, missense, synonymous) of the singletons of `stratum`, the number of
-    variants, of nulls / non-finite values, of values flagged as imputed (`<score>_is_na`, null
-    if the table has no such column), of distinct values, the range, and the most frequent value
-    with its share (a share near 1 = filled with a constant)."""
-    s = cfg["ukbbgym_variance"]
-    lf = with_stratum_cols(
-        pl.scan_parquet(cfg["paths"]["genebass_master"])
-        .join(genebass_scores.lazy(), on=["id", "region"], how="left")
-    ).filter(SNP if s["only_snps"] else pl.lit(True), STRATA[stratum], pl.col("AC") == 1)
-    names = lf.collect_schema().names()
-    anno_cfg = benchmark_anno_config(cfg, models, "ukbbgym_variance", stratum)
-    tools = sorted(a for a in anno_cfg["annotation"] if a in names)
-    flags = [f"{a}_is_na" for a in tools if f"{a}_is_na" in names]
-    df = lf.select("id", "region", VARIANT_CLASS.alias("variant_class"), *tools, *flags).unique(["id", "region"]).collect()
-    rows = []
-    for a in tools:
-        value = pl.col(a).cast(pl.Float64)
-        rows.append(
-            df.group_by("variant_class")
-            .agg(
-                n_variants=pl.len(),
-                n_null=(value.is_null() | ~value.is_finite()).sum(),
-                n_flagged_is_na=(pl.col(f"{a}_is_na") == 1).sum().cast(pl.Int64) if f"{a}_is_na" in flags else pl.lit(None, pl.Int64),
-                n_distinct=value.n_unique(),
-                min=value.min(),
-                max=value.max(),
-                most_frequent=value.drop_nulls().mode().first(),
-                most_frequent_share=(value == value.drop_nulls().mode().first()).mean(),
-            )
-            .with_columns(annotation=pl.lit(a))
-        )
-    return (
-        pl.concat(rows, how="vertical_relaxed")
-        .join(anno_cfg.select("annotation", "label", "category"), on="annotation")
-        .select("category", "label", "annotation", "variant_class", pl.exclude("category", "label", "annotation", "variant_class"))
-        .sort("category", "label", "variant_class")
-    )
-
-
 AM_PLUS_LOFTEE = "am_plus_loftee"  # baseline of `ukbbgym_variance_benchmark`
 AM_PLUS_LOFTEE_LABEL = "AlphaMissense + LOFTEE"
 
@@ -1019,51 +966,6 @@ def _inside_vs_outside(per_side, unit_cols):
     )
 
 
-def proteingym_plddt_benchmark(cfg, models, proteingym_scores):
-    """Per (gene, assay, score) Spearman rho with the DMS score over the missense variants
-    in structured regions (`inside`, AlphaFold pLDDT > 70) and over those outside
-    (`outside`); `value` = inside - outside. Variants without a pLDDT are left out; only
-    (gene, assay) units with more than proteingym_plddt.min_variants variants on both sides,
-    for every score."""
-    s = cfg["proteingym"]
-    anno_cfg = benchmark_anno_config(cfg, models, "proteingym")
-    pg = (
-        pl.read_parquet(cfg["paths"]["proteingym"])
-        .filter(pl.col("consequence_missense_variant") == 1, HAS_PLDDT)
-        .with_columns(id_chr=pl.concat_str(pl.lit("chr"), pl.col("id")), inside=STRUCTURED)
-        .join(proteingym_scores.rename({"id": "id_chr"}), on=["id_chr", "region"], how="left")
-    )
-    tools = [a for a in anno_cfg["annotation"] if a in pg.columns]
-    index = ["file_name", "exp_readout", "id", "region", "dms_score", "inside"]
-    long = pg.select(*index, *tools).unpivot(index=index, on=tools, variable_name="annotation", value_name="annotation_score")
-    corr = proteingym_unit_correlations(long, directions(anno_cfg), s["constant_score_as_zero"], extra_group_cols=["inside"])
-    corr = corr.filter(pl.col("n_variants") > cfg["proteingym_plddt"]["min_variants"])
-    per_unit = filter_covered(_inside_vs_outside(corr, ["region", "file_name"]), ["region", "file_name"])
-    return _finish(per_unit, anno_cfg, "proteingym_plddt", "missense", cfg["min_units"])
-
-
-def clinvar_plddt_benchmark(cfg, models, clinvar):
-    """Per (gene, score) auROC of ClinVar P/LP vs. B/LB over the missense variants in
-    structured regions (`inside`, AlphaFold pLDDT > 70) and over those outside (`outside`);
-    `value` = inside - outside. Variants without a pLDDT are left out; only genes with at
-    least clinvar_plddt.min_pos P/LP and min_neg B/LB variants on both sides. `clinvar`:
-    `load_clinvar`."""
-    s = cfg["clinvar_plddt"]
-    anno_cfg = benchmark_anno_config(cfg, models, "clinvar_plddt")
-    tools = [a for a in anno_cfg["annotation"] if a in clinvar.columns]
-    df = clinvar.filter(pl.col("consequence_missense_variant") == 1, HAS_PLDDT)
-    sides = []
-    for inside in (True, False):
-        d = df.filter(STRUCTURED == inside)
-        kept = [a for a in tools if d[a].is_not_null().any()]
-        long = orient_and_penalize(d, kept, directions(anno_cfg)).unpivot(
-            index=["id", "region", "label"], on=kept, variable_name="annotation", value_name="score"
-        )
-        sides.append(per_gene_auroc(long, s["min_pos"], s["min_neg"]).with_columns(inside=pl.lit(inside)))
-    per_unit = _inside_vs_outside(pl.concat(sides).select("region", "annotation", "inside", "value"), ["region"])
-    return _finish(per_unit, anno_cfg, "clinvar_plddt", "missense", cfg["min_units"])
-
-
 def _auroc_benchmark(cfg, models, name, section, df, strata):
     """{stratum: per_gene_auroc of `df`} with the thresholds of cfg[section] and the scores
     of the stratum (`benchmark_anno_config`)."""
@@ -1294,177 +1196,6 @@ def figures(cfg, results, name, strata=DEFAULT_STRATA, kind="barplot"):
     for st in [st for st, p in plots.items() if p is None]:
         print(f"{name} / {st}: no plot (stratum skipped)")
     return {st: p for st, p in plots.items() if p is not None}
-
-
-# the multi-panel figure (`grid_figure`): rows of benchmarks, lettered a, b, ...
-GRID = [["clinvar", "proteingym", "pg_vs_clinvar"], ["cosmic_vs_clinvar_benign", "cosmic_vs_gnomad"]]
-
-
-def grid_figure(cfg, results, stratum="coding", kind="barplot", grid=GRID, figure_size=(20, 12)):
-    """The panels of `grid` for one stratum in one figure (a plotnine composition), each
-    titled with its letter and benchmark; `kind` as in `figure` (the scatter stays a
-    scatter). A panel whose benchmark was skipped (or not computed) is left empty."""
-    letters = iter("abcdefghijklmnopqrstuvwxyz")
-    ncol = max(len(row) for row in grid)
-    rows = []
-    for row in grid:
-        panels = []
-        for name in row:
-            letter = next(letters)
-            needs = ["proteingym", "clinvar"] if name == "pg_vs_clinvar" else [name]
-            p = figure(cfg, results, name, stratum, kind) if all(b in results for b in needs) else None
-            if p is None:
-                print(f"{letter} ({name}): nothing for stratum {stratum!r}, left empty")
-                panels.append(plot_spacer())
-                continue
-            panels.append(
-                p
-                + labs(title=f"{letter}   {TITLES[name]}")
-                + theme(plot_title=element_text(ha="left", weight="bold", size=13))
-            )
-        rows.append(Beside(panels + [plot_spacer()] * (ncol - len(panels))))
-    # a composition takes its size from its last plot
-    return Stack(rows) + theme(figure_size=figure_size)
-
-
-DETECTABLE_COLOR = "#4D4D4D"
-
-
-def variance_explained_plot(res, title="", show_detectable=True):
-    """Pooled variance per score of `ukbbgym_variance_benchmark` (one stratum): each
-    score's captured variance with its bootstrap CI, after a first bar for the detectable
-    variance (the ceiling; not with `show_detectable=False`); the right axis gives them as
-    % of the detectable variance. Returns a matplotlib figure (plotnine has no secondary
-    axis)."""
-    v_detect = res["V_detect"][0]
-    detectable = pd.DataFrame([{"label": "Detectable", "V": v_detect, "low": res["V_detect_low"][0],
-                                "high": res["V_detect_high"][0], "color": DETECTABLE_COLOR}])
-    df = pd.concat([
-        *([detectable] if show_detectable else []),
-        res.select("label", pl.col("V_captured").alias("V"), pl.col("ci_low").alias("low"),
-                   pl.col("ci_high").alias("high"), "color").to_pandas(),
-    ])
-    df["label"] = pd.Categorical(df["label"], categories=df["label"].tolist(), ordered=True)
-    p = (
-        ggplot(df, aes(x="label", y="V", fill="color"))
-        + geom_col()
-        + geom_errorbar(aes(ymin="low", ymax="high"), width=0.3)
-        + geom_hline(yintercept=0, linetype="dotted")
-        + scale_fill_identity()
-        + labs(x="", y=f"Variance of singleton effects ({res['n_units'][0]} gene-trait pairs)", title=title)
-        + THEME
-        + theme(figure_size=(0.32 * len(df) + 1.5, 6), axis_text_x=element_text(rotation=45, ha="right"))
-    )
-    fig = p.draw()
-    sec = fig.axes[0].secondary_yaxis(
-        "right", color="gray", functions=(lambda v: v / v_detect * 100, lambda pct: pct / 100 * v_detect)
-    )
-    sec.set_ylabel("% of detectable variance")
-    return fig
-
-
-def variance_explained_pointplot(res, title="", show_detectable=False):
-    """The captured variance per score of `ukbbgym_variance_benchmark` (one stratum) with
-    its bootstrap CI as points, best on top (as the UKBBGym correlation point plot). The
-    detectable variance (the ceiling) is given in the axis label; `show_detectable` also
-    draws it as the top row (it is several times larger than what any score captures, so
-    the scores then sit close together)."""
-    summary = res.select("annotation", "label", "color", pl.col("V_captured").alias("mean"), "ci_low", "ci_high")
-    if show_detectable:
-        detectable = pl.DataFrame({
-            "annotation": ["detectable"], "label": ["Detectable"], "color": [DETECTABLE_COLOR],
-            "mean": [res["V_detect"][0]], "ci_low": [res["V_detect_low"][0]], "ci_high": [res["V_detect_high"][0]],
-        })
-        summary = pl.concat([detectable, summary])
-    xlab = (f"Captured variance of singleton effects (95% bootstrap CI)\n"
-            f"detectable: {res['V_detect'][0]:.3f} [{res['V_detect_low'][0]:.3f}, {res['V_detect_high'][0]:.3f}], "
-            f"{res['n_units'][0]} gene-trait pairs")
-    return point_ci_plot(summary, xlab, title, ref=0)
-
-
-def plddt_scatter_plot(summary, threshold=70, title="", metric="Mean Spearman ρ", inside=">", outside="≤"):
-    """Per score: mean of `metric` inside structured regions (x) vs. outside (y). `inside`
-    / `outside`: the comparison signs of the axis labels (pLDDT `inside` threshold)."""
-    df = summary.to_pandas()
-    return (
-        ggplot(df, aes(x="inside_mean", y="outside_mean"))
-        # + geom_errorbar(aes(ymin="outside_ci_low", ymax="outside_ci_high"), width=0, color="grey")
-        # + geom_errorbarh(aes(xmin="inside_ci_low", xmax="inside_ci_high"), height=0, color="grey")
-        + geom_point(aes(fill="color"), color="black", size=3.5, stroke=0.5)
-        + geom_text(aes(label="label"), size=8, ha="left", va="bottom", nudge_x=0.0001, nudge_y=0.0001)
-        + scale_fill_identity()
-        + labs(x=f"{metric}, pLDDT {inside} {threshold}", y=f"{metric}, pLDDT {outside} {threshold}", title=title)
-        + THEME
-        + theme(figure_size=(7, 6))
-    )
-
-
-def plddt_diff_plot(summary, ci_width=1.96, title="", metric="Mean Spearman ρ"):
-    """Per score: mean paired difference of `metric` inside - outside structured regions +- CI."""
-    s = summary.rename({"value_mean": "mean", "value_ci_low": "ci_low", "value_ci_high": "ci_high"})
-    return point_ci_plot(s, f"{metric}, inside − outside structured regions (± {ci_width} s.e.m.)",
-                         title, ref=0)
-
-
-PLDDT_METRICS = {"ukbbgym_plddt": "Mean Spearman ρ with variant effect",
-                 "proteingym_plddt": "Mean Spearman ρ with DMS score", "clinvar_plddt": "Mean per-gene auROC"}
-
-
-def plddt_figure(cfg, per_unit, name, plot="scatter"):
-    """The inside vs. outside structured regions plot of `ukbbgym_plddt_benchmark`,
-    `proteingym_plddt_benchmark` or `clinvar_plddt_benchmark` (`name`: "ukbbgym_plddt" /
-    "proteingym_plddt" / "clinvar_plddt"): "scatter"
-    (mean inside vs. outside per score) or "diff" (mean paired difference +- CI). None if
-    the benchmark had too few units."""
-    if plot not in ("scatter", "diff"):
-        raise ValueError(f"plot must be 'scatter' or 'diff', not {plot!r}")
-    if per_unit is None:
-        print(f"{name}: no plot (too few units)")
-        return None
-    ci = cfg["ci_width"]
-    n = per_unit.select(UNITS[name]).n_unique()
-    title = TITLES[name].replace(": ", "\n", 1) + f" — {n} {UNIT_NAMES.get(name, 'genes')}"
-    summary = plddt_summary(per_unit, ci)
-    if plot == "diff":
-        return plddt_diff_plot(summary, ci, title, PLDDT_METRICS[name])
-    if name == "ukbbgym_plddt":  # the master table's pLDDT, structured: > threshold
-        return plddt_scatter_plot(summary, cfg["ukbbgym_plddt"]["plddt_threshold"], title, PLDDT_METRICS[name])
-    return plddt_scatter_plot(summary, 70, title, PLDDT_METRICS[name])
-
-
-PLDDT_PLOTS = ("scatter", "diff")
-
-
-def ukbbgym_figure(cfg, ukbbgym, plddt, stratum="coding", plddt_plot="scatter", figure_size=(20, 9)):
-    """a: the UKBBGym pairwise heatmap of `stratum` (`ukbbgym`: {stratum: per_unit});
-    b: the scores inside vs. outside structured regions (`plddt`: ukbbgym_plddt_benchmark),
-    as a scatter of the two means ("scatter") or their difference ("diff")."""
-    if plddt_plot not in PLDDT_PLOTS:
-        raise ValueError(f"plddt_plot must be one of {PLDDT_PLOTS}, not {plddt_plot!r}")
-    title_theme = theme(plot_title=element_text(ha="left", weight="bold", size=13))
-    panels = []
-    per_unit = ukbbgym.get(stratum)
-    if per_unit is None:
-        print(f"a (ukbbgym): nothing for stratum {stratum!r}, left empty")
-        panels.append(plot_spacer())
-    else:
-        n = per_unit.select(UNITS["ukbbgym"]).n_unique()
-        heat, _ = heatmap_plot(per_unit, UNITS["ukbbgym"], cfg["ukbbgym"]["alpha"],
-                               f"{STRATUM_LABELS[stratum]} — {n} gene-trait pairs")
-        panels.append(heat + labs(title="a   UKBBGym") + title_theme)
-    if plddt is None:
-        print("b (ukbbgym_plddt): too few gene-trait pairs, left empty")
-        panels.append(plot_spacer())
-    else:
-        ci, thr = cfg["ci_width"], cfg["ukbbgym_plddt"]["plddt_threshold"]
-        summary = plddt_summary(plddt, ci)
-        n = plddt.select(UNITS["ukbbgym_plddt"]).n_unique()
-        p = plddt_scatter_plot(summary, thr) if plddt_plot == "scatter" else plddt_diff_plot(summary, ci)
-        panels.append(
-            p + labs(title=f"b   UKBBGym missense: pLDDT > {thr} vs. ≤ {thr}", subtitle=f"{n} gene-trait pairs")
-            + title_theme
-        )
-    return Beside(panels) + theme(figure_size=figure_size)
 
 
 # ── Run ───────────────────────────────────────────────────────────────────

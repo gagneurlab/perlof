@@ -1,12 +1,10 @@
 """Style of the paper figures: the themes, the sizes, the colors and labels of the scores, the
 compositions with relative panel sizes, saving figures, and where the panels' tables and the
-figures are written. Used by paper_panels.py, calibration_plots.py, the figure notebooks and
-paper_figures/paper_figures.ipynb.
+figures are written. Used by paper_panels.py and the figure notebooks.
 
 Colors and labels of the scores are those of configs/benchmarks.yaml, unchanged.
 """
 
-import copy
 import os
 import re
 from pathlib import Path
@@ -26,16 +24,13 @@ DATA_DIR = HERE.parent / "data"  # all tables the notebooks share: panel tables,
 # the data notebooks (annotations, experiments, Genebass tables, third-party files under external/)
 DATA_ROOT = Path(os.environ.get("PERLOF_DATA") or REPO / "data")
 OUTPUT_DIR = HERE.parent / "paper_figures" / "output"  # <name>.{pdf,png,svg}
-DEFAULT_OUTPUT_DIR = OUTPUT_DIR
 # PAPER_OUTPUT_DIR overrides it (paper_figures_for_models.py: one output folder per model)
 if os.environ.get("PAPER_OUTPUT_DIR"):
     OUTPUT_DIR = Path(os.environ["PAPER_OUTPUT_DIR"])
 
 # figure sizes in mm
 SINGLE_COLUMN_MM = 89
-ONE_AND_HALF_COLUMN_MM = 120
 DOUBLE_COLUMN_MM = 183
-MAX_HEIGHT_MM = 240
 MM_PER_INCH = 25.4
 
 # The first of these that is installed. Nimbus Sans (the Helvetica clone of Linux systems) is not
@@ -113,7 +108,6 @@ def theme_paper(**kwargs):
     ) + theme(**kwargs)
 
 
-
 # a value grid more visible than theme_panel's, still behind the data: for theme_panel(panel_grid_major_x=PANEL_GRID, ...)
 PANEL_GRID = element_line(color="#D9D9D9", size=0.35)
 
@@ -144,26 +138,6 @@ def theme_figure(text_scale=1, **kwargs):
 def mm(width_mm, height_mm):
     """A `figure_size` (inches) from mm."""
     return (width_mm / MM_PER_INCH, height_mm / MM_PER_INCH)
-
-
-def panel_letter(plot, letter):
-    """`plot` with its panel letter; a composed panel has it on its first plot."""
-    if isinstance(plot, Compose):
-        lettered = copy.copy(plot)
-        lettered.items = [panel_letter(plot.items[0], letter), *plot.items[1:]]
-        return lettered
-    return plot + labs(tag=letter)
-
-
-def empty_panel(letter):
-    """An empty panel that only has its letter: the place of a panel drawn elsewhere."""
-    return ggplot() + labs(tag=letter) + theme_void() + theme(
-        text=element_text(family=FONT_FAMILY),
-        plot_tag=element_text(size=8, weight="bold"),
-        plot_tag_location="margin",
-        plot_tag_position="topleft",
-        plot_background=element_rect(fill="white", color="white"),
-    )
 
 
 # plotnine 0.15 gives the panels of all items of a composition the same size. The two classes below
@@ -242,57 +216,7 @@ def save_figure(p, name, width_mm, height_mm, fig_dir=None):
     return p
 
 
-LETTER_OFFSET_MM = (0.5, 3.2)  # of a panel letter's baseline from the top left corner of its panel
 _SVG_ROOT = re.compile(r"<svg\b[^>]*>")
-
-
-def assemble_figure(name, placements, width_mm, height_mm, letter_size=8):
-    """Writes OUTPUT_DIR/<name>.{svg,pdf,png}: the panels of `placements` ((panel name, x, y in mm
-    from the top left, letter or None)), each as `save_figure` wrote its svg, at its own size, with
-    its letter at the same offset from its corner in every panel (letter_size: in pt).
-
-    For figures whose panels differ in size or are compositions themselves: plotnine.composition
-    (0.15) aligns the axis titles of all plots of a figure with each other, which pulls such panels
-    apart. The panels stay vector graphics; the png is rendered from the svg at 300 dpi."""
-    # cairosvg loads the cairo library at import; on macOS, Homebrew's lib dir is not searched by default
-    if Path("/opt/homebrew/lib").is_dir():
-        os.environ.setdefault("DYLD_FALLBACK_LIBRARY_PATH", "/opt/homebrew/lib")
-    import cairosvg
-
-    parts = []
-    for index, (panel, x_mm, y_mm, letter) in enumerate(placements):
-        svg = (OUTPUT_DIR / f"{panel}.svg").read_text()
-        root = _SVG_ROOT.search(svg)
-        view_box = re.search(r'viewBox="([^"]*)"', root.group(0)).group(1)
-        panel_width, panel_height = (float(v) * MM_PER_INCH / 72 for v in view_box.split()[2:])  # pt -> mm
-        body = svg[root.end() : svg.rindex("</svg>")]
-        # the ids of a panel (clip paths, glyphs) are only unique within its own file
-        body = re.sub(r'id="([^"]+)"', rf'id="p{index}-\1"', body)
-        body = re.sub(r'url\(#([^)]+)\)', rf'url(#p{index}-\1)', body)
-        body = re.sub(r'href="#([^"]+)"', rf'href="#p{index}-\1"', body)
-        parts.append(
-            f'<svg x="{x_mm}mm" y="{y_mm}mm" width="{panel_width:.3f}mm" height="{panel_height:.3f}mm" viewBox="{view_box}">{body}</svg>'
-        )
-        if letter:
-            parts.append(
-                f'<text x="{x_mm + LETTER_OFFSET_MM[0]}mm" y="{y_mm + LETTER_OFFSET_MM[1]}mm" '
-                f'style="font-family: \'{FONT_FAMILY}\'; font-size: {letter_size}pt; font-weight: bold">{letter}</text>'
-            )
-    figure = (
-        f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
-        f'width="{width_mm}mm" height="{height_mm}mm" viewBox="0 0 {width_mm} {height_mm}">'
-        f'<rect width="100%" height="100%" fill="white"/>' + "".join(parts) + "</svg>"
-    )
-    # positions in mm are user units of the figure's viewBox
-    figure = re.sub(r'(x|y|width|height)="([0-9.]+)mm"', r'\1="\2"', figure).replace(
-        f'width="{width_mm}" height="{height_mm}" viewBox', f'width="{width_mm}mm" height="{height_mm}mm" viewBox', 1
-    )
-    figure = figure.replace(f"font-size: {letter_size}pt", f"font-size: {letter_size * MM_PER_INCH / 72:.3f}px")
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    (OUTPUT_DIR / f"{name}.svg").write_text(figure)
-    cairosvg.svg2pdf(bytestring=figure.encode(), write_to=str(OUTPUT_DIR / f"{name}.pdf"))
-    cairosvg.svg2png(bytestring=figure.encode(), write_to=str(OUTPUT_DIR / f"{name}.png"), dpi=300, background_color="white")
-    return OUTPUT_DIR / f"{name}.png"
 
 
 _TEXT_WITH_TSPANS = re.compile(r"<text([^>]*)>((?:(?!</text>).)*?<tspan(?:(?!</text>).)*)</text>", re.S)
@@ -327,44 +251,6 @@ def _outline_math(svg):
         return f"<g{match.group(1)}>{''.join(paths)}</g>"
 
     return _TEXT_WITH_TSPANS.sub(glyphs, svg)
-
-
-def figma_figure(name, placements, width_mm, height_mm, letter_size=8, layer_names=None):
-    """Writes OUTPUT_DIR/<name>_figma.svg: the figure of `assemble_figure` (the same placements) as one flat svg for
-    Figma: user units are pt (open it at 100 %: 1 px = 1 pt, the fonts at their printed sizes), each panel a named
-    group (a layer in Figma; layer_names: panel -> name, else the panel's file name) moved into place instead of a
-    nested <svg>, the letters as text layers, plain text kept as text (Arial), formulas (mathtext) as outlines."""
-    pt = 72 / MM_PER_INCH
-    layer_names = layer_names or {}
-    parts = []
-    for index, (panel, x_mm, y_mm, letter) in enumerate(placements):
-        svg = (OUTPUT_DIR / f"{panel}.svg").read_text()
-        root = _SVG_ROOT.search(svg)
-        body = svg[root.end() : svg.rindex("</svg>")]
-        body = re.sub(r"<style[^>]*>.*?</style>", "", body, flags=re.S)  # the panels' global style, set below once
-        body = re.sub(r"<metadata>.*?</metadata>", "", body, flags=re.S)
-        body = re.sub(r'id="([^"]+)"', rf'id="p{index}-\1"', body)
-        body = re.sub(r'url\(#([^)]+)\)', rf'url(#p{index}-\1)', body)
-        body = re.sub(r'href="#([^"]+)"', rf'href="#p{index}-\1"', body)
-        label = layer_names.get(panel, panel)
-        parts.append(f'<g id="{label}" transform="translate({x_mm * pt:.3f} {y_mm * pt:.3f})">{body}</g>')
-        if letter:
-            parts.append(
-                f'<text id="letter {letter}" x="{(x_mm + LETTER_OFFSET_MM[0]) * pt:.3f}" y="{(y_mm + LETTER_OFFSET_MM[1]) * pt:.3f}" '
-                f'style="font-family: \'{FONT_FAMILY}\'; font-size: {letter_size}px; font-weight: bold">{letter}</text>'
-            )
-    width, height = width_mm * pt, height_mm * pt
-    figure = (
-        f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" '
-        f'width="{width:.3f}" height="{height:.3f}" viewBox="0 0 {width:.3f} {height:.3f}">'
-        f'<style type="text/css">*{{stroke-linejoin: round; stroke-linecap: butt}}</style>'
-        f'<rect id="background" width="{width:.3f}" height="{height:.3f}" fill="white"/>' + "".join(parts) + "</svg>"
-    )
-    path = OUTPUT_DIR / f"{name}_figma.svg"
-    # no clip groups around single labels: in Figma each would be a masked group, so the label is not directly clickable
-    figure = re.sub(r'<g clip-path="url\(#[^)]+\)">\s*(<text\b(?:(?!</text>).)*</text>)\s*</g>', r"\1", figure, flags=re.S)
-    path.write_text(_tidy_for_figma(_outline_math(figure)))
-    return path
 
 
 def _tidy_for_figma(svg):
