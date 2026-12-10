@@ -6,7 +6,7 @@
 
 `--model-dir` holds `best_model.ckpt`. The checkpoint carries the annotation list, the scaling
 fitted on its training variants and the model class, so nothing else is needed. The annotation
-file needs `id`, `region` and the model's annotation columns, raw (unscaled). The output has the
+file needs `id`, `region` and the model's annotation columns, raw (unscaled); absent consequence one-hots and nulls are 0. The output has the
 columns id, region and `<model-name>`. `scripts/sumstats_crossfit.py --apply` scores each variant
 with the models of a crossfit experiment that have not seen it, through `cmd_vep`.
 """
@@ -35,6 +35,7 @@ def cmd_vep(args):
     import torch
 
     import perlof.models as perlof_models
+    from perlof.release import fill_annotations
     from perlof.sumstats_data import smart_standardize
 
     checkpoint = Path(args.model_dir) / "best_model.ckpt"
@@ -51,13 +52,8 @@ def cmd_vep(args):
     logger.info(f"{type(model).__name__} on {device}: {len(anno_cols)} annotations, {len(standardize_dict)} scaled")
 
     logger.info(f"Scoring variants from {args.annotation_file}")
-    annotations = pl.scan_parquet(args.annotation_file)
-    missing = [c for c in anno_cols if c not in annotations.collect_schema().names()]
-    if missing:
-        raise ValueError(
-            f"{len(missing)} annotation(s) the model was trained on are not in "
-            f"{args.annotation_file}: {missing}"
-        )
+    # absent consequence one-hots and nulls become 0; any other missing column is an error
+    annotations = fill_annotations(pl.scan_parquet(args.annotation_file), anno_cols, args.annotation_file)
     # Collect id+region once; use this same frame for scoring to guarantee
     # that row order is identical between the id/region columns and variant_scores.
     id_region_df = annotations.select("id", "region").collect()

@@ -33,6 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import binary_objective  # noqa: E402,F401  (registers "perlof_binary")
 
 from perlof.models import load_model, score_variants  # noqa: E402
+from perlof.release import fill_annotations  # noqa: E402
 from perlof.sumstats_data import smart_standardize  # noqa: E402
 
 logging.basicConfig(format="[%(asctime)s] %(levelname)s:%(name)s: %(message)s", stream=sys.stdout, level=logging.INFO)
@@ -98,18 +99,11 @@ def load_members(exp_dir, ensemble_file=None, device=None) -> list:
 def ensemble_scores(models, annotation_file, name="score") -> pl.DataFrame:
     """id, region and the members' mean logit (`name`) for every row of `annotation_file`.
 
-    Missing `consequence_*` inputs are 0, as for PERLoF (analysis/_shared/scoring.py:
-    the annotation pipeline only makes the flags of consequences that occur); any other
-    missing input is an error."""
+    Absent `consequence_*` inputs and nulls are 0, as for PERLoF (`fill_annotations`); any
+    other missing input is an error."""
     anno_cols = list(models[0].hparams.annotations)
     device = next(models[0].parameters()).device
-    table = pl.scan_parquet(annotation_file)
-    missing = [c for c in anno_cols if c not in table.collect_schema().names()]
-    if [c for c in missing if not c.startswith("consequence_")]:
-        raise ValueError(f"annotations missing in {annotation_file}: {missing}")
-    if missing:
-        logger.info(f"{annotation_file} has none of these consequences, set to 0: {missing}")
-        table = table.with_columns(pl.lit(0, dtype=pl.Int8).alias(c) for c in missing)
+    table = fill_annotations(pl.scan_parquet(annotation_file), anno_cols, annotation_file)
     keys = table.select("id", "region").collect()
     logger.info(f"scoring {keys.height:,} rows with {len(models)} members on {device}")
     total = np.zeros(keys.height, dtype=np.float64)

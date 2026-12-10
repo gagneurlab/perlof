@@ -480,14 +480,20 @@ class PerlofModel(SumStatModelBase):
         # where, not a product: a NaN fill would survive 0 · NaN
         return torch.where(observed, z, torch.zeros_like(z))
 
-    def forward_terms(self, annotations: torch.Tensor) -> dict:
-        """φ [V], its free part φ_free [V], the gate [V, d_s] and where each monotone score is
-        observed [V, d_s]."""
+    def _gated_scores(self, annotations: torch.Tensor):
+        """The context g [V, d_g], the gated scores x = gate ⊙ z [V, d_s], the gate and where
+        each monotone score is observed: everything before T_s and H."""
         s = annotations[:, self.s_idx]
         g = self.ctx_tower(torch.cat([annotations[:, self.c_idx], annotations[:, self.m_idx], s[:, self.free_pos]], -1))
         observed = self.mono_observed(annotations)
         gate = F.softplus(self.gate(torch.cat([g, (~observed).to(g.dtype)], -1)))
         x = self.transform(s[:, self.mono_pos], observed) * gate
+        return g, x, gate, observed
+
+    def forward_terms(self, annotations: torch.Tensor) -> dict:
+        """φ [V], its free part φ_free [V], the gate [V, d_s] and where each monotone score is
+        observed [V, d_s]."""
+        g, x, gate, observed = self._gated_scores(annotations)
         phi = self.head(g, self.score_tower(None, x)).squeeze(-1)
         phi_free = self.free_skip(torch.cat([x, g.to(x.dtype)], -1)).squeeze(-1)
         return dict(phi=phi + phi_free, phi_free=phi_free, gate=gate, observed=observed)
@@ -504,17 +510,16 @@ class PerlofModel(SumStatModelBase):
         or less. 0 for leaky_tanh, whose slope is at least LEAKY_TANH_SLOPE."""
         training = self.training
         self.eval()
-        s = annotations[:, self.s_idx]
-        g = self.ctx_tower(torch.cat([annotations[:, self.c_idx], annotations[:, self.m_idx], s[:, self.free_pos]], -1))
-        observed = self.mono_observed(annotations)
-        gate = F.softplus(self.gate(torch.cat([g, (~observed).to(g.dtype)], -1)))
-        h = self.score_tower(None, self.transform(s[:, self.mono_pos], observed) * gate)
-        for l, layer in enumerate(self.head.mono):
-            pre = F.linear(h, layer.weight.abs(), layer.bias) + (self.head.free[l](g) if self.head.free is not None else 0)
-            act = ACTIVATIONS[self.head.activations[l]]
-            h = act(pre)
-        slope = (act(pre + 1e-3) - act(pre)) / 1e-3
-        self.train(training)
+        try:
+            g, x, _, _ = self._gated_scores(annotations)
+            h = self.score_tower(None, x)
+            for l, layer in enumerate(self.head.mono):
+                pre = F.linear(h, layer.weight.abs(), layer.bias) + (self.head.free[l](g) if self.head.free is not None else 0)
+                act = ACTIVATIONS[self.head.activations[l]]
+                h = act(pre)
+            slope = (act(pre + 1e-3) - act(pre)) / 1e-3
+        finally:
+            self.train(training)
         return float((slope < min_slope).all(1).float().mean())
 
     def mono_grad(self, annotations: torch.Tensor) -> torch.Tensor:

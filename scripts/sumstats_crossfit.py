@@ -324,14 +324,16 @@ def apply_ensemble(members, name, annotation_file, output):
     every member routes a variant to the same model. A member's score of the same variant set is
     reused if it is cached next to the member as the output is next to the ensemble
     (<member>/<output's parent dir>/<output's name>, e.g. benchmark_scores/clinvar.parquet) and
-    is newer than the member's checkpoints."""
+    is newer than the member's checkpoints and than `annotation_file`."""
     members = [Path(m) for m in members]
     rows = ensemble_rows([m / name for m in members])
     total = None
     for member in members:
         ckpts = list((member / name).glob("*/best_model.ckpt"))
         cached = member / output.parent.name / output.name
-        if cached.exists() and ckpts and cached.stat().st_mtime > max(c.stat().st_mtime for c in ckpts):
+        # older than a checkpoint or than the annotation file: scores of another model or variant set
+        inputs = [*ckpts, Path(annotation_file)]
+        if cached.exists() and ckpts and cached.stat().st_mtime > max(p.stat().st_mtime for p in inputs):
             logger.info("%s: cached %s", member.name, cached)
             scores = pl.read_parquet(cached)
         else:

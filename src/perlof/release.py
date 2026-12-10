@@ -91,9 +91,10 @@ def route(keys, rows):
     gene_fold = rows.select("region", pl.col("fold").alias("gene_fold")).unique()
     by_id = rows.group_by("id").agg(pl.col("fold").min().alias("id_fold"))
     routed = (
-        keys.join(rows, on=["id", "region"], how="left", validate="1:1")
-        .join(gene_fold, on="region", how="left", validate="m:1")
-        .join(by_id, on="id", how="left", validate="m:1")
+        # maintain_order: `score` matches the routed rows to its chunk by position
+        keys.join(rows, on=["id", "region"], how="left", validate="1:1", maintain_order="left")
+        .join(gene_fold, on="region", how="left", validate="m:1", maintain_order="left")
+        .join(by_id, on="id", how="left", validate="m:1", maintain_order="left")
         .with_columns(
             is_training_row=pl.col("fold").is_not_null(),
             in_training_gene=pl.col("gene_fold").is_not_null(),
