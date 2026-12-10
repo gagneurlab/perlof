@@ -17,8 +17,8 @@ from pathlib import Path
 
 import polars as pl
 import torch
-import yaml
 
+from perlof.paths import load_yaml
 from perlof.release import is_coding
 
 CLASSES = ["LOFTEE HC", "LOFTEE LC", "PTV, not LOFTEE", "missense / inframe", "splice region", "synonymous", "other coding"]
@@ -54,7 +54,7 @@ def coding_rows(lf):
 def model_inputs(exp_dir):
     """The annotations the models of a crossfit experiment (or of the first member of an
     ensemble, `ensemble_of`) take, from the full model's checkpoint."""
-    config = yaml.safe_load(open(Path(exp_dir) / "config.yaml"))
+    config = load_yaml(Path(exp_dir) / "config.yaml")  # ${PERLOF_DATA} -> the data root
     crossfit = Path(config["ensemble_of"][0] if config.get("ensemble_of") else exp_dir) / "crossfit"
     ckpt = torch.load(crossfit / "full" / "best_model.ckpt", map_location="cpu", weights_only=False)
     return list(ckpt["hyper_parameters"]["annotations"])

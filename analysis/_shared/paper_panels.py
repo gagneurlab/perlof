@@ -1,13 +1,5 @@
-"""The panels of the paper figures: one function per panel, each from the tidy table its source
-notebook writes to paper_figures/data/<panel_id>.parquet (section "Paper panels") to a plotnine
-plot in the paper style. The source notebooks and paper_figures/paper_figures.ipynb call the same
-functions.
-
-    fig1b, fig2b   plof_scaling_slimv2.ipynb, disease_calibration_genebass.ipynb
-    fig1c, fig2a   perlof_benchmarks.ipynb
-    fig1d          plof_scaling_slimv2.ipynb
-    fig2c, fig2d   zanti_brca/brca_calibration.ipynb
-"""
+"""The panels of the paper figures in the paper style: one function per panel type, called by the figure notebooks
+(`paper_style.FIGURE_LAYOUTS` names the notebook of every panel)."""
 
 import polars as pl
 from plotnine import *
