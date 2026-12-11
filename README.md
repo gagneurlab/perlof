@@ -10,9 +10,9 @@ weighted loss. Its inputs are 35 variant annotations (VEP consequences, LOFTEE, 
 protein language model scores, protein structure), and the score is monotone in the variant effect
 scores among them.
 
-PERLoF is trained and calibrated for coding variants only. A (variant, gene) row is coding if it has a coding consequence or a LOFTEE call on the
-gene's annotated transcript (MANE Select, else the canonical one); `perlof.release.CODING_COLUMNS`
-lists the columns that define this.
+PERLoF is trained for coding variants only. A (variant, gene) row is coding if it has a coding
+consequence or a LOFTEE call on the gene's annotated transcript (MANE Select, else the canonical
+one); `perlof.release.CODING_COLUMNS` lists the columns that define this.
 
 ## Install
 

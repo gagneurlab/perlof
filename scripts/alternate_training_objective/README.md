@@ -1,20 +1,16 @@
 # Alternate training objectives
 
-Is PERLoF's training objective the better one? PERLoF is trained to predict a variant's phenotypic
-effect as a fraction of its gene's pLoF effect (Genebass summary statistics). Here the released model,
-PERLoF, with the same features and architecture, is trained on two other objectives, so that a
-difference in the benchmarks can only come from the objective:
+Test if PERLoF's training objective the better one? PERLoF's features and architecture are trained on two
+other objectives, so that a difference in the benchmarks can only come from the objective (Fig. 2d):
 
 | objective | labels |
 |---|---|
 | AVI (AlphaGenome Atlas) | rare (FAF95_GRPMAX < 0.001) vs common gnomAD v4.1 genome variants |
 | CADD v1.7 | simulated (proxy-deleterious) vs human-derived (proxy-neutral) variants |
 
-Both arms train on the coding variants of all genes, with PERLoF's definition (`perlof.release.is_coding`: a
-coding consequence or a LOFTEE call), the one the benchmarks and the released scores use. Each arm's
-ensemble is benchmarked against PERLoF on UKBBGym, ProteinGym, ClinVar and the variance
-explained of UKBBGym's singletons (`analysis/_shared/benchmarks.py`), on the variants of the paper's
-figures: coding, ProteinGym missense (as Fig. 2c; `STRATA` in `eval_objectives.py`).
+Both arms train on the coding variants of all genes (`perlof.release.is_coding`). Each arm's ensemble
+is benchmarked against PERLoF on UKBBGym, ProteinGym (missense) and ClinVar with
+`analysis/_shared/benchmarks.py`, as in Fig. 2c.
 
 ## Layout
 
@@ -67,10 +63,10 @@ to run while trained runs of the current tables exist (move them away to retrain
 | `$O/{avi,cadd}/experiments/<arm>/d<resample>_s<seed>/` | one run: `best_model.ckpt`, `summary.yaml`, `logs/metrics.csv` |
 | `$O/eval_coding/<arm>/` | the ensemble (`ensemble.yaml`) and its scores of the benchmark sets (`benchmark_scores/`) |
 | `$O/eval_coding/bench_{avi,cadd}/` | the benchmarks: per unit (`{all,unseen}/<benchmark>.parquet`) and `summary.parquet` |
-| `analysis/data/alternate_training_objective/` | the data notebook's tables: `bench.parquet` (the figure's), `arms.parquet`, `units_<benchmark>.parquet`, `meta.json` |
+| `analysis/data/alternate_training_objective/` | the data notebook's tables: `bench.parquet`, `units_<benchmark>.parquet`, `meta.json` |
 
-Subset `unseen` leaves out the benchmark variants at positions of the objective's training or
-validation variants, so it differs between the AVI and the CADD evaluation; the figure uses `all`.
+The evaluation also writes subset `unseen` (without the benchmark variants at positions of the
+objective's training or validation variants); the figure uses `all`.
 
 ## The arms
 

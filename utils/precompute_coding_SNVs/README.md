@@ -6,11 +6,10 @@ reduced to their coding rows (`coding_snvs.py`) and scored (`score_perlof.py`).
 
 ## All possible exonic SNVs
 
-`build_exonic_variants.py` builds the variant set the coding SNVs are taken from: every SNV in the exons of the
-GENCODE 47 protein-coding genes (all transcripts, UTRs included), extended by 100 bp on each
-side of every exon, plus every Genebass SNV outside these regions. `cds_regions.bed` holds the
-CDS and stop codons ±100 bp (the coding regions of `scripts/alternate_training_objective`); the SNVs that
-are scored are chosen by their consequence instead (`coding_snvs.py`).
+`build_exonic_variants.py` builds every SNV in the exons of the GENCODE 47 protein-coding genes (all
+transcripts, UTRs included), extended by 100 bp on each side of every exon, plus every Genebass SNV
+outside these regions. The SNVs that are scored are then chosen by their consequence
+(`coding_snvs.py`).
 
 ## Reference versions
 
@@ -31,43 +30,21 @@ are scored are chosen by their consequence instead (`coding_snvs.py`).
 
 ## Regions
 
-- Genes: every gene with `gene_type protein_coding`, on chr1-22, X and Y. chrM is left out, and
-  so are IG/TR genes (`IG_V_gene` etc.), which the pipeline's `protein_coding` biotype filter
-  would drop anyway.
-- Transcripts: every transcript of these genes, of any type (`--transcripts all`). That includes
-  `nonsense_mediated_decay`, `retained_intron` and `protein_coding_LoF`, so UTRs and non-coding
-  exons are covered too.
-  - `--transcripts mane_canonical`, `mane` or `canonical` keep only the transcripts with those
-    tags.
-- `--regions exon` (default): every exon, CDS and stop codon, extended by `--flank` bp (default
-  100) on both sides, then merged. The extension covers the splice sites of all exons, including
-  UTR exons.
-  - `--regions cds` takes only the CDS and stop codons. Stop codons are included because
-    GENCODE's CDS excludes them, and a stop codon can lie in the next exon (SHISAL1 and ATXN10 on
-    chr22).
-- `cds_regions.bed` holds the CDS and stop codons ±`--flank` bp, whatever `--regions` is. A
-  join or interval filter with it gives the coding subset; `summary.tsv` counts its variants.
-- Positions with an N reference base are skipped; every other position gets 3 alternative
-  alleles.
-- `--extra-variants` adds the SNVs of other parquet files (`chrom`, `pos`, `ref`, `alt`) that
-  are not in the regions; `summary.tsv` counts them. The sbatch adds
-  `genebass_more_vars/variant_metadata.parquet`: 6,900 SNVs, 791 of them on chr22.
-  - About 4,935 are exonic only in lncRNA, pseudogene or IG/TR genes, or intergenic.
-    `utils/annotation`'s `protein_coding` biotype filter drops these.
-  - 1,965 are in protein-coding genes but more than 100 bp from any of their exons
-    (upstream, downstream, deep intronic).
+- Genes: `gene_type protein_coding` on chr1-22, X and Y (no chrM, no IG/TR genes).
+- Transcripts: all of them, of any type (`--transcripts all`; `mane_canonical`, `mane` or
+  `canonical` keep only those tags).
+- `--regions exon` (default): every exon, CDS and stop codon ±`--flank` bp (default 100), merged,
+  so the splice sites of all exons are covered. `--regions cds` takes only the CDS and stop codons
+  (GENCODE's CDS excludes the stop codon, which can lie in the next exon).
+- Positions with an N reference base are skipped; every other position gets 3 alternative alleles.
+- `--extra-variants` adds the SNVs of other parquet files that are not in the regions. The sbatch
+  adds `genebass_more_vars/variant_metadata.parquet`: 6,900 SNVs, none of them exonic or splice
+  variants of a protein-coding gene.
 
-VEP in `utils/annotation` annotates each gene's MANE Select transcript, or its canonical one
-(`--per_gene`, `mane_select,canonical` in `--pick_order`). Variants that are exonic only in
-another transcript are annotated against that one, as intronic or UTR.
+VEP annotates each gene's MANE Select transcript, else its canonical one, so a variant that is
+exonic only in another transcript is annotated as intronic or UTR.
 
-## Size and coverage
-
-- **Genome-wide:** 154 Mb, about 460M SNVs.
-- **chr22:** 3.10 Mb and 9.30M SNVs, of which 4.74M are in the CDS regions.
-- **Genebass coverage:** the regions alone cover all but 6,900 of the 7,482,501 SNVs in
-  `genebass_more_vars`, none of them exonic or splice variants of a protein-coding gene. With
-  `--extra-variants`, all of them are in the set.
+The genome-wide set is 154 Mb, about 460M SNVs.
 
 ## Run
 
@@ -108,10 +85,8 @@ python utils/precompute_coding_SNVs/score_perlof.py \
 `coding_snvs.py --scores SCORES.parquet` instead keeps the coding rows of a scores table of all
 rows.
 
-`score_perlof.py` writes the cross-fitted `score`: training genes scored by the fold model that held
-them out, all other genes by the full model, as in every paper figure and as `perlof-predict` does
-with the released bundle (all 24 checkpoints: 4 seeds x 5 folds + full). There is no full-model-only
-score: it would be fitted to the training genes.
+`score_perlof.py` writes the cross-fitted `score`, as `perlof-predict` does with the released bundle:
+training genes are scored by the fold model that held them out, all other genes by the full model.
 
 ## Shared release table
 

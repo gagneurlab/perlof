@@ -1,8 +1,6 @@
 # Annotation pipeline
 
-## Two targets
-
-One workflow (`Snakefile`, rules in `rules/`) with two targets that share VEP (steps 0-1) and the
+One Snakemake workflow (`Snakefile`, rules in `rules/`) with two targets that share VEP (steps 0-1) and the
 score sources (step 2):
 
 | target | rows | output in `annotation_dir` | tools (fixed in the Snakefile) |
@@ -13,7 +11,7 @@ score sources (step 2):
 Join the two on (`id`, `region`). The comparators are SNV-only because every benchmark they enter
 (UKBBGym, ProteinGym, ClinVar) is. `extra_tools` (promoter_ai, pai3, encode, genebayes_shet, cadd,
 vesm, vesm3, cactus241, phastcons470) are neither PERLoF inputs nor paper comparators; they go into
-the comparator table (`extra_columns`). The old `tools` list is gone: a config with it is refused.
+the comparator table (`extra_columns`).
 
 | file | what |
 |---|---|
@@ -27,15 +25,13 @@ snakemake -s $A/Snakefile --configfile $A/config/local.yaml run.yaml --cores 8  
 snakemake -s $A/Snakefile --configfile $A/config/local.yaml run.yaml --cores 8 comparators
 ```
 
-The Snakefile no longer reads `annotation_config.yaml` from the working directory: pass the run
-config with `--configfile` (after `local.yaml`). Without `local.yaml` every input is read from
-`resources/`, where the public ones are downloaded (`rules/download.smk`).
+Pass the run config with `--configfile`, after `local.yaml` if you use it.
 
-## Inputs: downloaded, manual, computed
+## Inputs
 
 With `config/default.yaml` alone every input is read from `resources/` in the run directory. The
-public ones have a download rule (`rules/download.smk`; `snakemake ... download_all` fetches them
-all, otherwise each comes when a rule needs it). The others must be put there by hand.
+public ones are downloaded by `rules/download.smk` (`snakemake ... download_all`, or each when a rule
+needs it); the others must be put there by hand.
 
 | | downloaded (URL in `rules/download.smk`) | by hand |
 |---|---|---|
@@ -44,16 +40,14 @@ all, otherwise each comes when a rule needs it). The others must be put there by
 | **comparators** | AlphaMissense, REVEL v1.3, MisFit v1.5 (Zenodo 15230898), RovHer (Zenodo 21908110) | GPN-MSA scores, AlphaGenome AVI and splicing (restricted), AbExp, LOFTEE-2 (gnomAD v4 paper, Supp. Dataset 1), popEVE (our UKB-subset VCF) |
 | **extra tools** | GeneBayes s_het, VESM++ / VESM3, Cactus 241-way phyloP, phastCons 470-way, ENCODE cCREs | PromoterAI, PrimateAI-3D, CADD's whole-genome table (`cadd_file`) |
 
-So the PERLoF target cannot yet be run from public sources alone: the bold inputs are our own
-builds or copies. They are small enough (except AbSplice2) to share with the catalog on Zenodo.
+The PERLoF target cannot yet be run from public sources alone: the bold inputs are our own builds
+or copies.
 
-# External data
+## External score files
 
-How to obtain score files that are not produced by the pipeline itself.
-Paths are set in `config/local.yaml` (ours) or `config/default.yaml` (`resources/`) under
-`input_files`.
+Paths are set under `input_files` in `config/local.yaml` or `config/default.yaml`.
 
-## NMDetective (`nmdetective` tool)
+### NMDetective (`nmdetective` tool)
 
 Precomputed NMD efficiency predictions for every stop-gain SNV along the
 longest transcript of each gene, from NMDetective-AI and the rule-based
@@ -61,8 +55,6 @@ NMDetective-B+.
 
 - Paper: <https://www.biorxiv.org/content/10.64898/2026.03.24.714003v1>
 - Files: <https://github.com/Vejni/NMDetectiveAI/tree/main/manuscript/predictions>
-
-### Download
 
 ```bash
 DEST=$PERLOF_DATA/external/nmdetective
@@ -85,34 +77,11 @@ nmdetective_files:
 
 Each key becomes an output column; drop one to skip that model.
 
-### Format
+The files are hg38, one row per codon and stop codon; `prepare_nmdetective` converts each row to a
+genomic SNV and matches it on `(chrom, pos, ref, alt, gene)`. `prediction` is rescaled so that
+-0.5 = complete NMD escape and +0.5 = full NMD.
 
-hg38, one row per codon and stop codon (~4.2M rows per file):
-
-```
-#chrom chromStart chromEnd name            ... strand ... prediction geneName transcriptId      aaPosition refCodon mutCodon
-chr17  7669614    7669617  TP53:TCA392TAA  ... -      ... -0.5921    TP53     ENST00000269305.8 392        TCA      TAA
-```
-
-`chromStart`/`chromEnd` span the codon (0-based, half-open); `refCodon` and
-`mutCodon` are in transcript orientation and differ in exactly one base.
-`step2_nmdetective` (`prepare_nmdetective` in `annotation_functions.py`)
-converts each row to a genomic SNV (1-based, + strand ref/alt), maps the
-transcript to its gene through the GTF (`gtf_path`), and matches the
-dataset's variants on `(chrom, pos, ref, alt, gene)`.
-
-### Scores
-`prediction` is -log2(mutant / wild-type allele expression), rescaled so
-that **-0.5 = complete NMD escape** and **+0.5 = full NMD**. It is not
-strictly bounded:
-
-| column              | min   | median | max  |
-|---------------------|-------|--------|------|
-| `nmdetective_ai`    | -1.04 | 0.25   | 1.14 |
-| `nmdetective_bplus` | -0.50 | 0.51   | 0.53 |
-
-
-## GeneBayes s_het (`genebayes_shet` tool)
+### GeneBayes s_het (`genebayes_shet` tool)
 
 Per-gene selection against heterozygous LoF variants (s_het), estimated with
 GeneBayes from gnomAD LoF counts plus gene features.
@@ -120,8 +89,6 @@ GeneBayes from gnomAD LoF counts plus gene features.
 - Paper: Zeng et al. 2024 Nat Genet, <https://doi.org/10.1038/s41588-024-01820-9>
 - Code: <https://github.com/tkzeng/GeneBayes>
 - Files: <https://doi.org/10.5281/zenodo.7939767> (latest version: record 10403680)
-
-### Download
 
 ```bash
 DEST=$PERLOF_DATA/external/genebayes
@@ -131,28 +98,9 @@ curl -fsSL --retry 5 -o $DEST/s_het_estimates.genebayes.tsv \
 ```
 
 
-### Format and scores
+One row per gene (19,071 genes); `post_mean` is the s_het estimate, joined on the gene.
 
-One row per gene (19,071 genes, unversioned Ensembl ids in `ensg`):
-
-```
-ensg             hgnc        chrom obs_lof exp_lof prior_mean post_mean   post_lower_95 post_upper_95
-ENSG00000198488  HGNC:24141  chr11 12      8.9777  0.00199673 6.46629e-05 7.16256e-06   0.000178049
-```
-
-The merge in `merge_all_pre_cadd` joins on `gene`, so every variant of a
-gene gets the same value. `post_mean` is the s_het estimate; the CI
-columns show how uncertain it is (wide for short genes with few expected
-LoFs).
-
-| column          | min     | median  | max   |
-|-----------------|---------|---------|-------|
-| `post_mean`     | 6.5e-05 | 0.0090  | 0.88  |
-| `post_lower_95` | 9.7e-15 | 0.0014  | 0.57  |
-| `post_upper_95` | 1.8e-04 | 0.0218  | 1     |
-
-
-## Benchmark comparators: REVEL, popEVE, MisFit, RovHer (step 2k)
+### Benchmark comparators: REVEL, popEVE, MisFit, RovHer (step 2k)
 
 Scores the benchmarks compare PERLoF with; they are not PERLoF inputs, so they are in the
 `comparators` target only. Tools `revel`, `popeve`, `misfit`, `rovher` (rules `step2_revel` …
