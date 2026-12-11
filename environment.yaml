@@ -1,6 +1,6 @@
 # mamba env create -f environment.yaml
 # mamba activate perlof
-# pip install -e ".[dev,docs]"      # the package itself, editable
+# pip install -e ".[dev]"      # the package itself, editable
 
 name: perlof
 
@@ -34,9 +34,6 @@ dependencies:
   - plotnine=0.14
   - statsmodels=0.14      # FDR correction of association results
 
-  # --- dev / docs ---
+  # --- dev ---
   - pytest=8.4
   - pre-commit
-  - mkdocs<2               # MkDocs 2.0 drops the plugin system
-  - mkdocs-material
-  - mkdocstrings-python

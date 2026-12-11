@@ -12,7 +12,7 @@ needs a penalty that fixes the scale of φ, `PerlofModel`'s `anchor_penalty`). A
 (loss, pooling to units, validation metric, optimizer).
 
 `perlof.sumstats_data.make_batch` lays the batch out so that the masked MSE in `training_step`
-is exactly the inverse-variance-weighted summary-statistic loss (see docs/method.md).
+is exactly the inverse-variance-weighted summary-statistic loss.
 """
 
 import logging
