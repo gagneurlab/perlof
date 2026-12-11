@@ -11,7 +11,6 @@ import numpy as np
 import polars as pl
 import pytest
 import torch
-import torch.nn.functional as F
 import yaml
 from sklearn.metrics import average_precision_score, log_loss, roc_auc_score
 
