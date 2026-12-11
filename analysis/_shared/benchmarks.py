@@ -48,10 +48,10 @@ from scipy import stats
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
-from scoring import score_variants  # noqa: E402
+from scoring import score_variants
 
-from perlof.paths import load_yaml  # noqa: E402
-from perlof.vep_benchmarks import CODING_COLUMNS, COORDS, variant_id  # noqa: E402
+from perlof.paths import load_yaml
+from perlof.vep_benchmarks import CODING_COLUMNS, COORDS, variant_id
 
 DEFAULT_CONFIG = REPO / "configs" / "perlof_benchmarks.yaml"
 SCORE_DIR = "benchmark_scores"  # score_variants output, in each experiment dir

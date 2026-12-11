@@ -40,10 +40,10 @@ from pytorch_lightning.callbacks import EarlyStopping, LearningRateMonitor, Mode
 from pytorch_lightning.loggers import CSVLogger
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from binary_objective import PerlofBinaryModel  # noqa: E402  (registers "perlof_binary")
+from binary_objective import PerlofBinaryModel  # registers "perlof_binary"
 
-from perlof.paths import load_yaml  # noqa: E402
-from perlof.sumstats_data import NA_SUFFIX, _nan_where_flagged, annotation_columns, smart_standardize  # noqa: E402
+from perlof.paths import load_yaml
+from perlof.sumstats_data import NA_SUFFIX, _nan_where_flagged, annotation_columns, smart_standardize
 
 REPO = Path(__file__).resolve().parents[2]
 logging.basicConfig(format="[%(asctime)s] %(levelname)s:%(name)s: %(message)s", stream=sys.stdout, level=logging.INFO)

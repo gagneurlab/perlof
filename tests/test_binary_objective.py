@@ -24,8 +24,8 @@ from conftest import training_table
 
 OBJECTIVES = Path(__file__).resolve().parents[1] / "scripts" / "alternate_training_objective"
 sys.path.insert(0, str(OBJECTIVES))
-from binary_objective import PerlofBinaryModel, auroc, average_precision  # noqa: E402
-import train_binary  # noqa: E402
+from binary_objective import PerlofBinaryModel, auroc, average_precision
+import train_binary
 
 
 def _load(path, name):

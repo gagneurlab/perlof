@@ -27,7 +27,7 @@ import torch
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from select_ensemble import ensemble_scores, load_members  # noqa: E402
+from select_ensemble import ensemble_scores, load_members
 
 REPO = Path(__file__).resolve().parents[2]
 logging.basicConfig(format="[%(asctime)s] %(levelname)s:%(name)s: %(message)s", stream=sys.stdout, level=logging.INFO)

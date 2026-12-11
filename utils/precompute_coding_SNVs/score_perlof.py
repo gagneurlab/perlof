@@ -43,8 +43,8 @@ import torch.multiprocessing as mp
 REPO_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_DIR / "scripts"))
 
-import sumstats_crossfit as sc  # noqa: E402
-import perlof.models as perlof_models  # noqa: E402
+import sumstats_crossfit as sc
+import perlof.models as perlof_models
 
 logger = logging.getLogger("score_perlof")
 logging.basicConfig(level=logging.INFO, format="[%(asctime)s] %(levelname)s:%(name)s: %(message)s")

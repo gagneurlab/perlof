@@ -30,11 +30,11 @@ import torch
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import binary_objective  # noqa: E402,F401  (registers "perlof_binary")
+import binary_objective  # registers "perlof_binary"
 
-from perlof.models import load_model, score_variants  # noqa: E402
-from perlof.release import fill_annotations  # noqa: E402
-from perlof.sumstats_data import smart_standardize  # noqa: E402
+from perlof.models import load_model, score_variants
+from perlof.release import fill_annotations
+from perlof.sumstats_data import smart_standardize
 
 logging.basicConfig(format="[%(asctime)s] %(levelname)s:%(name)s: %(message)s", stream=sys.stdout, level=logging.INFO)
 logger = logging.getLogger("select_ensemble")

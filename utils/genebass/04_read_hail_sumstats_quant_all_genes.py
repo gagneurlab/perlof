@@ -56,7 +56,7 @@ if java_home is None:
 os.environ["JAVA_HOME"] = java_home
 os.environ["PATH"] = f"{java_home}/bin:" + os.environ["PATH"]
 
-import hail as hl  # noqa: E402
+import hail as hl
 
 # the data root (perlof.paths; this script's Hail env may not have perlof)
 DATA_ROOT = os.environ.get('PERLOF_DATA') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'data')

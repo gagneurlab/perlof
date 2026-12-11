@@ -54,7 +54,7 @@ from perlof.release import CODING_COLUMNS, is_coding
 from perlof.sumstats_data import annotation_columns
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from avi.make_avi_labels import CLASSES, SEVERITY  # noqa: E402
+from avi.make_avi_labels import CLASSES, SEVERITY
 
 CHROMS = [f"chr{c}" for c in [*range(1, 23), "X", "Y"]]
 VAL_FRACTION = 0.1

@@ -43,7 +43,7 @@ import polars as pl
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "analysis" / "_shared"))
-import benchmarks as db  # noqa: E402
+import benchmarks as db
 
 # the stratum of each benchmark, as perlof_benchmarks_data.ipynb's STRATA for the paper figures (ProteinGym: Fig. 2c)
 STRATA = {"ukbbgym": "coding", "variance": "coding", "proteingym": "missense", "clinvar": "coding"}
