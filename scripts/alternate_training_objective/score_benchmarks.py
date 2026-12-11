@@ -24,7 +24,6 @@ from pathlib import Path
 
 import polars as pl
 import torch
-import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from select_ensemble import ensemble_scores, load_members
