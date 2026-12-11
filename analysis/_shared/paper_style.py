@@ -7,6 +7,7 @@ Colors and labels of the scores are those of configs/benchmarks.yaml, unchanged.
 
 import os
 import re
+import warnings
 from pathlib import Path
 
 import matplotlib as mpl
@@ -24,7 +25,7 @@ DATA_DIR = HERE.parent / "data"  # all tables the notebooks share: panel tables,
 # the data notebooks (annotations, experiments, Genebass tables, third-party files under external/)
 DATA_ROOT = Path(os.environ.get("PERLOF_DATA") or REPO / "data")
 OUTPUT_DIR = HERE.parent / "paper_figures" / "output"  # <name>.{pdf,png,svg}
-# PAPER_OUTPUT_DIR overrides it (paper_figures_for_models.py: one output folder per model)
+# PAPER_OUTPUT_DIR overrides it
 if os.environ.get("PAPER_OUTPUT_DIR"):
     OUTPUT_DIR = Path(os.environ["PAPER_OUTPUT_DIR"])
 
@@ -42,7 +43,15 @@ FONT_FAMILY = next(family for family in FONT_FAMILIES if family in _installed_fo
 PERLOF = "perlof"
 PERLOF = os.environ.get("PERLOF_MODEL") or PERLOF
 
-print('using PERLoF model', PERLOF)
+print("using PERLoF model", PERLOF)
+# plotnine warns when a panel adds a scale over a default one, which the figures do on purpose
+warnings.filterwarnings("ignore", message="Scale for '.*' is already present")
+
+
+def rel(path):
+    """`path` relative to the repository, as the notebooks print it."""
+    path = Path(path).resolve()
+    return path.relative_to(REPO) if path.is_relative_to(REPO) else path
 
 _variant_scores = yaml.safe_load((REPO / "configs" / "benchmarks.yaml").read_text())["variant_scores"]
 # score (column name) -> color / label, as in configs/benchmarks.yaml
@@ -64,7 +73,7 @@ def relabel(frame):
     frame = frame.rename(lambda name: name.replace(OLD_PERLOF_SPELLING, PERLOF_LABEL))
     return frame.with_columns(pl.col(pl.String).str.replace_all(OLD_PERLOF_SPELLING, PERLOF_LABEL, literal=True))
 
-# variant classes of the calibration panels, as in the calibration notebooks
+# variant classes of the variant-effect panels
 CLASS_COLORS = {"Missense / inframe": "#0072B2", "Synonymous": "#999999", "LOFTEE HC": "#D55E00", "All": "#000000"}
 
 
@@ -608,7 +617,7 @@ def assemble_layout(figure, figma=False, fig_dir=None):
         if source == "panel":
             path = fig_dir / f"{name}.svg"
             if not path.exists():
-                print(f"{name}: missing ({path}), an empty slot")
+                print(f"{name}: missing ({rel(path)}), an empty slot")
                 parts.append(f'<g id="{name}"><rect x="{x}" y="{y}" width="{w}" height="{h}" fill="#F4F4F4" stroke="#BBBBBB" '
                              f'stroke-dasharray="3 2"/><text x="{x + w / 2}" y="{y + h / 2}" text-anchor="middle" '
                              f'font-family="{FONT_FAMILY}" font-size="8" fill="#888888">{name}</text></g>')
@@ -647,5 +656,5 @@ def save_layout(figure, fig_dir=None):
     cairosvg.svg2png(bytestring=svg.encode(), write_to=str(OUTPUT_DIR / f"{figure}.png"), dpi=300, background_color="white")
     (OUTPUT_DIR / f"{figure}_figma.svg").write_text(assemble_layout(figure, figma=True, fig_dir=fig_dir))
     w, h = FIGURE_LAYOUTS[figure]["size"]
-    print(f"{figure}: {w * MM_PER_INCH / 72:.0f} x {h * MM_PER_INCH / 72:.0f} mm -> {OUTPUT_DIR / figure}.{{svg,pdf,png}}")
+    print(f"{figure}: {w * MM_PER_INCH / 72:.0f} x {h * MM_PER_INCH / 72:.0f} mm -> {rel(OUTPUT_DIR / figure)}.{{svg,pdf,png}}")
     return OUTPUT_DIR / f"{figure}.png"
