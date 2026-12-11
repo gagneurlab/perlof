@@ -700,9 +700,7 @@ def process_vep(
     logger.info("Processing 5' UTR variant consequence annotations")
     if "five_prime_utr_variant_consequence" in annos.collect_schema().names():
         # Row-wise, one Int8 column per UTRannotator consequence: 1 if the row's
-        # "&"-separated list has it, 0 if not, null without a 5' UTR annotation. (The
-        # earlier version joined to_dummies back by a row index taken after the
-        # unordered unique() above, which put the flags on the wrong rows.)
+        # "&"-separated list has it, 0 if not, null without a 5' UTR annotation.
         utr = pl.col("five_prime_utr_variant_consequence")
         annos = annos.with_columns(
             [
@@ -713,25 +711,6 @@ def process_vep(
                 for cons in UTR_CONSEQUENCES
             ]
         )
-        # # To keep all consequences: works independent of VEP version (UTR consequences differ btw vep113 and vep115)
-        # # Keyed on (id, gene), not on a row index: 
-        # # annos is a lazy query whose row order is not stable between evaluations (unique(), joins)
-        # # -> row index from the collect() below pointed to other variants when
-        # # the final query ran, and the dummies landed on the wrong rows.
-        # dummies = (
-        #     annos.select("id", "gene", "five_prime_utr_variant_consequence")
-        #     .with_columns(pl.col("five_prime_utr_variant_consequence").str.split("&"))
-        #     .explode("five_prime_utr_variant_consequence")
-        #     .filter(
-        #         pl.col("five_prime_utr_variant_consequence").is_not_null()
-        #         & (pl.col("five_prime_utr_variant_consequence") != "")
-        #     )
-        #     .collect()
-        #     .to_dummies(columns="five_prime_utr_variant_consequence")
-        #     .group_by(["id", "gene"])
-        #     .max()
-        # )
-        # annos = annos.join(dummies.lazy(), on=["id", "gene"], how="left", validate="1:1")
 
     # ── Variant length / indel flags ──────────────────────────────────────
     logger.info("Computing variant lengths and indel flags")
@@ -2507,14 +2486,6 @@ def merge_all_pre_cadd(
     # chrX PAR-region variants can appear twice in VEP output (only tss /
     # dist_to_tss may differ between copies).  Deduplicate eagerly so all
     # downstream 1:1 join validations pass.
-    # sanity checked this using
-    # annos = pl.read_parquet(vep_processed_path)
-    # cnts = annos.group_by('id', 'gene').len().sort('len')
-    # annos.join(cnts.filter(pl.col('len') > 1).select('id'), on='id', how='semi') \
-    #     .sort("id") \
-    #     .select(['id', 'gene', 'feature', 'chrom', 'pos', 'dist_to_tss'])\
-    #     .select('chrom').unique()
-    # # only returns X
     annos = (
         pl.read_parquet(vep_processed_path)
         .sort("dist_to_tss", nulls_last=True)

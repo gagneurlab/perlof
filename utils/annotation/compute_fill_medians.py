@@ -58,7 +58,7 @@ def load_configs(paths):
     for path in [HERE / "config" / "default.yaml", *paths]:
         config = _merge(config, yaml.safe_load(open(path)) or {})
     root = os.environ.get("PERLOF_DATA") or str(HERE.parents[1] / "data")
-    expand = lambda v: (v.replace("${PERLOF_DATA}", root) if isinstance(v, str)  # noqa: E731
+    expand = lambda v: (v.replace("${PERLOF_DATA}", root) if isinstance(v, str)
                         else {k: expand(x) for k, x in v.items()} if isinstance(v, dict) else v)
     return expand(config)
 

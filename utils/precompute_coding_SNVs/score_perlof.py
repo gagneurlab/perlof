@@ -81,7 +81,7 @@ def load_scorer(ckpt, anno_cols, device):
             if stats["iqr"] > 1e-6:
                 mult[i] = 1.0 / stats["iqr"]
     model = perlof_models.load_model(ckpt).to(device)
-    as_t = lambda a: torch.tensor(a, dtype=torch.float32, device=device)  # noqa: E731
+    as_t = lambda a: torch.tensor(a, dtype=torch.float32, device=device)
     return model, as_t(shift), as_t(mult)
 
 

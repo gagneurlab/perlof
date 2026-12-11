@@ -263,11 +263,11 @@ def _tidy_for_figma(svg):
     ns = "http://www.w3.org/2000/svg"
     ET.register_namespace("", ns)
     ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
-    q = lambda tag: f"{{{ns}}}{tag}"  # noqa: E731
+    q = lambda tag: f"{{{ns}}}{tag}"
     href = "{http://www.w3.org/1999/xlink}href"
     root = ET.fromstring(svg)
     defs = {el.get("id"): el for d in root.iter(q("defs")) for el in d if el.get("id")}
-    num = lambda d: [float(v) for v in re.findall(r"-?\d+\.?\d*(?:e-?\d+)?", d)]  # noqa: E731
+    num = lambda d: [float(v) for v in re.findall(r"-?\d+\.?\d*(?:e-?\d+)?", d)]
     clip_box = {}
     for cid, el in defs.items():
         rect = el.find(q("rect")) if el.tag == q("clipPath") else None

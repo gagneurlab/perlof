@@ -48,7 +48,7 @@ import yaml
 
 from perlof.models import _current_hparams, load_model, model_from_checkpoint, score_variants
 from perlof.sumstats_data import smart_standardize
-from perlof.vep_benchmarks import CODING_COLUMNS  # noqa: F401  (defined there, torch-free; re-exported)
+from perlof.vep_benchmarks import CODING_COLUMNS  # re-exported
 
 logger = logging.getLogger(__name__)
 

@@ -223,8 +223,8 @@ class PerlofBinaryModel(PerlofModel):
 
     def on_validation_epoch_end(self):
         outputs = self.validation_step_outputs
-        cat = lambda k: torch.cat([o[k] for o in outputs])  # noqa: E731
-        cat_extra = lambda k: torch.cat([o["extras"][k] for o in outputs])  # noqa: E731
+        cat = lambda k: torch.cat([o[k] for o in outputs])
+        cat_extra = lambda k: torch.cat([o["extras"][k] for o in outputs])
         phi, label = cat("phi"), cat("label")
         metrics = {
             "bce": F.binary_cross_entropy_with_logits(phi, label.float()),

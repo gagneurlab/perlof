@@ -145,7 +145,7 @@ def _score_signs(
     w = weight.double()[:, None] * observed.double()  # [V, d]
     total_w = torch.zeros(G, s.shape[1], dtype=torch.float64).index_add_(0, gene_idx, w)
     a = w / torch.where(total_w > 0, total_w, 1.0)[gene_idx]  # sums to 1 per unit and score
-    seg = lambda v: torch.zeros(G, s.shape[1], dtype=torch.float64).index_add_(0, gene_idx, v)  # noqa: E731
+    seg = lambda v: torch.zeros(G, s.shape[1], dtype=torch.float64).index_add_(0, gene_idx, v)
     s_mean, y_mean = seg(a * s), seg(a * y)
     cov = (a * (s - s_mean[gene_idx]) * (y - y_mean[gene_idx])).sum(0)
     return torch.where(cov < 0, -1.0, 1.0).tolist()

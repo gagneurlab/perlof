@@ -47,12 +47,12 @@ def test_drop_heldout_drops_shared_variant_ids():
 def test_val_split_keeps_a_gene_together():
     df = training_table()
     split = split_train_val(df, 0.3)
-    gene = lambda units: {u.split("|")[0] for u in units}  # noqa: E731
+    gene = lambda units: {u.split("|")[0] for u in units}
     assert not gene(split["train"]) & gene(split["val"])
     assert set(split["train"]) | set(split["val"]) == set(df["unit"])
     assert 0.15 < len(gene(split["val"])) / df["region"].n_unique() < 0.45
     # every trait on both sides
-    trait = lambda units: {u.split("|")[1] for u in units}  # noqa: E731
+    trait = lambda units: {u.split("|")[1] for u in units}
     assert trait(split["train"]) == trait(split["val"]) == set(df["phenotype"])
 
 

@@ -150,12 +150,12 @@ class SumStatModelBase(lt.LightningModule):
         training loss's MSE on the val units (`avg_mse`, with the units' data anchors as β1),
         and the model's own val metrics, see the subclass's `_epoch_metrics`."""
         outputs = self.validation_step_outputs
-        cat = lambda k: torch.cat([o[k] for o in outputs])  # noqa: E731
+        cat = lambda k: torch.cat([o[k] for o in outputs])
         metrics = {
             "avg_correlation": avg_correlation(cat("scores"), cat("y_true"), cat("mask"), outputs[0]["beta1"]),
             "MSE": avg_mse(cat("scores"), cat("y_true"), cat("mask"), outputs[0]["beta1"], cat("weight")),
         }
-        cat_extra = lambda k: torch.cat([o["extras"][k] for o in outputs])  # noqa: E731
+        cat_extra = lambda k: torch.cat([o["extras"][k] for o in outputs])
         metrics.update(self._epoch_metrics(cat_extra, outputs[0]["extras"].keys()))
         outputs.clear()
         for name, value in metrics.items():
@@ -186,7 +186,7 @@ def avg_mse(scores, y_true, mask, beta1, weight) -> torch.Tensor:
     s = scores[rows, gene].float()
     w = weight[rows].float()
     G = y_true.shape[1]
-    seg_sum = lambda v: y.new_zeros(G).index_add_(0, gene, v)  # noqa: E731
+    seg_sum = lambda v: y.new_zeros(G).index_add_(0, gene, v)
     total_w = seg_sum(w)
     err = seg_sum(w * (y - beta1.float()[gene] * s) ** 2) / total_w
     return err[total_w > 0].mean()
@@ -196,7 +196,7 @@ def _segment_pearson(a, b, group, counts) -> torch.Tensor:
     """Pearson r(a, b) within each group, [G]; NaN for a constant group."""
     G = counts.numel()
     n = counts.clamp(min=1).to(a.dtype)
-    seg_sum = lambda v: a.new_zeros(G).index_add_(0, group, v)  # noqa: E731
+    seg_sum = lambda v: a.new_zeros(G).index_add_(0, group, v)
     a = a - (seg_sum(a) / n)[group]
     b = b - (seg_sum(b) / n)[group]
     r = seg_sum(a * b) / torch.sqrt(seg_sum(a * a) * seg_sum(b * b))
