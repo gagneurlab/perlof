@@ -1,4 +1,4 @@
-# PERLoF
+# PERLoF <img src="assets/PERLoF_sticker.png" align="right" width="150" alt="PERLoF sticker">
 
 PERLoF (Phenotypic Effect Relative to Loss-of-Function) scores a coding variant by the fraction of
 its gene's loss-of-function effect that it carries.
