@@ -246,7 +246,7 @@ annotation_specs:
     - 1
   polyphen:
     - 0
-  cadd_phred: #TODO
+  cadd_phred:  # missing only for indels outside CADD's indel file; 0 = least deleterious; not a model feature or benchmark score
     - 0
   cadd_raw:
     - 0.28051 #Median
