@@ -8,7 +8,6 @@
 #SBATCH --mem=32G
 #SBATCH --ntasks=1
 #SBATCH --array=0-9
-#SBATCH --exclude=ouga03,ouga04
 # One shard per array task; keep --array in sync with N_SHARDS. Finished shards
 # are skipped, so resubmitting the same array resumes a partial run.
 # ~15-20k residues/s on an A40 (esmc_600m, wt_marginal): all ~20k canonical
