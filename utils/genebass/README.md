@@ -3,7 +3,26 @@
 Extracts the single-variant SAIGE results of Genebass (UK Biobank exomes) from its Hail tables, the
 variant MatrixTable `variant_results.mt` (~1 TB) and the gene-level `results.mt`, which go to
 `$PERLOF_DATA/external/genebass/`. The outputs go to `$PERLOF_DATA/genebass/`. Needs Hail and a
-Java 11; each notebook describes its inputs and outputs in detail.
+Java 11 (and ~64 GB of memory for the Spark driver); each notebook describes its inputs and outputs in
+detail.
+
+Both MatrixTables are public, in the Genebass bucket (Karczewski et al. 2022,
+[Nealelab/ukb_exomes](https://github.com/Nealelab/ukb_exomes)):
+
+```bash
+mkdir -p $PERLOF_DATA/external/genebass
+gcloud storage cp -r gs://ukbb-exome-public/500k/results/variant_results.mt \
+    gs://ukbb-exome-public/500k/results/results.mt $PERLOF_DATA/external/genebass/
+```
+
+(or point `MT_PATH` / `BT_PATH` of the notebooks at the `gs://` paths, from a Hail on Google Cloud).
+The notebooks also read the GENCODE 29 genes, the gene set of Genebass:
+
+```bash
+mkdir -p $PERLOF_DATA/external/gencode
+curl -fsSL -o $PERLOF_DATA/external/gencode/gencode.v29.annotation.gtf.gz \
+    https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_29/gencode.v29.annotation.gtf.gz
+```
 
 | step | what | used by |
 |---|---|---|
