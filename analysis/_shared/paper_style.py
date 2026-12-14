@@ -454,8 +454,8 @@ FIGURE_LAYOUTS = {
 
 
 def theme_rank_panel(**kwargs):
-    """The theme of the rank panels of Figure 2 (f: Genomics England, g: Solve-RD) and their supplement: theme_panel at the
-    figures' text sizes (FIG_TEXT). One theme for both, so their fonts and grids match whichever notebook draws them."""
+    """The theme of the rank panel of Figure 2 (g: Genomics England | Solve-RD): theme_panel at the figures' text sizes
+    (FIG_TEXT)."""
     return theme_panel(
         text=element_text(family=FONT_FAMILY, size=FIG_TEXT["axis"]),
         axis_text=element_text(color="black", size=FIG_TEXT["tick"]), axis_title=element_text(size=FIG_TEXT["axis"]),
