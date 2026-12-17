@@ -1,9 +1,5 @@
-files:
-  protein_gym: ${PERLOF_DATA}/benchmark_data/ukbbgym_hugging_face/proteingym_snv_annotated.parquet
-  clinvar: ${PERLOF_DATA}/benchmark_data/ukbbgym_hugging_face/clinvar_annotated.parquet
-
-benchmark_annotation_dir: ${PERLOF_DATA}/annotation/benchmark_vars_v1
-
+# Labels, colours and directions of the scores the benchmarks compare. The benchmark tables' paths are in
+# configs/perlof_benchmarks.yaml (`paths`).
 
 variant_scores:
 

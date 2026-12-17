@@ -13,7 +13,6 @@ classifiers = [
   "Programming Language :: Python :: 3 :: Only",
   "Programming Language :: Python :: 3.11",
 ]
-# torch / pytorch-lightning are expected from conda (environment.yaml) for CUDA builds
 dependencies = [
   "adjusttext>=1.4.0",
   "numpy",
@@ -31,7 +30,9 @@ dependencies = [
 optional-dependencies.annotation = [ "pybigwig", "pyfaidx", "pyranges<1", "snakemake==9.5.1", "snakemake-executor-plugin-slurm", "sorted-nearest==0.0.39" ]
 optional-dependencies.dev = [ "huggingface-hub>=2.2", "pre-commit", "pytest" ]
 optional-dependencies.genebass = [ "hail>=0.2.130", "ipykernel" ]
-optional-dependencies.notebooks = [ "ipykernel", "plotnine", "statsmodels" ]
+# scikit-misc: loess smoothing in plotnine; cairosvg (needs the system cairo library): the assembled figures
+# (paper_style.save_layout); nbconvert: run the notebooks headless
+optional-dependencies.notebooks = [ "cairosvg", "ipykernel", "nbconvert", "plotnine>=0.15", "scikit-misc", "scipy", "statsmodels" ]
 scripts.perlof-predict = "perlof.release:main"
 scripts.perlof-score = "perlof.scoring:main"
 

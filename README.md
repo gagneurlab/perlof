@@ -28,7 +28,12 @@ This creates `.venv/` with the `perlof` package and two command-line tools: `per
 variants with the released model, `perlof-score` with a single checkpoint. Run them with `uv run`
 (for example `uv run perlof-predict --help`) or after `source .venv/bin/activate`. The notebooks in
 `analysis/` need `--extra notebooks`, the annotation pipeline `--extra annotation`, and the Genebass
-extraction `--extra genebass`.
+extraction `--extra genebass`. `uv.lock` pins every version; `uv sync --locked` installs exactly
+those.
+
+The notebooks assemble the paper figures with `cairosvg`, which needs the system cairo library
+(`apt install libcairo2`, `brew install cairo`). They use Arial or Helvetica if installed, else
+DejaVu Sans, so the figures can differ slightly in their fonts.
 
 ## Score variants
 
@@ -142,6 +147,25 @@ Third-party inputs go to `$PERLOF_DATA/external/`.
 ```bash
 export PERLOF_DATA=/path/to/perlof_data
 ```
+
+Where each input comes from, and what needs access:
+
+| input (under `$PERLOF_DATA`) | source | access | used for |
+|---|---|---|---|
+| `external/genebass/variant_results.mt`, `results.mt` | Genebass, `gs://ukbb-exome-public/500k/results/` (Hail MatrixTables, ~1 TB) | public | training table, Fig. 1c, 2a, 2b (`utils/genebass/`) |
+| `external/gencode/gencode.v29.annotation.gtf.gz` | [GENCODE 29](https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_29/gencode.v29.annotation.gtf.gz) (the genes of Genebass) | public | `utils/genebass/` |
+| `annotation/reference/gencode.v47.annotation.gtf.gz` | GENCODE 47 (`utils/precompute_coding_SNVs/README.md`) | public | precomputed scores |
+| `annotation/*/vep_annotations_processed_cadd_fill_na.parquet` | `utils/annotation/`: VEP 113, LOFTEE and public sources, plus inputs that are our own builds (AbSplice2/Pangolin, GPN-Star, CPT-1, ESM-C, protein domains; `utils/annotation/README.md`) | partly ours | every model input |
+| `benchmark_data/`, `external/ukbbgym/` | UKBBGym, ProteinGym and ClinVar tables of the Hugging Face dataset `gagneurlab/ukbbgym` | public | benchmarks (`analysis/benchmarks/`) |
+| `external/genebayes/s_het_estimates.genebayes.tsv` | GeneBayes s_het, [Zenodo 10403680](https://zenodo.org/records/10403680) | public | Fig. 2e–g |
+| `experiments/perlof/` | the released model and its precomputed scores (Zenodo, Hugging Face) | released by us | every analysis |
+| `alternate_training_objective/` | gnomAD v4.1 genomes, CADD v1.7 training set (`scripts/alternate_training_objective/README.md`) | public | Fig. 2d |
+| Genomics England | causal variants of solved cases; analysed inside the Genomics England Research Environment | controlled | Fig. 2g (only an aggregate table leaves it) |
+| Solve-RD | causal variants and genotypes of solved probands (`SOLVERD_CONFIG`) | controlled | Fig. 2g (only an aggregate table leaves it) |
+
+No UK Biobank individual-level data is used: PERLoF is trained on Genebass's public summary
+statistics. The figure notebooks need none of these inputs, only the tables in `analysis/data/`
+(see `analysis/README.md`).
 
 ## Repository layout
 

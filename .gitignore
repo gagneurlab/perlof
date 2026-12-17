@@ -69,3 +69,6 @@ analysis/paper_figures/
 *.json
 # local notes (open tasks)
 /dev/
+
+# --- local environment (PERLOF_DATA for VS Code) ---------------------------
+.env

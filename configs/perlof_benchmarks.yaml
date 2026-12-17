@@ -23,6 +23,9 @@ paths:
   # noise of the variance-explained benchmark
   genebass_unassociated: ${PERLOF_DATA}/external/ukbbgym/genebass_unassociated.parquet  # Hugging Face gagneurlab/ukbbgym
   clinvar: ${PERLOF_DATA}/benchmark_data/clinvar_annotated.parquet
+  # the annotation run of the ProteinGym and ClinVar variants (comparator scores): its input,
+  # variant_metadata.parquet, is written by analysis/benchmarks/extract_benchmark_variants.ipynb
+  benchmark_vars_anno_dir: ${PERLOF_DATA}/annotation/benchmark_vars
   # songlab Hugging Face sets (analysis/benchmarks/gpn_msa/download.py)
   gpn_msa_data_dir: ${PERLOF_DATA}/benchmark_data/gpn_msa
   # annotation of the union of the songlab sets (analysis/benchmarks/gpn_msa/prepare_variants.py)
