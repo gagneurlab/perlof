@@ -2446,6 +2446,55 @@ def snv_rows(vep_processed_path, output_path):
     )
 
 
+# ── Indel-only mode ────────────────────────────────────────────────────────
+# Sources that score SNVs only: no training indel had a value from them, so for an indel their
+# columns are null, then filled with the fill value and flagged (<col>_is_na = 1) by fill_nulls.
+# In indel-only mode (config snv_only_sources) these sources are not read at all; fill_nulls adds
+# their PERLoF columns as nulls instead.
+SNV_ONLY_SOURCE_COLUMNS = {
+    "absplice2":   ["pangolin_score", "absplice2_max"],
+    "gpn_star":    ["gpn-star-hg38-m447-200m", "abs_gpn-star-hg38-m447-200m"],
+    "cpt1":        ["cpt1_llr"],
+    "esmc":        ["esmc_llr"],
+    "vesm3b":      ["vesm3b"],
+    "nmdetective": ["nmdetective_ai", "nmdetective_bplus"],
+}
+
+
+def _is_snv():
+    return (pl.col("ref").str.len_chars() == 1) & (pl.col("alt").str.len_chars() == 1)
+
+
+def count_variants(variant_metadata_path):
+    """The number of rows of variant_metadata.parquet (from the parquet metadata: cheap, as the
+    Snakefile calls it on every parse, i.e. for every cluster job)."""
+    return pl.scan_parquet(variant_metadata_path).select(pl.len()).collect().item()
+
+
+def has_snvs(table_path):
+    """Whether the table (columns ref, alt) has an SNV; stops at the first one."""
+    return pl.scan_parquet(table_path).filter(_is_snv()).select("ref").head(1).collect().height > 0
+
+
+def assert_no_snvs(table_path, what="indel-only mode (snv_only_sources: skip)"):
+    """Fail if the table (variant_metadata or vep_processed) has an SNV: in indel-only mode the
+    SNV-only sources are not read, so an SNV would be scored without them."""
+    snvs = (
+        pl.scan_parquet(table_path)
+        .filter(_is_snv())
+        .select("chrom", "pos", "ref", "alt")
+        .unique()
+        .head(5)
+        .collect()
+    )
+    if snvs.height:
+        examples = ", ".join(f"{c}:{p}:{r}:{a}" for c, p, r, a in snvs.iter_rows())
+        raise ValueError(
+            f"{table_path} has SNVs ({examples}, ...), but {what} is for indels only: "
+            "look SNVs up in the precomputed scores, or run with snv_only_sources: run"
+        )
+
+
 # ── Step 3: Merge all pre-CADD ─────────────────────────────────────────────
 
 
@@ -2911,7 +2960,10 @@ def finalize_annotations(nocadd_path, cadd_file, annotation_columns, output_path
 # ── Step 5: Fill nulls ──────────────────────────────────────────────────────
 
 
-def fill_nulls(input_path, annotation_specs, cols_to_keep, output_path, keep_consequences=True):
+def fill_nulls(
+    input_path, annotation_specs, cols_to_keep, output_path, keep_consequences=True,
+    null_columns=None,
+):
     """
     Fill missing values, add per-column _is_na indicators, and select the
     final output schema.
@@ -2923,11 +2975,28 @@ def fill_nulls(input_path, annotation_specs, cols_to_keep, output_path, keep_con
     cols_to_keep: list of columns to keep in the output
     Consequence columns (consequence_*) are kept (with keep_consequences) and filled
     with 0; no _is_na indicator is added for them.
+    null_columns: columns of sources that were not read (indel-only mode). They must be absent
+        from the input; they are added as nulls (Float32), so they get the fill value and
+        <col>_is_na = 1, as a variant the source does not score.
     """
     fill_value_mapping = {col: vals[0] for col, vals in annotation_specs.items()}
 
     logger.info(f"Reading annotations from {input_path}")
     annos = pl.scan_parquet(input_path)
+    if null_columns:
+        present = sorted(set(null_columns) & set(annos.collect_schema().names()))
+        if present:
+            raise ValueError(f"null_columns {present} are already in {input_path}")
+        # a data-dependent fill ("min" / "max") has no value on an all-null column
+        unspecified = sorted(
+            c for c in null_columns if fill_value_mapping.get(c) in (None, "min", "max")
+        )
+        if unspecified:
+            raise ValueError(f"null_columns {unspecified} need a constant fill value in annotation_specs")
+        logger.info(f"Adding {len(null_columns)} columns of sources not read, as nulls: {null_columns}")
+        annos = annos.with_columns(
+            [pl.lit(None, dtype=pl.Float32).alias(c) for c in null_columns]
+        )
 
     logger.info("Filling consequence columns with 0")
     consequence_cols = [

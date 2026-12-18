@@ -8,6 +8,19 @@
 # genebass); cadd_raw / cadd_phred come from VEP and are in the comparator table anyway.
 extra_tools: []
 
+# Indel-only mode (README.md): run | skip | auto. skip: the PERLoF table does not read the sources
+# that score SNVs only (AbSplice2/Pangolin, GPN-Star, CPT-1, ESM-C, VESM_3B, NMDetective); their
+# columns get the fill value and <col>_is_na = 1, as for every training indel. An SNV in
+# variant_metadata is then an error. auto: skip if variant_metadata has no SNVs.
+snv_only_sources: auto
+
+# Small runs: true | false | auto (true for at most small_run_max_variants variants). The steps
+# whose memory grows with the number of variants (VEP consolidation, steps 1, 3-5) then request
+# small_run_mem_mb x attempt (step 1: 32 GB x attempt); use --retries to let a job grow.
+small_run: auto
+small_run_max_variants: 100000
+small_run_mem_mb: 16000
+
 vep:
   lines_per_chunk: 500000
   vep_dir: resources/vep/113

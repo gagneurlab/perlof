@@ -40,9 +40,31 @@ needs it); the others must be put there by hand.
 | **comparators** | AlphaMissense, REVEL v1.3, MisFit v1.5 (Zenodo 15230898), RovHer (Zenodo 21908110) | GPN-MSA scores, AlphaGenome AVI and splicing (restricted), AbExp, LOFTEE-2 (gnomAD v4 paper, Supp. Dataset 1), popEVE v1.1 (a VCF of the UK Biobank variants) |
 | **extra tools** | GeneBayes s_het, VESM++ / VESM3, Cactus 241-way phyloP, phastCons 470-way, ENCODE cCREs | PromoterAI, PrimateAI-3D, CADD's whole-genome table (`cadd_file`) |
 
-The PERLoF target cannot yet be run from public sources alone: the bold inputs have no download
-rule. AbSplice2 and GPN-Star are public but are put in place by hand (AbSplice2 also needs the
-conversion above), and ESM-C is computed.
+The PERLoF target cannot yet be run from public sources alone for SNVs: the bold inputs have no
+download rule. AbSplice2 and GPN-Star are public but are put in place by hand (AbSplice2 also needs
+the conversion above), and ESM-C is computed. For indels none of them is needed (indel-only mode).
+
+## Indel-only mode and small runs
+
+Six sources score SNVs only: AbSplice2/Pangolin, GPN-Star, CPT-1, ESM-C, VESM_3B and NMDetective.
+In training, every indel got their fill value and `<col>_is_na = 1`. Indel-only mode does the same
+without reading these sources, so an indel run does not need their input files.
+
+`snv_only_sources` decides whether the six sources are read:
+
+- `auto` (default): they are skipped if `variant_metadata.parquet` has no SNVs, and read otherwise.
+- `skip`: they are always skipped. An SNV in the input is then an error, because it would be
+  scored without them.
+- `run`: they are always read, as in a normal run.
+
+SNVs are not meant for this mode: look them up in the precomputed scores. The comparator table is
+not affected.
+
+`small_run` lowers the memory requests for small inputs (default `auto`: at most 100,000 variants,
+`small_run_max_variants`). The steps whose memory grows with the number of variants (VEP
+consolidation, steps 1 and 3-5) then request 16 GB per attempt (step 1: 32 GB), set by
+`small_run_mem_mb`. If a job runs out of memory, run with `--retries 2` so that the next attempt
+gets more. The other steps keep their requests, because they load whole reference tables.
 
 ## External score files
 

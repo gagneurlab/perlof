@@ -131,14 +131,64 @@ _unknown = sorted(set(EXTRAS) - set(EXTRA_TOOLS))
 if _unknown:
     raise ValueError(f"unknown extra_tools {_unknown}; valid: {EXTRA_TOOLS}")
 
+# ── Indel-only mode and small runs ───────────────────────────────────────────
+# snv_only_sources: run | skip | auto (default). With skip, the PERLoF table does not read the
+# sources that score SNVs only (SNV_ONLY_SOURCE_COLUMNS): their columns are added as nulls and
+# filled + flagged, as for every training indel. So an indel run needs none of their large inputs
+# (AbSplice2, GPN-Star, CPT-1, ESM-C, VESM_3B, NMDetective). auto = skip if variant_metadata has
+# no SNVs. With skip, an SNV in variant_metadata is an error. The comparator table (SNVs only) is
+# not changed by it.
+# small_run: true | false | auto (default): cap the memory of the steps whose memory grows with
+# the number of variants (VEP consolidation, step 1, steps 3-5) at small_run_mem_mb x attempt;
+# auto = true for at most small_run_max_variants variants.
+from annotation_functions import SNV_ONLY_SOURCE_COLUMNS, count_variants, has_snvs, assert_no_snvs
+
+_VM = f"{ANNOTATION_DIR}/variant_metadata.parquet"
+_N_VARIANTS = count_variants(_VM) if os.path.exists(_VM) else None
+
+SNV_ONLY_SOURCES = config.get("snv_only_sources", "auto")
+if SNV_ONLY_SOURCES not in ("run", "skip", "auto"):
+    raise ValueError(f"snv_only_sources: {SNV_ONLY_SOURCES!r}; valid: run, skip, auto")
+SKIP_SNV_ONLY = SNV_ONLY_SOURCES == "skip" or (
+    SNV_ONLY_SOURCES == "auto" and bool(_N_VARIANTS) and not has_snvs(_VM)
+)
+if SKIP_SNV_ONLY and os.path.exists(_VM):
+    assert_no_snvs(_VM)
+SKIPPED_TOOLS = [t for t in PERLOF_TOOLS if t in SNV_ONLY_SOURCE_COLUMNS] if SKIP_SNV_ONLY else []
+NULL_COLUMNS = [
+    c for t in SKIPPED_TOOLS for c in SNV_ONLY_SOURCE_COLUMNS[t] if c in config["perlof_columns"]
+]
+
+SMALL_RUN = config.get("small_run", "auto")
+if SMALL_RUN == "auto":
+    SMALL_RUN = _N_VARIANTS is not None and _N_VARIANTS <= config.get("small_run_max_variants", 100_000)
+SMALL_RUN_MEM_MB = config.get("small_run_mem_mb", 16_000)
+
+
+def scaled_mem(full, small=None):
+    """A mem_mb resource: `full` (a number, or a function of wildcards and attempt), or in a small
+    run `small` (default small_run_mem_mb) x attempt (run with --retries to let it grow)."""
+    def mem_mb(wildcards, attempt):
+        if SMALL_RUN:
+            return (small or SMALL_RUN_MEM_MB) * attempt
+        return full(wildcards, attempt) if callable(full) else full
+    return mem_mb
+
+
+print(
+    f"variants: {_N_VARIANTS}; SNV-only sources: "
+    f"{'skipped ' + str(SKIPPED_TOOLS) if SKIP_SNV_ONLY else 'run'}; small run: {SMALL_RUN}"
+)
+
 TARGETS = {
     "vep_annotations_processed": dict(  # the PERLoF table
-        tools=PERLOF_TOOLS, columns=config["perlof_columns"], snvs_only=False, consequences=True,
+        tools=[t for t in PERLOF_TOOLS if t not in SKIPPED_TOOLS], columns=config["perlof_columns"],
+        snvs_only=False, consequences=True, null_columns=NULL_COLUMNS,
     ),
     "comparators": dict(
         tools=COMPARATOR_TOOLS + EXTRAS,
         columns=config["comparator_columns"] + (config["extra_columns"] if EXTRAS else []),
-        snvs_only=True, consequences=False,
+        snvs_only=True, consequences=False, null_columns=[],
     ),
 }
 print(f"PERLoF tools: {PERLOF_TOOLS}; comparator tools: {COMPARATOR_TOOLS}; extra tools: {EXTRAS}")
