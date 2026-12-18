@@ -24,7 +24,7 @@ input_files:
   absp_dir: ${PERLOF_DATA}/project/absplice/AbSplice_2_0/data/results/snv_avsplice2_all_max_preds_NEW/hg38/model_27
   scores_gpn_msa_file: ${PERLOF_DATA}/raw/gpn_msa/scores_gpn_msa_parquet/
   am_tsv: ${PERLOF_DATA}/databases/alphamissense/AlphaMissense_hg38.tsv.gz
-  gpn_star_dir: ${PERLOF_DATA}/raw/gpn_msa  # from annotate_AGavi_GPNstar.ipynb
+  gpn_star_dir: ${PERLOF_DATA}/raw/gpn_msa  # = HF songlab/gpn-star-scores; copied by annotate_AGavi_GPNstar.ipynb (not in this repository)
   alphagenome_avi_file: ${PERLOF_DATA}/raw/alphagenome/alphagenome_variant_impact_score_snvs.tsv.gz  # tabix-indexed
   alphagenome_splicing_file: ${PERLOF_DATA}/raw/alphagenome/restricted/combined_alphagenome_splicing_snvs.tsv.gz  # tabix-indexed
   # VESM (huggingface ntranoslab/vesm_scores): VESM_3B is MIT; VESM++ and VESM3 use ESM3-Open (non-commercial)
@@ -61,7 +61,7 @@ input_files:
   cpt1_dir: ${PERLOF_DATA}/project/ukbbgym/annotation_files/cpt1_song
   uniprot_map_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/uniprot_df.csv
   # ESM-C LLRs per (canonical transcript, position, alt aa), built by
-  # utils/esmc/precompute_esmc_scores.py + prepare_esmc_scores.py
+  # utils/annotation/esmc/precompute_esmc_scores.py + prepare_esmc_scores.py
   esmc_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/esmc/esmc_600m_canonical.parquet
   # AlphaFold human proteome v6 (https://ftp.ebi.ac.uk/pub/databases/alphafold/latest/)
   # and the per-residue pLDDT table extracted from it by extract_alphafold_plddt

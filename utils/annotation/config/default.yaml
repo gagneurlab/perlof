@@ -1,6 +1,6 @@
 # Defaults of the annotation workflow: tool settings, fill values, the columns of both tables,
-# and the inputs' paths under resources/ (relative to the run directory). We override the paths
-# with config/local.yaml; a run config (config/run_example.yaml) sets annotation_dir etc.
+# and the inputs' paths under resources/ (relative to the run directory). config/local.yaml
+# overrides the paths with those under ${PERLOF_DATA}; a run config (config/run_example.yaml) sets annotation_dir etc.
 
 # Extra annotations for the comparator table, neither PERLoF inputs nor paper comparators (the
 # Snakefile's EXTRA_TOOLS): promoter_ai, pai3, encode, genebayes_shet, cadd, vesm, vesm3,
@@ -35,10 +35,14 @@ gpn_star_models:
 input_files:
   fasta_path: resources/GRCh38.primary_assembly.genome.fa # needs to be dependent on  the genome build
   gtf_path: resources/gencode.v40.annotation.gtf.gz
+  # AbSplice2 model 27 + Pangolin, SNVs only: one <gene>_max_preds.parquet per gene (pangolin_score,
+  # AbSplice2_max), by hand. Public source: https://zenodo.org/records/15998820
+  # (AbSplice2_DNA_hg38_snvs.zip, one <gene>.tsv.gz per gene; AbSplice2_max = max over AbSplice_DNA_<tissue>)
   absp_dir: resources/absplice2/model_27
   scores_gpn_msa_file: resources/gpn_msa/
   am_tsv: resources/AlphaMissense_hg38.tsv.gz
-  gpn_star_dir: resources/gpn_star  # from annotate_AGavi_GPNstar.ipynb
+  # the files of the Hugging Face dataset songlab/gpn-star-scores (data/<model>/llr/llr_chr<N>.parquet), by hand
+  gpn_star_dir: resources/gpn_star
   alphagenome_avi_file: resources/alphagenome_variant_impact_score_snvs.tsv.gz  # tabix-indexed
   alphagenome_splicing_file: resources/combined_alphagenome_splicing_snvs.tsv.gz  # tabix-indexed
   # VESM (huggingface ntranoslab/vesm_scores): VESM_3B is MIT; VESM++ and VESM3 use ESM3-Open (non-commercial)
@@ -71,11 +75,13 @@ input_files:
   mobi_db_file: resources/mobidb_search_2025-11-27-human_proteins.tsv
   ted_file: resources/filtered_human_TED_entries.txt
   lc_file: resources/LowComplexity_Cascarina2021_SuppT3.tsv
-  # CPT-1 annotation files
+  # CPT-1 (Zenodo 8140323): its three score zips, downloaded and unpacked here; any layout of
+  # <ENTRY>_HUMAN.csv.gz files below the directory works
   cpt1_dir: resources/cpt1
-  uniprot_map_file: resources/uniprot_df.csv
+  # uniprot_map_file: UniProt accession -> entry name (csv: id, gene); unset: built from the
+  # UniProt idmapping into tmp/
   # ESM-C LLRs per (canonical transcript, position, alt aa), built by
-  # utils/esmc/precompute_esmc_scores.py + prepare_esmc_scores.py
+  # utils/annotation/esmc/precompute_esmc_scores.py + prepare_esmc_scores.py
   esmc_file: resources/esmc_600m_canonical.parquet
   # AlphaFold human proteome v6 (https://ftp.ebi.ac.uk/pub/databases/alphafold/latest/)
   # and the per-residue pLDDT table extracted from it by extract_alphafold_plddt
@@ -84,7 +90,7 @@ input_files:
   # alphafold_plddt_file: unset: built from alphafold_tar into tmp/
   # ENCODE cCRE BED file – cCRE types in the BlockCount column (e.g. PLS, pELS, dELS, CA, ...)
   encode_bed_file: resources/ENCFF420VPZ.bed
-  blosum62_file: resources/blosum62.sij
+  blosum62_file: resources/blosum62.sij  # NCBI BLOSUM62, downloaded
 
 # ── The columns of the two tables (step 5 keeps these, plus consequence_* in the PERLoF table) ──
 

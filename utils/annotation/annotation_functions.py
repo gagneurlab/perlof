@@ -757,7 +757,7 @@ def process_vep(
 
 # ── Step 1a: AlphaMissense ─────────────────────────────────────────────────
 # Replaces the VEP AlphaMissense plugin, which misses variants. Ported from
-# ukbbgym utils/annotations/add_more_annotations.py (_build_am_id_maps,
+# ukbbgym utils/annotations/add_more_annotations.py (not in this repository) (_build_am_id_maps,
 # step1a_alphamissense), restricted to the dataset's variants and written to a
 # file so merge_all_pre_cadd can join it like the other step-2 outputs.
 
@@ -1056,8 +1056,8 @@ def merge_gpn_msa(variant_metadata_path, scores_gpn_msa_file, output_path):
 
 
 # ── Step 2g/2h: AlphaGenome AVI, GPN-Star ──────────────────────────────────
-# From utils/annotation/annotate_AGavi_GPNstar.ipynb. The tabix helpers are
-# ported from ukbbgym utils/annotations/add_more_annotations.py
+# From annotate_AGavi_GPNstar.ipynb (not in this repository). The tabix helpers are
+# ported from ukbbgym utils/annotations/add_more_annotations.py (not in this repository)
 # (_find_tabix, _tabix_bin, _tabix_fetch_scores). Changes: the directory for
 # the temporary position files is a parameter instead of the module-level
 # WORK_DIR; the tabix binary can be passed in; tabix reads merged regions
@@ -1660,7 +1660,7 @@ def prepare_revel(vep_processed_path, revel_path, gtf_path, output_path):
     REVEL is per transcript: its transcripts are mapped to genes through the GTF and the
     max is taken per (variant, gene). A variant none of whose REVEL transcripts maps to
     the gene (retired transcripts) gets the max over all its transcripts, as ukbbgym's
-    master table (add_more_annotations.py, step1b_revel) does.
+    master table (add_more_annotations.py, step1b_revel; not in this repository) does.
     Writes (id, gene, revel_score); merge_all_pre_cadd left-joins it on (id, gene).
     """
     snvs = _dataset_snvs(vep_processed_path).collect()
@@ -2150,6 +2150,40 @@ def prepare_encode(variant_metadata_path, encode_bed_file, output_path):
 # ── Step 2f: CPT-1 ────────────────────────────────────────────────────────
 
 
+def build_uniprot_entry_map(idmap_path, output_path):
+    """UniProt accession -> entry name without its `_HUMAN` suffix (csv: id, gene), from the
+    UniProt idmapping (HUMAN_9606_idmapping.dat.gz: accession, id type, value). CPT-1 names its
+    files by entry name (`<gene>_HUMAN.csv.gz`); merge_cpt1 reads this map."""
+    import gzip
+
+    ids, genes = [], []
+    opener = gzip.open if str(idmap_path).endswith(".gz") else open
+    with opener(idmap_path, "rt") as fh:
+        for line in fh:
+            acc, kind, value = line.rstrip("\n").split("\t", 2)
+            if kind == "UniProtKB-ID" and value.endswith("_HUMAN"):
+                ids.append(acc)
+                genes.append(value.removesuffix("_HUMAN"))
+    out = pl.DataFrame({"id": ids, "gene": genes}).unique().sort("id")
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    out.write_csv(output_path)
+    logger.info(f"UniProt entry names: {out.height:,} accessions written to {output_path}")
+
+
+def cpt1_files(cpt1_dir) -> dict:
+    """entry name (without `_HUMAN`) -> path of its CPT-1 file, for every `<ENTRY>_HUMAN.csv.gz`
+    anywhere below cpt1_dir: in one folder (CPT1_all_proteins/) or in the three folders of the
+    Zenodo zips."""
+    files = {}
+    for path in sorted(Path(cpt1_dir).rglob("*_HUMAN.csv.gz")):
+        entry = path.name.removesuffix("_HUMAN.csv.gz")
+        if entry in files:
+            logger.warning(f"CPT-1: {entry} in {files[entry]} and {path}; using the first")
+            continue
+        files[entry] = path
+    return files
+
+
 def merge_cpt1(vep_processed_path, cpt1_dir, uniprot_map_file, ginfo_file, output_path):
     """
     Load CPT-1 per-protein CSV files and build a (region, amino_acids, prot_pos,
@@ -2185,13 +2219,13 @@ def merge_cpt1(vep_processed_path, cpt1_dir, uniprot_map_file, ginfo_file, outpu
         present_regions, on="region", how="semi"
     )
     needed_entries = set(cpt1_entry_to_region["entry_name"].to_list())
-    logger.info(f"Loading CPT-1 scores for {len(needed_entries)} proteins")
+    files = cpt1_files(cpt1_dir)
+    logger.info(f"Loading CPT-1 scores for {len(needed_entries & files.keys())} of {len(needed_entries)} "
+                f"proteins ({len(files)} CPT-1 files under {cpt1_dir})")
 
     cpt1_dfs = []
-    for entry_name in tqdm(sorted(needed_entries)):
-        path = f"{cpt1_dir}/CPT1_all_proteins/{entry_name}_HUMAN.csv.gz"
-        if not os.path.exists(path):
-            continue
+    for entry_name in tqdm(sorted(needed_entries & files.keys())):
+        path = files[entry_name]
         df = (
             pl.read_csv(path)
             .rename({"CPT1_score": "cpt1_llr"})
@@ -2230,7 +2264,7 @@ def merge_cpt1(vep_processed_path, cpt1_dir, uniprot_map_file, ginfo_file, outpu
 
 # ── Step 2l: ESM-C ─────────────────────────────────────────────────────────
 # Precomputed per (transcript, protein position, alt aa) by
-# utils/esmc/precompute_esmc_scores.py + prepare_esmc_scores.py, for GENCODE
+# utils/annotation/esmc/precompute_esmc_scores.py + prepare_esmc_scores.py, for GENCODE
 # v40 canonical transcripts. Joined on the transcript VEP picked for the gene
 # (`feature`), the protein position and both residues: a gene-level join would
 # also hit variants on a different picked isoform, whose numbering does not
@@ -2287,7 +2321,8 @@ def prepare_esmc(vep_processed_path, esmc_file, output_path):
 
 
 # ── Step 2m: AlphaFold pLDDT ───────────────────────────────────────────────
-# Adapted from ukbbgym utils/annotations/add_more_annotations.py (step3a_plddt),
+# Adapted from ukbbgym utils/annotations/add_more_annotations.py (step3a_plddt;
+# not in this repository),
 # split into a dataset-independent extraction (once per AlphaFold release) and
 # a per-dataset lookup. Two changes: proteins longer than 2,700 aa come as
 # overlapping fragments (F1, F2, ...) whose residue numbers restart at 1, so

@@ -16,7 +16,7 @@ the comparator table (`extra_columns`).
 | file | what |
 |---|---|
 | `config/default.yaml` | loaded by the Snakefile: tool settings, fill values (`annotation_specs`), the columns of both tables, and the inputs' paths under `resources/` (relative to the run directory) |
-| `config/local.yaml` | our paths on `${PERLOF_DATA}/...`; overrides `default.yaml` key by key |
+| `config/local.yaml` | the paths under `${PERLOF_DATA}/...` with which the released scores and training data were annotated; overrides `default.yaml` key by key |
 | `config/run_example.yaml` | a run config: `annotation_dir`, `gene_filters`, `n_samples`, `extra_tools`, ... |
 
 ```bash
@@ -36,12 +36,13 @@ needs it); the others must be put there by hand.
 | | downloaded (URL in `rules/download.smk`) | by hand |
 |---|---|---|
 | **VEP** | VEP 113 cache (~25 GB) and VEP_plugins `release/113`, LOFTEE (`grch38`) and its GRCh38 data, UTRannotator; CADD v1.7 for the CADD plugin only if `vep.cadd_snv` / `cadd_indel` are set (~87 GB) | VEP 113 itself (`vep` on PATH, or `vep.conda_env`); SpliceAI precomputed scores (Illumina login; optional, `spliceai_delta_score` only) |
-| **PERLoF inputs** | GENCODE 40 FASTA and GTF, VESM_3B (Hugging Face), AlphaFold v6 human proteome (pLDDT), NMDetective AI / B+ | **AbSplice2 + Pangolin** (`absp_dir`, our model_27 precomputed scores), **GPN-Star** (`gpn_star_dir`, calibrated LLRs as written by annotate_AGavi_GPNstar.ipynb), **CPT-1** (`cpt1_dir`, `uniprot_map_file`), protein domains (`ginfo_file`, `mobi_db_file`, `ted_file` filtered TED, `lc_file` Cascarina 2021 table S3), `blosum62_file`; **ESM-C** (`esmc_file`) is computed (utils/esmc) |
-| **comparators** | AlphaMissense, REVEL v1.3, MisFit v1.5 (Zenodo 15230898), RovHer (Zenodo 21908110) | GPN-MSA scores, AlphaGenome AVI and splicing (restricted), AbExp, LOFTEE-2 (gnomAD v4 paper, Supp. Dataset 1), popEVE (our UKB-subset VCF) |
+| **PERLoF inputs** | GENCODE 40 FASTA and GTF, VESM_3B (Hugging Face), AlphaFold v6 human proteome (pLDDT), NMDetective AI / B+, BLOSUM62 (NCBI), CPT-1 (Zenodo 8140323, three zips, 2.4 GB; the UniProt entry-name map `uniprot_map_file` is built from the UniProt idmapping) | **AbSplice2 + Pangolin** (`absp_dir`: one `<gene>_max_preds.parquet` per gene with `pangolin_score` and `AbSplice2_max`, AbSplice2, SNVs only. [Zenodo 15998820](https://zenodo.org/records/15998820) (`AbSplice2_DNA_hg38_snvs.zip`, 27 GB) has the same scores as one `<gene>.tsv.gz` per gene: convert to parquet with `end` = `pos` and `AbSplice2_max` = the maximum over the 49 `AbSplice_DNA_<tissue>` columns), **GPN-Star** (`gpn_star_dir`: the files of the Hugging Face dataset `songlab/gpn-star-scores`, `data/<model>/llr/`), protein domains (`ginfo_file`, `mobi_db_file`, `ted_file` filtered TED, `lc_file` Cascarina 2021 table S3); **ESM-C** (`esmc_file`) is computed (`esmc/`, needs a GPU) |
+| **comparators** | AlphaMissense, REVEL v1.3, MisFit v1.5 (Zenodo 15230898), RovHer (Zenodo 21908110) | GPN-MSA scores, AlphaGenome AVI and splicing (restricted), AbExp, LOFTEE-2 (gnomAD v4 paper, Supp. Dataset 1), popEVE v1.1 (a VCF of the UK Biobank variants) |
 | **extra tools** | GeneBayes s_het, VESM++ / VESM3, Cactus 241-way phyloP, phastCons 470-way, ENCODE cCREs | PromoterAI, PrimateAI-3D, CADD's whole-genome table (`cadd_file`) |
 
-The PERLoF target cannot yet be run from public sources alone: the bold inputs are our own builds
-or copies.
+The PERLoF target cannot yet be run from public sources alone: the bold inputs have no download
+rule. AbSplice2 and GPN-Star are public but are put in place by hand (AbSplice2 also needs the
+conversion above), the protein-domain files are filtered by hand, and ESM-C is computed.
 
 ## External score files
 

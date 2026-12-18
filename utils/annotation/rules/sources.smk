@@ -27,6 +27,24 @@ if not IN.get("uniprot_idmap_file"):
             "curl -fsSL --retry 5 -o {output}.part {params.url} && mv {output}.part {output}"
 
 
+# CPT-1's UniProt accession -> entry name map: input_files.uniprot_map_file if set, otherwise
+# built from the idmapping into TMP_DIR.
+UNIPROT_MAP = IN.get("uniprot_map_file") or f"{TMP_DIR}/uniprot_entry_names.csv"
+
+if not IN.get("uniprot_map_file"):
+
+    rule build_uniprot_map:
+        input:
+            UNIPROT_IDMAP
+        output:
+            UNIPROT_MAP
+        resources:
+            mem_mb = 8_000,
+        run:
+            from annotation_functions import build_uniprot_entry_map
+            build_uniprot_entry_map(input[0], output[0])
+
+
 rule step1a_alphamissense:
     input:
         vep    = f"{PTMP}/vep_processed.parquet",
@@ -120,7 +138,8 @@ rule step2_gpn_msa:
 
 # ── Step 2g: GPN-Star ─────────────────────────────────────────────────────
 # Calibrated LLRs of the GPN-Star models in `gpn_star_models`, read from
-# <gpn_star_dir>/<model>/*.parquet (annotate_AGavi_GPNstar.ipynb).
+# <gpn_star_dir>/<model>/*.parquet: the files of the Hugging Face dataset songlab/gpn-star-scores
+# (data/<model>/llr/).
 
 rule step2_gpn_star:
     input:
@@ -396,7 +415,8 @@ rule step2_cpt1:
     input:
         vep         = f"{PTMP}/vep_processed.parquet",
         ginfo       = IN["ginfo_file"],
-        uniprot_map = IN["uniprot_map_file"],
+        uniprot_map = UNIPROT_MAP,
+        downloaded  = CPT1_READY,  # the Zenodo download, if cpt1_dir is under resources/
     output:
         f"{PTMP}/cpt1_scores.parquet"
     resources:
@@ -414,7 +434,7 @@ rule step2_cpt1:
 
 # ── Step 2l: ESM-C ───────────────────────────────────────────────────────
 # Per-substitution ESM-C LLRs of the canonical transcripts, precomputed by
-# utils/esmc/precompute_esmc_scores.py + prepare_esmc_scores.py.
+# utils/annotation/esmc/precompute_esmc_scores.py + prepare_esmc_scores.py.
 
 rule step2_esmc:
     input:

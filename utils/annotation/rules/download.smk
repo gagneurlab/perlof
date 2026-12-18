@@ -1,6 +1,6 @@
 # Downloads of the public inputs. A rule exists only for an input whose configured path is under
-# resources/ (config/default.yaml); with config/local.yaml our copies are used and nothing is
-# downloaded. Inputs that cannot be downloaded (licence, login, our own builds) have no rule:
+# resources/ (config/default.yaml); with config/local.yaml the copies under ${PERLOF_DATA} are used
+# and nothing is downloaded. Inputs that cannot be downloaded (licence, login, built by hand) have no rule:
 # README.md, "Inputs", says where they come from. Downloads run on the submitting machine
 # (localrule), since compute nodes may have no internet.
 
@@ -44,6 +44,7 @@ INPUT_DOWNLOADS = {
     "gtf_path":     (f"{GENCODE}/gencode.v40.annotation.gtf.gz", "plain"),
     "vesm3b_file":  (f"{VESM_HF}/hg38_VESM_3B_scores.parquet.gzip", "plain"),
     "alphafold_tar": ("https://ftp.ebi.ac.uk/pub/databases/alphafold/latest/UP000005640_9606_HUMAN_v6.tar", "plain"),
+    "blosum62_file": ("https://ftp.ncbi.nlm.nih.gov/repository/blocks/unix/blosum/BLOSUM/blosum62.sij", "plain"),
     # comparators
     "am_tsv":       ("https://storage.googleapis.com/dm_alphamissense/AlphaMissense_hg38.tsv.gz", "plain"),
     "revel_file":   ("https://rothsj06.dmz.hpc.mssm.edu/revel-v1.3_all_chromosomes.zip", ("zip", "revel_with_transcript_ids")),
@@ -78,6 +79,21 @@ for key, url in NMD_DOWNLOADS.items():
     out = IN.get("nmdetective_files", {}).get(key)
     if _res(out):
         DOWNLOADS.append((key, [out], _fetch(url, out)))
+
+# CPT-1 (Zenodo 8140323, CC BY 4.0): 18,602 proteins as <ENTRY>_HUMAN.csv.gz in three zips (2.4 GB),
+# each unpacked into its own folder under cpt1_dir (merge_cpt1 searches below cpt1_dir). The
+# directory is marked done by a flag file in it; step2_cpt1 needs the flag (CPT1_READY).
+CPT1_ZIPS = ["CPT1_score_EVE_set.zip", "CPT1_score_no_EVE_set_1.zip", "CPT1_score_no_EVE_set_2.zip"]
+CPT1_READY = []
+_cpt1_dir = IN.get("cpt1_dir")
+if _res(_cpt1_dir):
+    flag = f"{_cpt1_dir}/.zenodo_8140323.done"
+    DOWNLOADS.append(("cpt1", [flag], " && ".join(
+        [f"mkdir -p {_cpt1_dir}"]
+        + [f"{_fetch(f'{ZENODO}/8140323/files/{z}/content', f'{_cpt1_dir}/{z}')} && "
+           f"unzip -q -o {_cpt1_dir}/{z} -d {_cpt1_dir} && rm {_cpt1_dir}/{z}" for z in CPT1_ZIPS]
+        + [f"touch {flag}"])))
+    CPT1_READY.append(flag)
 
 # VEP: cache, plugins, LOFTEE, UTRannotator, and CADD's files for its plugin (if set). A directory
 # is marked done by a flag file in it.
