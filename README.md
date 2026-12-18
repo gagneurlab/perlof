@@ -61,8 +61,10 @@ Hugging Face revisions (`src/perlof/release.yaml`), so a score does not change b
 Indels are computed: the CLI runs the annotation pipeline (`utils/annotation/`, Snakemake) on them
 in indel-only mode, scores its output with the model at the pinned revision, and caches the result
 in `$XDG_CACHE_HOME/perlof/computed/`, so a second run only looks them up. This needs a checkout of
-this repository with the `annotation` extra (`uv sync --extra annotation`) and VEP 113 on `PATH` (or
-`vep.conda_env` in a config passed with `--annotation-config`). The pipeline downloads what it needs
+this repository with the `annotation` extra (`uv sync --extra annotation`) and VEP 113, installed from
+`utils/annotation/vep/vep_v113_env.yml` and either activated or given by the full path of its
+environment as `vep.conda_env` in a config passed with `--annotation-config` (see "Setting up VEP" in
+`utils/annotation/README.md`). The pipeline downloads what it needs
 once into `--resources-dir` (default `$XDG_CACHE_HOME/perlof/annotation`; the VEP cache alone is
 ~25 GB) and runs in `--work-dir`; `--cores`, `--profile` (a Snakemake workflow profile, e.g. for a
 cluster) and `--snakemake-args` are passed to Snakemake. Without the pipeline, or with
@@ -71,7 +73,7 @@ precomputed table (GENCODE 47 `protein_coding`, chr1–22, X, Y) it is coding fo
 
 ```bash
 perlof-variant-scoring --variants my_indels.vcf.gz --output scores.tsv --cores 8 \
-    --annotation-config vep.yaml   # vep: {conda_env: vep_v113}
+    --annotation-config vep.yaml   # vep: {conda_env: /full/path/to/envs/vep_v113}
 ```
 
 Variants are normalised without a reference: `chr` prefix, upper case, multi-allelic records split,
