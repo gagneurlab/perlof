@@ -16,6 +16,7 @@ ANNOTATION = Path(__file__).resolve().parents[1] / "utils" / "annotation"
 sys.path.insert(0, str(ANNOTATION))
 from annotation_functions import (  # noqa: E402
     SNV_ONLY_SOURCE_COLUMNS,
+    add_next_in_frame,
     assert_no_snvs,
     count_variants,
     has_snvs,
@@ -117,3 +118,25 @@ def test_dry_run_skip_with_an_snv_fails(tmp_path):
     r = _dry_run(tmp_path, INDELS + [SNV], "snv_only_sources=skip")
     assert r.returncode != 0
     assert "has SNVs (chr17:43045713:A:C" in r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("start_lost", [None, "indel"])
+def test_next_in_frame_without_start_lost_snvs(tmp_path, start_lost):
+    """No start_lost variant at all, or only a start_lost indel: next_in_frame_relative is still a
+    column (null), so fill_nulls gives it 0 and _is_na = 1 instead of dropping it (the model needs
+    it). The FASTA is not read."""
+    annos = pl.DataFrame({"id": ["chr1:100:AT:A", "chr1:200:A:AG"], "gene": ["G1", "G1"],
+                          "region": ["G1", "G1"], "pos": [100, 200], "chrom": ["chr1", "chr1"],
+                          "cds_position": ["1-2/900", "50/900"], "codons": ["-", "-"], "strand": ["1", "1"],
+                          "allele": ["-", "G"]})
+    if start_lost == "indel":
+        annos = annos.with_columns(consequence_start_lost=pl.Series([1, 0], dtype=pl.Int8))
+    got = add_next_in_frame(annos.lazy(), fasta_path="/nonexistent.fa").collect()
+    assert got["next_in_frame_relative"].null_count() == 2
+
+    src, out = tmp_path / "in.parquet", tmp_path / "out.parquet"
+    got.write_parquet(src)
+    fill_nulls(src, DEFAULT["annotation_specs"], ["id", "region", "next_in_frame_relative"], out)
+    filled = pl.read_parquet(out)
+    assert filled["next_in_frame_relative"].to_list() == [0, 0]
+    assert filled["next_in_frame_relative_is_na"].to_list() == [1, 1]

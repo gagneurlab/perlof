@@ -438,6 +438,77 @@ def concat_parts(parts, output_path):
     _concat_aligned(sorted(parts), output_path)
 
 
+def add_next_in_frame(annos: pl.LazyFrame, fasta_path) -> pl.LazyFrame:
+    """`annos` with next_in_frame_relative: for a start_lost SNV, the distance to the next in-frame
+    ATG relative to the CDS length (1 if there is none); null for every other row. The column is
+    always added, also when no variant is start_lost (a small run, e.g. indels only): fill_nulls then
+    gives it its fill value and next_in_frame_relative_is_na = 1, as the model saw for those rows."""
+    logger.info("Processing start_lost variants for next in-frame ATG")
+    no_value = annos.with_columns(pl.lit(None, dtype=pl.Float64).alias("next_in_frame_relative"))
+    if "consequence_start_lost" not in annos.collect_schema().names():
+        logger.info("No start_lost variants: next_in_frame_relative is null")
+        return no_value
+    vep_start_lost = (
+        annos.filter(pl.col("consequence_start_lost") == 1)
+        .select(
+            [
+                "pos",
+                "chrom",
+                "gene",
+                "id",
+                "cds_position",
+                "codons",
+                "strand",
+                "allele",
+            ]
+        )
+        .collect()
+        .to_pandas()
+    )
+    vep_start_lost_snv = vep_start_lost[
+        vep_start_lost["allele"].str.len() == 1
+    ].copy()
+    if vep_start_lost_snv.empty:
+        logger.info("No start_lost SNVs: next_in_frame_relative is null")
+        return no_value
+    vep_start_lost_snv[["variant_pos_cds", "cds_length"]] = vep_start_lost_snv[
+        "cds_position"
+    ].str.split("/", expand=True)
+    vep_start_lost_snv = vep_start_lost_snv[
+        vep_start_lost_snv["variant_pos_cds"].str.len() == 1
+    ]
+    if vep_start_lost_snv.empty:
+        logger.info("No start_lost SNVs in the first codon: next_in_frame_relative is null")
+        return no_value
+    vep_start_lost_snv["variant_pos_cds"] = vep_start_lost_snv[
+        "variant_pos_cds"
+    ].astype(int)
+    vep_start_lost_snv["cds_length"] = vep_start_lost_snv["cds_length"].astype(int)
+    vep_start_lost_snv["Chromosome"] = vep_start_lost_snv["chrom"].str.replace(
+        r"^(?!chr)", "chr", regex=True
+    )
+
+    logger.info(f"Processing {len(vep_start_lost_snv)} start_lost SNVs")
+    strands_pos = get_regions_positive_strand(vep_start_lost_snv, fasta_path)
+    strands_neg = get_regions_negative_strand(vep_start_lost_snv, fasta_path)
+    start_lost_df = pd.concat([strands_pos, strands_neg])
+    start_lost_df["next_in_frame"] = start_lost_df.apply(
+        lambda x: next_inframe_start_codon_distance(x["seq"], search_init=3), axis=1
+    )
+    start_lost_df["next_in_frame_relative"] = (
+        start_lost_df["next_in_frame"] / start_lost_df["cds_length"]
+    )
+    start_lost_df.loc[
+        start_lost_df["next_in_frame_relative"] < 0, "next_in_frame_relative"
+    ] = 1
+    start_lost_pl = pl.DataFrame(
+        start_lost_df[["gene", "id", "next_in_frame_relative"]]
+    )
+    return annos.join(
+        start_lost_pl.lazy(), on=["id", "gene"], how="left", validate="1:1"
+    )
+
+
 def process_vep(
     annotation_file,
     variant_metadata_file,
@@ -605,62 +676,7 @@ def process_vep(
     annos = annos.join(cds_merged, on=["id", "gene"], how="left", validate="1:1")
 
     # ── Start-lost: next in-frame ATG ─────────────────────────────────────
-    logger.info("Processing start_lost variants for next in-frame ATG")
-    schema_names = annos.collect_schema().names()
-    if "consequence_start_lost" in schema_names:
-        vep_start_lost = (
-            annos.filter(pl.col("consequence_start_lost") == 1)
-            .select(
-                [
-                    "pos",
-                    "chrom",
-                    "gene",
-                    "id",
-                    "cds_position",
-                    "codons",
-                    "strand",
-                    "allele",
-                ]
-            )
-            .collect()
-            .to_pandas()
-        )
-        vep_start_lost_snv = vep_start_lost[
-            vep_start_lost["allele"].str.len() == 1
-        ].copy()
-        vep_start_lost_snv[["variant_pos_cds", "cds_length"]] = vep_start_lost_snv[
-            "cds_position"
-        ].str.split("/", expand=True)
-        vep_start_lost_snv = vep_start_lost_snv[
-            vep_start_lost_snv["variant_pos_cds"].str.len() == 1
-        ]
-        vep_start_lost_snv["variant_pos_cds"] = vep_start_lost_snv[
-            "variant_pos_cds"
-        ].astype(int)
-        vep_start_lost_snv["cds_length"] = vep_start_lost_snv["cds_length"].astype(int)
-        vep_start_lost_snv["Chromosome"] = vep_start_lost_snv["chrom"].str.replace(
-            r"^(?!chr)", "chr", regex=True
-        )
-
-        logger.info(f"Processing {len(vep_start_lost_snv)} start_lost SNVs")
-        strands_pos = get_regions_positive_strand(vep_start_lost_snv, fasta_path)
-        strands_neg = get_regions_negative_strand(vep_start_lost_snv, fasta_path)
-        start_lost_df = pd.concat([strands_pos, strands_neg])
-        start_lost_df["next_in_frame"] = start_lost_df.apply(
-            lambda x: next_inframe_start_codon_distance(x["seq"], search_init=3), axis=1
-        )
-        start_lost_df["next_in_frame_relative"] = (
-            start_lost_df["next_in_frame"] / start_lost_df["cds_length"]
-        )
-        start_lost_df.loc[
-            start_lost_df["next_in_frame_relative"] < 0, "next_in_frame_relative"
-        ] = 1
-        start_lost_pl = pl.DataFrame(
-            start_lost_df[["gene", "id", "next_in_frame_relative"]]
-        )
-        annos = annos.join(
-            start_lost_pl.lazy(), on=["id", "gene"], how="left", validate="1:1"
-        )
+    annos = add_next_in_frame(annos, fasta_path)
 
     # ── SpliceAI max delta score ───────────────────────────────────────────
     logger.info("Processing SpliceAI predictions")
