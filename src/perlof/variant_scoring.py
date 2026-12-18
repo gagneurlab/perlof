@@ -506,9 +506,11 @@ class Computer:
         return pl.concat(parts)
 
 
-def target_genes(registry: dict, remote=False) -> pl.Series:
+def target_genes(registry: dict) -> pl.Series:
     """The genes PERLoF scores: those of the complete SNV table (GENCODE 47 protein_coding genes on
-    chr1-22, X, Y; every one of them has coding SNVs). Cached per table revision."""
+    chr1-22, X, Y; every one of them has coding SNVs). Read from the table if it is downloaded
+    already, else only its gene_id column over the network (a few MB, not the whole table: a run
+    of indels needs no SNV); cached per table revision."""
     table = next((t for t in registry["tables"] if "snv" in t["classes"] and t.get("complete")), None)
     if table is None:
         raise ValueError("the registry has no complete SNV table to take the target genes from")
@@ -516,7 +518,7 @@ def target_genes(registry: dict, remote=False) -> pl.Series:
     if table.get("revision") and cached.exists():
         return pl.read_parquet(cached)["gene_id"]
     genes = (
-        pl.scan_parquet(table_source(table, remote=remote))
+        pl.scan_parquet(_downloaded(table) or table_source(table, remote=True))
         .select(pl.col("gene_id").cast(pl.String).unique())
         .collect()
         .sort("gene_id")
@@ -525,6 +527,18 @@ def target_genes(registry: dict, remote=False) -> pl.Series:
         cached.parent.mkdir(parents=True, exist_ok=True)
         genes.write_parquet(cached)
     return genes["gene_id"]
+
+
+def _downloaded(table: dict):
+    """The local path of a precomputed table if it is on disk (a local table, or in the Hugging Face
+    cache), else None; downloads nothing."""
+    if table.get("path"):
+        return str(Path(table["path"]) / table["file"])
+    from huggingface_hub import try_to_load_from_cache
+
+    path = try_to_load_from_cache(table["repo"], table["file"], revision=table.get("revision"),
+                                  repo_type="dataset")
+    return path if isinstance(path, str) else None
 
 
 def resolve_computed(pending: pl.DataFrame, computed: pl.DataFrame, targets: pl.Series):
@@ -627,7 +641,7 @@ def score_variants(variants: pl.DataFrame, registry: dict, remote=False, fasta=N
         )
         if not pending.is_empty():
             computed = computer.rows(pending.select(*KEYS, "id").unique("id"))
-            found, reasons = resolve_computed(pending, computed, target_genes(registry, remote))
+            found, reasons = resolve_computed(pending, computed, target_genes(registry))
             scored.append(found)
             answers.append(reasons.select("_row", _answer="reason"))
             computed_info = reasons.select("_row", "consequence", "_source")
