@@ -140,3 +140,21 @@ def test_next_in_frame_without_start_lost_snvs(tmp_path, start_lost):
     filled = pl.read_parquet(out)
     assert filled["next_in_frame_relative"].to_list() == [0, 0]
     assert filled["next_in_frame_relative_is_na"].to_list() == [1, 1]
+
+
+def test_annotation_config_from_environment(tmp_path, monkeypatch):
+    """PERLOF_ANNOTATION_CONFIG is loaded after config/default.yaml; the command line overrides it."""
+    own = tmp_path / "own.yaml"
+    own.write_text("snv_only_sources: run\n")
+    monkeypatch.setenv("PERLOF_ANNOTATION_CONFIG", str(own))
+    r = _dry_run(tmp_path, INDELS)  # the sources are read again: fails at ESM-C's input (put by hand)
+    assert f"annotation config: config/default.yaml + {own}" in r.stdout + r.stderr
+    assert "SNV-only sources: run" in r.stdout + r.stderr
+
+    r = _dry_run(tmp_path, INDELS, "snv_only_sources=skip")
+    assert r.returncode == 0, (r.stdout + r.stderr)[-3000:]
+    assert "SNV-only sources: skipped" in r.stdout + r.stderr
+
+    monkeypatch.setenv("PERLOF_ANNOTATION_CONFIG", str(tmp_path / "missing.yaml"))
+    r = _dry_run(tmp_path, INDELS)
+    assert r.returncode != 0 and "no such file" in r.stdout + r.stderr

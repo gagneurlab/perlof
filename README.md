@@ -63,7 +63,7 @@ in indel-only mode, scores its output with the model at the pinned revision, and
 in `$XDG_CACHE_HOME/perlof/computed/`, so a second run only looks them up. This needs a checkout of
 this repository with the `annotation` extra (`uv sync --extra annotation`) and VEP 113, installed from
 `utils/annotation/vep/vep_v113_env.yml` and either activated or given by the full path of its
-environment as `vep.conda_env` in a config passed with `--annotation-config` (see "Setting up VEP" in
+environment as `vep.conda_env` in a config passed with `--annotation-config` or named by `PERLOF_ANNOTATION_CONFIG` (see "Setting up VEP" in
 `utils/annotation/README.md`). The pipeline downloads what it needs
 once into `--resources-dir` (default `$XDG_CACHE_HOME/perlof/annotation`; the VEP cache alone is
 ~25 GB) and runs in `--work-dir`; `--cores`, `--profile` (a Snakemake workflow profile, e.g. for a

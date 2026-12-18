@@ -72,3 +72,6 @@ analysis/paper_figures/
 
 # --- local environment (PERLOF_DATA for VS Code) ---------------------------
 .env
+
+# --- annotation: a config with your own input paths (PERLOF_ANNOTATION_CONFIG) ----
+utils/annotation/config/local.yaml

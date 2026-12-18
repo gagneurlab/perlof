@@ -1,6 +1,7 @@
 # Defaults of the annotation workflow: tool settings, fill values, the columns of both tables,
-# and the inputs' paths under resources/ (relative to the run directory). config/local.yaml
-# overrides the paths with those under ${PERLOF_DATA}; a run config (config/run_example.yaml) sets annotation_dir etc.
+# and the inputs' paths under resources/ (relative to the run directory). A config with your own
+# input paths (PERLOF_ANNOTATION_CONFIG) overrides them; a run config (config/run_example.yaml)
+# sets annotation_dir etc.
 
 # Extra annotations for the comparator table, neither PERLoF inputs nor paper comparators (the
 # Snakefile's EXTRA_TOOLS): promoter_ai, pai3, encode, genebayes_shet, cadd, vesm, vesm3,

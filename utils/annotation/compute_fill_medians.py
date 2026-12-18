@@ -11,10 +11,11 @@ read off the summed counts. The result is exact at that resolution.
 
 The inputs are those of the annotation workflow's configs (input_files.gpn_star_dir,
 alphagenome_avi_file, alphagenome_splicing_file; tabix_bin): config/default.yaml, then each
---config in turn, as `snakemake --configfile` merges them.
+--config in turn, as `snakemake --configfile` merges them. Without --config, the config that
+PERLOF_ANNOTATION_CONFIG names (if set), as the Snakefile does.
 
-    python compute_fill_medians.py --config config/local.yaml
-    python compute_fill_medians.py --config config/local.yaml --skip-avi --skip-splicing   # GPN-Star only
+    python compute_fill_medians.py --config my_inputs.yaml
+    python compute_fill_medians.py --skip-avi --skip-splicing   # GPN-Star only, PERLOF_ANNOTATION_CONFIG
 """
 
 import argparse
@@ -174,11 +175,13 @@ def main():
     parser.add_argument("--skip-splicing", action="store_true")
     parser.add_argument("--skip-gpn-star", action="store_true")
     parser.add_argument("--config", nargs="*", default=[],
-                        help="annotation configs merged over config/default.yaml (e.g. config/local.yaml)")
+                        help="annotation configs merged over config/default.yaml (default: "
+                             "$PERLOF_ANNOTATION_CONFIG, if set)")
     args = parser.parse_args()
 
     global GPN_STAR_DIR, TABIX
-    config = load_configs(args.config)
+    configs = args.config or [p for p in [os.environ.get("PERLOF_ANNOTATION_CONFIG")] if p]
+    config = load_configs(configs)
     files = config["input_files"]
     GPN_STAR_DIR = files["gpn_star_dir"]
     TABIX_SCORES["alphagenome_avi"] = (files["alphagenome_avi_file"], TABIX_SCORES["alphagenome_avi"][1])

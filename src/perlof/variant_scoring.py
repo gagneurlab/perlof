@@ -452,6 +452,8 @@ class Computer:
         run_dir = self.write_run_dir(variants)
         cmd = self.snakemake_command(run_dir)
         logger.info("Annotating %d indels in %s:\n  %s", variants.height, run_dir, " ".join(cmd))
+        if os.environ.get("PERLOF_ANNOTATION_CONFIG"):
+            logger.info("with the inputs of PERLOF_ANNOTATION_CONFIG=%s", os.environ["PERLOF_ANNOTATION_CONFIG"])
         self.runner(cmd, cwd=run_dir, check=True)
         out = run_dir / PIPELINE_OUTPUT
         if not out.exists():
@@ -763,7 +765,8 @@ def build_parser():
     g.add_argument("--profile", default=None, help="a Snakemake workflow profile (e.g. for a cluster)")
     g.add_argument("--annotation-config", action="append", default=[], metavar="YAML",
                    help="extra pipeline config(s), e.g. with vep.conda_env or your own input paths "
-                        "(utils/annotation/config/default.yaml lists the keys); repeatable")
+                        "(utils/annotation/config/default.yaml lists the keys); repeatable. A config "
+                        "named by PERLOF_ANNOTATION_CONFIG is always loaded first")
     g.add_argument("--resources-dir", default=None,
                    help="where the pipeline's downloads go, shared by all runs (default: "
                         "$XDG_CACHE_HOME/perlof/annotation; the VEP cache alone is ~25 GB)")

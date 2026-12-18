@@ -1,9 +1,9 @@
 # Run-specific configuration (an example: copy it next to the run).
 # config/default.yaml (loaded by the Snakefile) holds tool settings, fill values and column lists;
-# config/local.yaml our paths. Usage:
+# a config with your own input paths can be set in PERLOF_ANNOTATION_CONFIG. Usage:
   # snakemake --snakefile $REPO/utils/annotation/Snakefile \
   #           --workflow-profile <your snakemake profile> \
-  #           --configfile $REPO/utils/annotation/config/local.yaml run.yaml \
+  #           --configfile run.yaml \
   #           [perlof | comparators]
 
 # where the run writes (default: the current directory); it must hold variant_metadata.parquet

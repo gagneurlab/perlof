@@ -1,6 +1,6 @@
 # Downloads of the public inputs. A rule exists only for an input whose configured path is under
-# resources/ (config/default.yaml); with config/local.yaml the copies under ${PERLOF_DATA} are used
-# and nothing is downloaded. Inputs that cannot be downloaded (licence, login, built by hand) have no rule:
+# resources/ (config/default.yaml); an input whose path a config of your own (PERLOF_ANNOTATION_CONFIG)
+# sets elsewhere is used from there and not downloaded. Inputs that cannot be downloaded (licence, login, built by hand) have no rule:
 # README.md, "Inputs", says where they come from. Downloads run on the submitting machine
 # (localrule), since compute nodes may have no internet.
 

@@ -31,13 +31,12 @@ DAG overview:
    (merge → finalize → fill_nulls)           (merge → finalize [+ CADD] → fill_nulls)
 
 Usage (from the run's directory, or with annotation_dir in the run config):
-    snakemake -s utils/annotation/Snakefile \
-        --configfile utils/annotation/config/local.yaml run.yaml --cores <N>               # perlof
-    snakemake -s utils/annotation/Snakefile \
-        --configfile utils/annotation/config/local.yaml run.yaml --cores <N> comparators
+    snakemake -s utils/annotation/Snakefile --configfile run.yaml --cores <N>               # perlof
+    snakemake -s utils/annotation/Snakefile --configfile run.yaml --cores <N> comparators
     # on a cluster: add --workflow-profile <your snakemake profile>
-Without config/local.yaml the inputs are read from resources/ (config/default.yaml); the public
-ones are downloaded there (rules/download.smk; all at once: target download_all).
+The inputs are read from resources/ (config/default.yaml); the public ones are downloaded there
+(rules/download.smk; all at once: target download_all). For inputs kept elsewhere, set
+PERLOF_ANNOTATION_CONFIG to a config with their paths (loaded after config/default.yaml).
 """
 
 import os
@@ -47,12 +46,21 @@ from pathlib import Path
 # Make annotation_functions importable from run: blocks
 sys.path.insert(0, str(Path(workflow.snakefile).parent))
 
-# config/default.yaml: everything that is not a path of ours (tool settings, fill values, the
-# columns of both tables) and the inputs' default paths (public sources, under resources/).
-# On the command line, after it and overriding it key by key (nested keys merge):
-#   config/local.yaml  our paths on ${PERLOF_DATA}/... (only for us)
-#   <run>.yaml         annotation_dir, gene_filters, n_samples, extra_tools (config/run_example.yaml)
+# config/default.yaml: tool settings, fill values, the columns of both tables, and the inputs'
+# default paths (public sources, under resources/). After it, each overriding the ones before key
+# by key (nested keys merge):
+#   $PERLOF_ANNOTATION_CONFIG  optional: a config with your own input paths (e.g. a lab's shared
+#                              copies; not in the repository)
+#   --configfile <run>.yaml    annotation_dir, gene_filters, n_samples, extra_tools (config/run_example.yaml)
 configfile: str(Path(workflow.snakefile).parent / "config" / "default.yaml")
+
+ANNOTATION_CONFIG = os.environ.get("PERLOF_ANNOTATION_CONFIG")
+if ANNOTATION_CONFIG:
+    if not Path(ANNOTATION_CONFIG).is_file():
+        raise FileNotFoundError(f"PERLOF_ANNOTATION_CONFIG={ANNOTATION_CONFIG}: no such file")
+    configfile: ANNOTATION_CONFIG
+print(f"annotation config: config/default.yaml{' + ' + ANNOTATION_CONFIG if ANNOTATION_CONFIG else ''}"
+      " (+ --configfile)")
 
 
 def _with_data_root(value, root=os.environ.get("PERLOF_DATA") or str(Path(workflow.snakefile).parents[2] / "data")):

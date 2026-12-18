@@ -16,16 +16,17 @@ the comparator table (`extra_columns`).
 | file | what |
 |---|---|
 | `config/default.yaml` | loaded by the Snakefile: tool settings, fill values (`annotation_specs`), the columns of both tables, and the inputs' paths under `resources/` (relative to the run directory) |
-| `config/local.yaml` | the paths under `${PERLOF_DATA}/...` with which the released scores and training data were annotated; overrides `default.yaml` key by key |
+| `$PERLOF_ANNOTATION_CONFIG` | optional, not in the repository: a config of your own with the paths of inputs kept elsewhere than `resources/` (for example a lab's shared copies); loaded after `default.yaml`, overriding it key by key |
 | `config/run_example.yaml` | a run config: `annotation_dir`, `gene_filters`, `n_samples`, `extra_tools`, ... |
 
 ```bash
 A=utils/annotation   # from the repo root, or the path of your checkout's utils/annotation
-snakemake -s $A/Snakefile --configfile $A/config/local.yaml run.yaml --cores 8               # perlof
-snakemake -s $A/Snakefile --configfile $A/config/local.yaml run.yaml --cores 8 comparators
+snakemake -s $A/Snakefile --configfile run.yaml --cores 8               # perlof
+snakemake -s $A/Snakefile --configfile run.yaml --cores 8 comparators
 ```
 
-Pass the run config with `--configfile`, after `local.yaml` if you use it.
+The run config (`--configfile`) overrides both `default.yaml` and `$PERLOF_ANNOTATION_CONFIG`. Paths
+in either may use `${PERLOF_DATA}`, which is replaced by the data root.
 
 ## Inputs
 
@@ -44,6 +45,10 @@ The PERLoF target cannot yet be run from public sources alone for SNVs: the bold
 download rule. AbSplice2 and GPN-Star are public but are put in place by hand (AbSplice2 also needs
 the conversion above), and ESM-C is computed. For indels none of them is needed (indel-only mode).
 
+The training table and the released scores were annotated with copies of these inputs kept outside
+the repository, set with a config of that kind (`$PERLOF_ANNOTATION_CONFIG`); the sources and
+versions are those in the table above.
+
 ### Setting up VEP
 
 VEP itself is the one input that is installed, not downloaded: a conda environment with VEP 113, the
@@ -56,7 +61,7 @@ conda env list                                              # its full path, e.g
 ```
 
 Then either activate it before running Snakemake (`vep` is on `PATH`), or give its full path, not its
-name, in a config of your own:
+name, in a config of your own (`--configfile`, or `$PERLOF_ANNOTATION_CONFIG`):
 
 ```yaml
 vep:
@@ -91,7 +96,8 @@ gets more. The other steps keep their requests, because they load whole referenc
 
 ## External score files
 
-Paths are set under `input_files` in `config/local.yaml` or `config/default.yaml`.
+Paths are set under `input_files` in `config/default.yaml`, or in your own config
+(`$PERLOF_ANNOTATION_CONFIG`).
 
 ### NMDetective (`nmdetective` tool)
 
