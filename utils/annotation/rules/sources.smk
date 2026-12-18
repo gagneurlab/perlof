@@ -22,9 +22,14 @@ if not IN.get("uniprot_idmap_file"):
             ),
         resources:
             mem_mb = 2_000,
+        # UniProt serves current_release only (old releases come as the whole knowledgebase): the
+        # release downloaded is recorded in <file>.uniprot_release
         shell:
             "mkdir -p $(dirname {output}) && "
-            "curl -fsSL --retry 5 -o {output}.part {params.url} && mv {output}.part {output}"
+            "curl -fsSL --retry 5 -o {output}.part {params.url} && mv {output}.part {output} && "
+            "curl -fsSL --retry 5 -o {output}.relnotes "
+            "https://ftp.uniprot.org/pub/databases/uniprot/current_release/relnotes.txt && "
+            "head -1 {output}.relnotes > {output}.uniprot_release && rm {output}.relnotes"
 
 
 # ginfo_file under resources/: Ensembl 113 BioMart (= GENCODE 47), the canonical transcripts' genes

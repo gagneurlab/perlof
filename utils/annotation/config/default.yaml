@@ -72,7 +72,7 @@ input_files:
   pai3_file: resources/primate_ai_3d_scores.parquet
   loftee2_file: resources/loftee2_scores.tsv
   # NMDetective stop-gain predictions (hg38), output column -> BED from
-  # https://github.com/Vejni/NMDetectiveAI/tree/main/manuscript/predictions
+  # https://github.com/Vejni/NMDetectiveAI/tree/3c04f010461de8dbc65a629a75dafdf06cae8ca1/manuscript/predictions
   nmdetective_files:
     nmdetective_ai: resources/NMDetectiveAI_stopgain_predictions.bed.gz
     nmdetective_bplus: resources/NMDetectiveBPlus_stopgain_predictions.bed.gz
@@ -99,7 +99,7 @@ input_files:
   # ESM-C LLRs per (canonical transcript, position, alt aa), built by
   # utils/annotation/esmc/precompute_esmc_scores.py + prepare_esmc_scores.py
   esmc_file: resources/esmc_600m_canonical.parquet
-  # AlphaFold human proteome v6 (https://ftp.ebi.ac.uk/pub/databases/alphafold/latest/)
+  # AlphaFold human proteome v6 (https://ftp.ebi.ac.uk/pub/databases/alphafold/v6/)
   # and the per-residue pLDDT table extracted from it by extract_alphafold_plddt
   # (if alphafold_plddt_file is unset, it is built from the tar into tmp/)
   alphafold_tar: resources/UP000005640_9606_HUMAN_v6.tar
