@@ -31,7 +31,6 @@ import argparse
 import datetime
 import gzip
 import logging
-import re
 import sys
 from importlib import metadata, resources
 from pathlib import Path
@@ -47,7 +46,6 @@ CONTIGS = [f"chr{c}" for c in [*range(1, 23), "X", "Y"]]
 # longest indels scored: the 99th percentile of the training indels (deleted / inserted bases)
 MAX_DELETED_BP = 39
 MAX_INSERTED_BP = 41
-ALLELE = re.compile(r"[ACGT]+")
 
 VARIANT_TYPES = ["snv", "insertion", "deletion", "mnv", "complex", "invalid"]
 STATUSES = ["scored", "not_scored", "pending"]
@@ -80,23 +78,17 @@ HINTS = {
 # --------------------------------------------------------------------------
 # reading
 # --------------------------------------------------------------------------
-def _open_text(path):
-    return gzip.open(path, "rt") if str(path).endswith((".gz", ".bgz")) else open(path)
+VCF_COLUMNS = {"#CHROM": "chrom", "POS": "pos", "REF": "ref", "ALT": "alt"}
 
 
 def read_vcf(path) -> pl.DataFrame:
-    """CHROM, POS, REF, ALT of a VCF's records, as chrom, pos, ref, alt (ALT as written)."""
-    rows = []
-    with _open_text(path) as f:
-        for line in f:
-            if line.startswith("#"):
-                continue
-            fields = line.rstrip("\n").split("\t")
-            if len(fields) < 5:
-                raise ValueError(f"{path}: a record with fewer than 5 columns: {line[:80]!r}")
-            rows.append((fields[0], int(fields[1]), fields[3], fields[4]))
-    return pl.DataFrame(rows, schema={"chrom": pl.String, "pos": pl.Int64, "ref": pl.String, "alt": pl.String},
-                        orient="row")
+    """CHROM, POS, REF, ALT of a VCF's records (plain or gzipped), as chrom, pos, ref, alt (ALT as
+    written)."""
+    df = pl.read_csv(
+        path, separator="\t", comment_prefix="##", quote_char=None, infer_schema=False,
+        columns=list(VCF_COLUMNS), truncate_ragged_lines=True,
+    )
+    return df.rename(VCF_COLUMNS)
 
 
 def read_variants(path) -> pl.DataFrame:
@@ -117,103 +109,137 @@ def read_variants(path) -> pl.DataFrame:
         df = pl.read_csv(path, infer_schema=False)
     else:
         raise ValueError(f"{path}: not a VCF, tsv, csv or parquet file")
+    return read_variants_frame(df, source=path)
+
+
+def read_variants_frame(df: pl.DataFrame, source="the variants") -> pl.DataFrame:
+    """read_variants of a DataFrame with chrom, pos, ref, alt[, gene_id]."""
     df = df.rename({c: c.lower() for c in df.columns})
     missing = [c for c in ["chrom", "pos", "ref", "alt"] if c not in df.columns]
     if missing:
-        raise ValueError(f"{path}: no column(s) {missing} (needs chrom, pos, ref, alt[, gene_id])")
+        raise ValueError(f"{source}: no column(s) {missing} (needs chrom, pos, ref, alt[, gene_id])")
     cols = ["chrom", "pos", "ref", "alt"] + (["gene_id"] if "gene_id" in df.columns else [])
     return (
-        df.select(cols)
+        df.lazy()
+        .select(cols)
         .with_columns(pl.col("chrom", "ref", "alt").cast(pl.String), pl.col("pos").cast(pl.Int64))
         .with_row_index("input_index")
         .with_columns(pl.col("alt").str.split(","))
         .explode("alt")
         .rename({"chrom": "input_chrom", "pos": "input_pos", "ref": "input_ref", "alt": "input_alt"})
+        .collect()
     )
 
 
 # --------------------------------------------------------------------------
-# normalising and classifying
+# normalising and classifying (polars expressions over all variants at once)
 # --------------------------------------------------------------------------
-def normalise_chrom(chrom: str) -> str:
-    c = chrom.strip()
-    c = c[3:] if c.lower().startswith("chr") else c
-    c = c.upper()
-    return "chrM" if c in ("M", "MT") else f"chr{c}"
+def normalise_chrom(chrom: pl.Expr) -> pl.Expr:
+    """chr-prefixed chromosome names: 1 / chr1 / CHR1 -> chr1, x -> chrX, M / MT -> chrM."""
+    c = chrom.fill_null("").str.strip_chars().str.replace(r"(?i)^chr", "").str.to_uppercase()
+    return pl.when(c.is_in(["M", "MT"])).then(pl.lit("chrM")).otherwise(pl.lit("chr") + c)
 
 
-def trim(pos: int, ref: str, alt: str):
-    """Drop the bases ref and alt share at the end, then at the start, keeping one base of each
-    (the VCF anchor base of an indel)."""
-    while len(ref) > 1 and len(alt) > 1 and ref[-1] == alt[-1]:
-        ref, alt = ref[:-1], alt[:-1]
-    while len(ref) > 1 and len(alt) > 1 and ref[0] == alt[0]:
-        ref, alt, pos = ref[1:], alt[1:], pos + 1
-    return pos, ref, alt
+def _valid(ref: pl.Expr, alt: pl.Expr) -> pl.Expr:
+    return ref.str.contains(r"^[ACGT]+$") & alt.str.contains(r"^[ACGT]+$")
 
 
-def classify(ref: str, alt: str) -> str:
+def trim(lf: pl.LazyFrame) -> pl.LazyFrame:
+    """Drop the bases ref and alt share at the end, then at the start, keeping one base of each (the
+    VCF anchor base of an indel); pos moves with the start. One base per pass, while any row still
+    has a base to drop (rarely more than one or two passes)."""
+    ref, alt = pl.col("ref"), pl.col("alt")
+    longer = (ref.str.len_chars() > 1) & (alt.str.len_chars() > 1) & _valid(ref, alt)
+    suffix = longer & (ref.str.slice(-1) == alt.str.slice(-1))
+    prefix = longer & (ref.str.slice(0, 1) == alt.str.slice(0, 1))
+    df = lf.collect()
+    while df.select(suffix.any()).item():
+        df = df.with_columns(
+            pl.when(suffix).then(ref.str.slice(0, ref.str.len_chars() - 1)).otherwise(ref).alias("ref"),
+            pl.when(suffix).then(alt.str.slice(0, alt.str.len_chars() - 1)).otherwise(alt).alias("alt"),
+        )
+    while df.select(prefix.any()).item():
+        df = df.with_columns(
+            pl.when(prefix).then(ref.str.slice(1)).otherwise(ref).alias("ref"),
+            pl.when(prefix).then(alt.str.slice(1)).otherwise(alt).alias("alt"),
+            pl.when(prefix).then(pl.col("pos") + 1).otherwise(pl.col("pos")).alias("pos"),
+        )
+    return df.lazy()
+
+
+def classify(ref: pl.Expr, alt: pl.Expr) -> pl.Expr:
     """snv, insertion, deletion, mnv, complex, or invalid, of trimmed, upper-case alleles."""
-    if not (ALLELE.fullmatch(ref) and ALLELE.fullmatch(alt)) or ref == alt:
-        return "invalid"
-    if len(ref) == len(alt) == 1:
-        return "snv"
-    if len(ref) == 1 and alt[0] == ref:
-        return "insertion"
-    if len(alt) == 1 and ref[0] == alt:
-        return "deletion"
-    return "mnv" if len(ref) == len(alt) else "complex"
+    n_ref, n_alt = ref.str.len_chars(), alt.str.len_chars()
+    return (
+        pl.when(~_valid(ref, alt) | (ref == alt)).then(pl.lit("invalid"))
+        .when((n_ref == 1) & (n_alt == 1)).then(pl.lit("snv"))
+        .when((n_ref == 1) & (alt.str.slice(0, 1) == ref)).then(pl.lit("insertion"))
+        .when((n_alt == 1) & (ref.str.slice(0, 1) == alt)).then(pl.lit("deletion"))
+        .when(n_ref == n_alt).then(pl.lit("mnv"))
+        .otherwise(pl.lit("complex"))
+        .cast(pl.Enum(VARIANT_TYPES))
+    )
 
 
-def can_shift_left(ref: str, alt: str) -> bool:
+def can_shift_left(ref: pl.Expr, alt: pl.Expr) -> pl.Expr:
     """Whether an indel (VCF style: one anchor base, then the inserted or deleted bases X) can be
     written one base further left: exactly when the anchor base equals the last base of X. Needs
     no reference."""
-    anchor, x = (ref, alt[1:]) if len(ref) == 1 else (alt, ref[1:])
-    return anchor == x[-1]
+    insertion = ref.str.len_chars() == 1
+    anchor = pl.when(insertion).then(ref).otherwise(alt)
+    last = pl.when(insertion).then(alt.str.slice(-1)).otherwise(ref.str.slice(-1))
+    return anchor == last
 
 
 def normalise(variants: pl.DataFrame, fasta=None) -> pl.DataFrame:
     """`variants` (read_variants) with the normalised chrom, pos, ref, alt, id, the variant_type,
     and `reason` set for the variants that are not scored (else null). With `fasta` (a path to an
     indexed GRCh38 FASTA), a REF that does not match the genome is an invalid_allele."""
-    genome = _open_fasta(fasta) if fasta else None
-    out = []
-    for chrom_in, pos_in, ref_in, alt_in in variants.select(
-        "input_chrom", "input_pos", "input_ref", "input_alt"
-    ).iter_rows():
-        chrom = normalise_chrom(chrom_in or "")
-        ref, alt = (ref_in or "").strip().upper(), (alt_in or "").strip().upper()
-        pos = pos_in
-        if ALLELE.fullmatch(ref) and ALLELE.fullmatch(alt):
-            pos, ref, alt = trim(pos, ref, alt)
-        vtype = classify(ref, alt)
-        reason = None
-        if vtype == "invalid":
-            reason = "invalid_allele"
-        elif chrom not in CONTIGS:
-            reason = "unsupported_contig"
-        elif genome is not None and not _ref_matches(genome, chrom, pos, ref):
-            reason = "invalid_allele"
-        elif vtype in ("mnv", "complex"):
-            reason = "mnv_or_complex"
-        elif vtype == "deletion" and len(ref) - 1 > MAX_DELETED_BP:
-            reason = "indel_too_long"
-        elif vtype == "insertion" and len(alt) - 1 > MAX_INSERTED_BP:
-            reason = "indel_too_long"
-        elif vtype in ("insertion", "deletion") and can_shift_left(ref, alt):
-            reason = "not_left_normalised"
-        out.append((chrom, pos, ref, alt, vtype, reason))
-    norm = pl.DataFrame(
-        out,
-        schema={"chrom": pl.String, "pos": pl.Int64, "ref": pl.String, "alt": pl.String,
-                "variant_type": pl.Enum(VARIANT_TYPES), "reason": pl.Enum(REASONS)},
-        orient="row",
+    lf = variants.lazy().with_columns(
+        chrom=normalise_chrom(pl.col("input_chrom")),
+        pos=pl.col("input_pos"),
+        ref=pl.col("input_ref").fill_null("").str.strip_chars().str.to_uppercase(),
+        alt=pl.col("input_alt").fill_null("").str.strip_chars().str.to_uppercase(),
     )
-    return pl.concat([variants, norm], how="horizontal").with_columns(
-        id=pl.when(pl.col("variant_type") != "invalid")
-        .then(pl.concat_str(["chrom", pl.col("pos").cast(pl.String), "ref", "alt"], separator=":"))
+    ref, alt = pl.col("ref"), pl.col("alt")
+    lf = trim(lf).with_columns(variant_type=classify(ref, alt))
+    vtype = pl.col("variant_type")
+    is_indel = vtype.is_in(["insertion", "deletion"])
+    lf = lf.with_columns(
+        _ref_ok=_ref_check(lf, fasta, (vtype != "invalid") & pl.col("chrom").is_in(CONTIGS))
     )
+    reason = (
+        pl.when(vtype == "invalid").then(pl.lit("invalid_allele"))
+        .when(~pl.col("chrom").is_in(CONTIGS)).then(pl.lit("unsupported_contig"))
+        .when(~pl.col("_ref_ok")).then(pl.lit("invalid_allele"))
+        .when(vtype.is_in(["mnv", "complex"])).then(pl.lit("mnv_or_complex"))
+        .when((vtype == "deletion") & (ref.str.len_chars() - 1 > MAX_DELETED_BP)).then(pl.lit("indel_too_long"))
+        .when((vtype == "insertion") & (alt.str.len_chars() - 1 > MAX_INSERTED_BP)).then(pl.lit("indel_too_long"))
+        .when(is_indel & can_shift_left(ref, alt)).then(pl.lit("not_left_normalised"))
+        .cast(pl.Enum(REASONS))
+    )
+    return (
+        lf.with_columns(reason=reason)
+        .with_columns(
+            id=pl.when(vtype != "invalid").then(pl.concat_str(["chrom", pl.col("pos").cast(pl.String), "ref", "alt"],
+                                                              separator=":"))
+        )
+        .drop("_ref_ok")
+        .collect()
+    )
+
+
+def _ref_check(lf: pl.LazyFrame, fasta, checkable: pl.Expr) -> pl.Expr:
+    """Whether REF matches the genome (True without a FASTA, and for the rows not `checkable`).
+    The FASTA is read only for the checkable rows (one pyfaidx lookup each)."""
+    if not fasta:
+        return pl.lit(True)
+    genome = _open_fasta(fasta)
+    rows = lf.filter(checkable).select("chrom", "pos", "ref").unique().collect()
+    bad = rows.filter(pl.Series([not _ref_matches(genome, *r) for r in rows.iter_rows()], dtype=pl.Boolean))
+    key = pl.concat_str(["chrom", pl.col("pos").cast(pl.String), "ref"], separator=":")
+    bad_keys = bad.select(key.alias("k"))["k"]
+    return ~key.is_in(bad_keys.implode())
 
 
 def _open_fasta(path):
@@ -291,71 +317,69 @@ def lookup(variants: pl.DataFrame, source: str) -> pl.DataFrame:
 # --------------------------------------------------------------------------
 # scoring
 # --------------------------------------------------------------------------
+KEYS = ["chrom", "pos", "ref", "alt"]
+
+
+def _rows(schema=None) -> pl.DataFrame:
+    return pl.DataFrame(schema=schema or {"_row": pl.UInt32})
+
+
 def score_variants(variants: pl.DataFrame, registry: dict, remote=False, fasta=None) -> pl.DataFrame:
     """One row per (input variant, gene), in input order, with OUTPUT_SCHEMA's columns."""
     norm = normalise(variants, fasta=fasta).with_row_index("_row")
-    has_gene = "gene_id" in norm.columns
-    if not has_gene:
+    if "gene_id" not in norm.columns:
         norm = norm.with_columns(gene_id=pl.lit(None, dtype=pl.String))
-    norm = norm.with_columns(pl.col("gene_id").cast(pl.String))
-    todo = norm.filter(pl.col("reason").is_null())
+    norm = norm.with_columns(pl.col("gene_id").cast(pl.String), pl.col("pos").cast(pl.Int32))
+    todo = norm.filter(pl.col("reason").is_null()).select("_row", *KEYS, "variant_type",
+                                                         pl.col("gene_id").alias("_wanted"))
 
-    scored, answered = [], set()
+    scored = [_rows({"_row": pl.UInt32, "gene_id": pl.String, "perlof_score": pl.Float32, "source": pl.String})]
+    answers = [_rows({"_row": pl.UInt32, "_answer": pl.Enum(REASONS)})]  # misses a complete table answers
     for table in registry["tables"]:
-        mine = todo.filter(pl.col("variant_type").cast(pl.String).is_in(table["classes"]))
+        answered = pl.concat([f.select("_row") for f in scored + answers])
+        mine = todo.join(answered, on="_row", how="anti").filter(
+            pl.col("variant_type").cast(pl.String).is_in(table["classes"]))
         if mine.is_empty():
             continue
-        hits = lookup(mine, table_source(table, remote=remote))
-        logger.info("%s: %d of %d variants found", table["name"], hits.select("chrom", "pos", "ref", "alt").n_unique(),
-                    mine.height)
-        found = (
-            mine.select("_row", "chrom", pl.col("pos").cast(pl.Int32), "ref", "alt",
-                        pl.col("gene_id").alias("_wanted"))
-            .join(hits, on=["chrom", "pos", "ref", "alt"], how="inner")
-        )
-        any_gene = set(found["_row"].to_list())
-        found = found.filter(pl.col("_wanted").is_null() | (pl.col("_wanted") == pl.col("gene_id")))
+        hits = mine.join(lookup(mine, table_source(table, remote=remote)), on=KEYS, how="inner")
+        found = hits.filter(pl.col("_wanted").is_null() | (pl.col("_wanted") == pl.col("gene_id")))
+        logger.info("%s: %d of %d variants found", table["name"], found["_row"].n_unique(), mine.height)
         scored.append(found.select("_row", "gene_id", "perlof_score", source=pl.lit(table["name"])))
-        rows_found = set(found["_row"].to_list())
         if table.get("complete"):
-            # inside a complete table's coverage a miss is an answer too
-            # (an indel without a FASTA may only miss for a wrong REF: not judged not_coding)
-            miss = mine.filter(~pl.col("_row").is_in(list(rows_found))).select(
-                "_row",
-                reason=pl.when(pl.col("variant_type").cast(pl.String).is_in(["insertion", "deletion"])
-                               & pl.lit(fasta is None))
-                .then(pl.lit("unverified_ref"))
-                .when(pl.col("_row").is_in(list(any_gene))).then(pl.lit("not_coding_for_gene"))
-                .otherwise(pl.lit("not_coding"))
-                .cast(pl.Enum(REASONS)),
+            # inside a complete table's coverage a miss is an answer too (an indel without a FASTA
+            # may only miss for a wrong REF: not judged not_coding)
+            answers.append(
+                mine.join(found, on="_row", how="anti")
+                .join(hits.select("_row").unique().with_columns(_other_gene=pl.lit(True)), on="_row", how="left")
+                .select(
+                    "_row",
+                    _answer=pl.when(pl.col("variant_type").cast(pl.String).is_in(["insertion", "deletion"])
+                                    & pl.lit(fasta is None)).then(pl.lit("unverified_ref"))
+                    .when(pl.col("_other_gene").fill_null(False)).then(pl.lit("not_coding_for_gene"))
+                    .otherwise(pl.lit("not_coding"))
+                    .cast(pl.Enum(REASONS)),
+                )
             )
-            norm = norm.update(miss, on="_row", how="left")
-            answered |= set(miss["_row"].to_list())
-        answered |= rows_found
+    hits = pl.concat(scored).lazy()
+    answer = pl.concat(answers).lazy()
 
-    # anything else that is valid needs the annotation pipeline
-    norm = norm.with_columns(
-        reason=pl.when(pl.col("reason").is_null() & ~pl.col("_row").is_in(list(answered)))
-        .then(pl.lit("pending_annotation", dtype=pl.Enum(REASONS)))
-        .otherwise(pl.col("reason"))
+    # every input row without a scored row: its reason; a valid one no table answered needs the pipeline
+    norm = norm.lazy()
+    rows_scored = norm.drop("gene_id").join(hits, on="_row", how="inner").with_columns(
+        status=pl.lit("scored"), reason=pl.lit(None, dtype=pl.Enum(REASONS)))
+    rows_other = (
+        norm.join(hits.select("_row").unique(), on="_row", how="anti")
+        .join(answer, on="_row", how="left")
+        .with_columns(reason=pl.coalesce("reason", "_answer", pl.lit("pending_annotation", dtype=pl.Enum(REASONS))))
+        .with_columns(
+            perlof_score=pl.lit(None, dtype=pl.Float32),
+            source=pl.lit(None, dtype=pl.String),
+            status=pl.when(pl.col("reason").cast(pl.String).is_in(["pending_annotation", "unverified_ref"]))
+            .then(pl.lit("pending")).otherwise(pl.lit("not_scored")),
+        )
     )
-
-    hits = (
-        pl.concat(scored) if scored
-        else pl.DataFrame(schema={"_row": pl.UInt32, "gene_id": pl.String, "perlof_score": pl.Float32,
-                                  "source": pl.String})
-    )
-    base = norm.drop("gene_id")
-    rows_scored = base.join(hits, on="_row", how="inner").with_columns(
-        status=pl.lit("scored"), reason=pl.lit(None, dtype=pl.Enum(REASONS))
-    )
-    rows_other = norm.filter(~pl.col("_row").is_in(hits["_row"].implode())).with_columns(
-        perlof_score=pl.lit(None, dtype=pl.Float32),
-        source=pl.lit(None, dtype=pl.String),
-        status=pl.when(pl.col("reason").cast(pl.String).is_in(["pending_annotation", "unverified_ref"]))
-        .then(pl.lit("pending")).otherwise(pl.lit("not_scored")),
-    )
-    out = pl.concat([rows_scored, rows_other.select(rows_scored.columns)], how="vertical_relaxed")
+    columns = rows_scored.collect_schema().names()
+    out = pl.concat([rows_scored, rows_other.select(columns)], how="vertical_relaxed").collect()
     out = add_routing(out, registry)
     return (
         out.sort("_row", "gene_id", nulls_last=True)

@@ -60,18 +60,38 @@ def _run(tmp_path, release_path, rows, *args, columns=("chrom", "pos", "ref", "a
     return pl.read_parquet(out)
 
 
-def test_normalising_helpers():
-    assert vs.normalise_chrom("1") == "chr1"
-    assert vs.normalise_chrom("chrx") == "chrX"
-    assert vs.normalise_chrom("MT") == "chrM"
-    assert vs.trim(100, "GCAT", "GCT") == (101, "CA", "C")
-    assert vs.trim(100, "AT", "GT") == (100, "A", "G")
-    assert [vs.classify(*a) for a in [("A", "C"), ("A", "AT"), ("AT", "A"), ("AC", "GT"), ("AC", "G"),
-                                      ("A", "<DEL>"), ("A", "A"), ("A", "-")]] == [
-        "snv", "insertion", "deletion", "mnv", "complex", "invalid", "invalid", "invalid"]
-    # left alignment from the alleles: shiftable iff the anchor equals the last indel base
-    assert vs.can_shift_left("TT", "T") and vs.can_shift_left("A", "ACA")
-    assert not vs.can_shift_left("AT", "A") and not vs.can_shift_left("A", "AC")
+def _norm(rows):
+    df = pl.DataFrame(rows, schema=["chrom", "pos", "ref", "alt"], orient="row")
+    return vs.normalise(vs.read_variants_frame(df))
+
+
+def test_normalising():
+    got = _norm([("1", 100, "c", "t"), ("chrx", 100, "GCAT", "GCT"), ("MT", 100, "AT", "GT"),
+                 ("chr1", 100, "A", "AT"), ("chr1", 100, "AT", "A"), ("chr1", 100, "AC", "GT"),
+                 ("chr1", 100, "AC", "G"), ("chr1", 100, "A", "<DEL>"), ("chr1", 100, "A", "A"),
+                 ("chr1", 100, "A", "-"), ("chr1", 100, "GCAT", "GCATT")])
+    assert got.select("chrom", "pos", "ref", "alt", "variant_type").rows() == [
+        ("chr1", 100, "C", "T", "snv"),
+        ("chrX", 101, "CA", "C", "deletion"),   # GCAT>GCT: shared end T, then shared start G
+        ("chrM", 100, "A", "G", "snv"),         # AT>GT: shared end T
+        ("chr1", 100, "A", "AT", "insertion"),
+        ("chr1", 100, "AT", "A", "deletion"),
+        ("chr1", 100, "AC", "GT", "mnv"),
+        ("chr1", 100, "AC", "G", "complex"),
+        ("chr1", 100, "A", "<DEL>", "invalid"),
+        ("chr1", 100, "A", "A", "invalid"),
+        ("chr1", 100, "A", "-", "invalid"),
+        ("chr1", 102, "A", "AT", "insertion"),  # end T, then two passes of the start trim
+    ]
+    assert got["id"].to_list()[:2] == ["chr1:100:C:T", "chrX:101:CA:C"]
+    assert got["id"][7] is None
+
+
+def test_left_alignment_from_alleles():
+    # shiftable iff the anchor equals the last indel base
+    got = _norm([("chr1", 100, "TT", "T"), ("chr1", 100, "A", "ACA"), ("chr1", 100, "AT", "A"),
+                 ("chr1", 100, "A", "AC")])
+    assert got["reason"].to_list() == ["not_left_normalised", "not_left_normalised", None, None]
 
 
 def test_statuses_reasons_and_order(tmp_path, release):
