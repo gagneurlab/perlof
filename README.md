@@ -82,8 +82,7 @@ indel that can be shifted to the left is reported, not shifted.
 
 The output has one row per (input variant, gene), in input order: the input and normalised
 alleles, `variant_type`, `gene_id`, `perlof_score`, `status`, `reason`, `source` (the table that
-answered), and the routing columns of `perlof-predict` (`model`, `is_training_row`,
-`in_training_gene`, `id_in_training_data`); computed indels also have their VEP `consequence`.
+answered), and how the row was scored (after the table); computed indels also have their VEP `consequence`.
 A parquet output records the release, the revisions
 and the perlof version in its metadata.
 
@@ -100,6 +99,16 @@ and the perlof version in its metadata.
 | | `not_target_gene` | a computed indel, coding only for genes outside the target (not GENCODE 47 `protein_coding` on chr1–22, X, Y) |
 | | `no_gene` | a computed indel of no gene (intergenic) |
 | `pending` | `pending_annotation` | an indel that was not computed (`--no-compute`, or no annotation pipeline) |
+
+Training variants are scored by a model that did not train on them: variants of the 259 training
+genes by the cross-validation fold that held out their gene, all others by the model trained on all
+genes (mean over 4 seeds). `model` names the model that scored the row (`fold0`–`fold4` or `full`);
+`is_training_row`, `in_training_gene` and `id_in_training_data` say whether the variant, its gene or
+its id are in the training data.
+
+If you already have the annotation columns (e.g. from running `utils/annotation/` yourself), score
+them directly with `perlof-predict --annotations my_variants.parquet --output scores.parquet` or
+`perlof.release.score` (see `perlof-predict --help`).
 
 ### What PERLoF scores
 
@@ -162,72 +171,6 @@ mine.join(hits, on=["chrom", "pos", "ref", "alt"], how="left")
 Use `chr`-prefixed chromosome names and upper-case alleles. An SNV with no row is not coding for any
 protein-coding gene; with `gene_id` in the join, a missing (variant, gene) pair is not coding for
 that gene. `utils/precompute_coding_SNVs/` builds the table.
-
-### Score with the model
-
-Indels need the model itself. The released model is a directory, the bundle, that needs no
-training data or config. `perlof-predict` and `load_bundle` download it from Hugging Face
-([`slondhe/PERLoF`](https://huggingface.co/slondhe/PERLoF)) by default, once, into the Hugging Face
-cache; `--model` takes another repo (`owner/name[@revision]`, a revision pins a version) or a local
-directory:
-
-```
-perlof_model/
-  manifest.yaml                      annotation columns in order, fill values, seeds, models, checksums
-  routing.parquet                    id, region and gene fold of every training variant
-  seed0/{fold0..fold4,full}.ckpt     ... seed3/
-```
-
-```bash
-perlof-predict --annotations my_variants.parquet --output scores.parquet --coding-only
-perlof-predict --model perlof_model --annotations my_variants.parquet --output scores.parquet   # a local bundle
-```
-
-or from Python:
-
-```python
-from perlof.release import load_bundle, score
-
-bundle = load_bundle()   # the released model from Hugging Face, on the GPU if there is one
-scores = score(bundle, "my_variants.parquet", coding_only=True)
-```
-
-The input is a parquet, csv or tsv file with one row per (variant, gene): `id`, `region` and the
-model's raw (unscaled) annotation columns, listed in `manifest.yaml`. A missing annotation score can
-be null: it is filled with the value the annotation pipeline uses and its `<score>_is_na` flag is
-set, so the flag columns can be left out. Absent `consequence_*` columns are taken as 0; any other
-absent column is an error. Rows that are not coding are scored with a warning, or dropped with
-`--coding-only`.
-
-`utils/annotation/` is the Snakemake pipeline that computes these annotations for a list of
-variants. Its output, `vep_annotations_processed_cadd_fill_na.parquet`, can be passed to
-`perlof-predict` as it is. Its `id` is `chrom:pos:ref:alt` (`chr`-prefixed, VCF-style, with the
-anchor base for indels) and `region` is the Ensembl gene id. The output column `score` is the
-`perlof_score` of the precomputed table. Give indels left-normalised (`bcftools norm -f GRCh38.fa`):
-a training variant is recognised by its `id`, so another representation of it is scored as a new
-variant.
-
-### Held-out scores of training variants
-
-The score is the mean over 4 seeds. Each seed has 6 models: `fold0` to `fold4`, each trained without
-one fifth of the 259 training genes, and `full`, trained on all of them. Every variant is scored by a
-model that did not train on it:
-
-- a variant of a training gene by the fold model that held out that gene;
-- a variant of another gene whose id is a training variant (of some other gene) by a fold model that
-  held out that id;
-- every other variant by `full`.
-
-The bundle ships all 24 models and the routing is always on, so the scores of training genes can be
-compared with those of every other gene. The precomputed scores are made the same way. Next to
-`id`, `region` and `score`, the output says how each row was scored:
-
-| column | meaning |
-|---|---|
-| `model` | the model that scored the row in each seed: `fold0` to `fold4`, or `full` |
-| `is_training_row` | the (id, region) pair is a training variant |
-| `in_training_gene` | the gene is a training gene |
-| `id_in_training_data` | the id is a training variant, of this gene or another |
 
 ## Train
 
