@@ -2,8 +2,8 @@
 
 <img src="assets/PERLoF_sticker.png" align="right" width="150" alt="PERLoF sticker">
 
-PERLoF (Phenotypic Effect Relative to Loss-of-Function) scores a coding variant by the fraction of
-its gene's loss-of-function effect that it carries.
+PERLoF (Phenotypic Effect Relative to Loss-of-Function) scores a [coding variant](#what-perlof-scores)
+by the fraction of its gene's loss-of-function effect that it carries.
 
 The model (`PerlofModel`) is trained on single-variant summary statistics from Genebass rather than
 on individual-level genotypes. For each gene-trait pair, a variant's effect is modelled as its
@@ -11,8 +11,6 @@ PERLoF score times the pLoF effect of its gene, and the model is fitted with an 
 weighted loss. Its inputs are 35 variant annotations (VEP consequences, LOFTEE, splicing, DNA and
 protein language model scores, protein structure), and the score is monotone in the variant effect
 scores among them.
-
-PERLoF is trained for coding variants only; [What PERLoF scores](#what-perlof-scores) defines them.
 
 ## Install
 
@@ -122,8 +120,8 @@ the variant is coding for that gene:
   frameshift, in-frame insertion or deletion, protein altering, coding sequence and incomplete
   terminal codon variants. `perlof.release.CODING_COLUMNS` lists them.
 
-UTR, intronic and splice-region-only variants, variants of non-coding genes, MNVs and complex
-variants are not scored. A variant that overlaps two genes has a score for each. Coordinates are
+UTR, intronic and splice-region-only variants and variants of non-coding genes are not scored.
+A variant that overlaps two genes has a score for each. Coordinates are
 GRCh38.
 
 ### Look up precomputed scores in your own code
