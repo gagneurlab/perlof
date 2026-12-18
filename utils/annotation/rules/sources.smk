@@ -22,9 +22,47 @@ if not IN.get("uniprot_idmap_file"):
             ),
         resources:
             mem_mb = 2_000,
+        # UniProt serves current_release only (old releases come as the whole knowledgebase): the
+        # release downloaded is recorded in <file>.uniprot_release
         shell:
             "mkdir -p $(dirname {output}) && "
-            "curl -fsSL --retry 5 -o {output}.part {params.url} && mv {output}.part {output}"
+            "curl -fsSL --retry 5 -o {output}.part {params.url} && mv {output}.part {output} && "
+            "curl -fsSL --retry 5 -o {output}.relnotes "
+            "https://ftp.uniprot.org/pub/databases/uniprot/current_release/relnotes.txt && "
+            "head -1 {output}.relnotes > {output}.uniprot_release && rm {output}.relnotes"
+
+
+# ginfo_file under resources/: Ensembl 113 BioMart (= GENCODE 47), the canonical transcripts' genes
+# and their UniProtKB gene-name ids. A query on the submitting machine (compute nodes may be offline).
+if _res(IN["ginfo_file"]):
+
+    rule download_ginfo:
+        output:
+            IN["ginfo_file"]
+        localrule: True
+        resources:
+            mem_mb = 4_000,
+        run:
+            from annotation_functions import download_biomart_genes
+            download_biomart_genes(output[0])
+
+
+# CPT-1's UniProt accession -> entry name map: input_files.uniprot_map_file if set, otherwise
+# built from the idmapping into TMP_DIR.
+UNIPROT_MAP = IN.get("uniprot_map_file") or f"{TMP_DIR}/uniprot_entry_names.csv"
+
+if not IN.get("uniprot_map_file"):
+
+    rule build_uniprot_map:
+        input:
+            UNIPROT_IDMAP
+        output:
+            UNIPROT_MAP
+        resources:
+            mem_mb = 8_000,
+        run:
+            from annotation_functions import build_uniprot_entry_map
+            build_uniprot_entry_map(input[0], output[0])
 
 
 rule step1a_alphamissense:
@@ -120,7 +158,8 @@ rule step2_gpn_msa:
 
 # ── Step 2g: GPN-Star ─────────────────────────────────────────────────────
 # Calibrated LLRs of the GPN-Star models in `gpn_star_models`, read from
-# <gpn_star_dir>/<model>/*.parquet (annotate_AGavi_GPNstar.ipynb).
+# <gpn_star_dir>/<model>/*.parquet: the files of the Hugging Face dataset songlab/gpn-star-scores
+# (data/<model>/llr/).
 
 rule step2_gpn_star:
     input:
@@ -350,7 +389,6 @@ rule step2_abexp:
 rule step2_protein_domains:
     input:
         ginfo = IN["ginfo_file"],
-        mobi  = IN["mobi_db_file"],
         ted   = IN["ted_file"],
         lc    = IN["lc_file"],
     output:
@@ -361,7 +399,6 @@ rule step2_protein_domains:
         from annotation_functions import prepare_protein_domains
         prepare_protein_domains(
             ginfo_file   = input.ginfo,
-            mobi_db_file = input.mobi,
             ted_file     = input.ted,
             lc_file      = input.lc,
             output_path  = output[0],
@@ -396,7 +433,8 @@ rule step2_cpt1:
     input:
         vep         = f"{PTMP}/vep_processed.parquet",
         ginfo       = IN["ginfo_file"],
-        uniprot_map = IN["uniprot_map_file"],
+        uniprot_map = UNIPROT_MAP,
+        downloaded  = CPT1_READY,  # the Zenodo download, if cpt1_dir is under resources/
     output:
         f"{PTMP}/cpt1_scores.parquet"
     resources:
@@ -414,7 +452,7 @@ rule step2_cpt1:
 
 # ── Step 2l: ESM-C ───────────────────────────────────────────────────────
 # Per-substitution ESM-C LLRs of the canonical transcripts, precomputed by
-# utils/esmc/precompute_esmc_scores.py + prepare_esmc_scores.py.
+# utils/annotation/esmc/precompute_esmc_scores.py + prepare_esmc_scores.py.
 
 rule step2_esmc:
     input:

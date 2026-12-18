@@ -1,12 +1,26 @@
 # Defaults of the annotation workflow: tool settings, fill values, the columns of both tables,
-# and the inputs' paths under resources/ (relative to the run directory). We override the paths
-# with config/local.yaml; a run config (config/run_example.yaml) sets annotation_dir etc.
+# and the inputs' paths under resources/ (relative to the run directory). A config with your own
+# input paths (PERLOF_ANNOTATION_CONFIG) overrides them; a run config (config/run_example.yaml)
+# sets annotation_dir etc.
 
 # Extra annotations for the comparator table, neither PERLoF inputs nor paper comparators (the
 # Snakefile's EXTRA_TOOLS): promoter_ai, pai3, encode, genebayes_shet, cadd, vesm, vesm3,
 # cactus241, phastcons470. cadd joins ~40 columns of CADD's whole-genome table (~170 GB RAM for
 # genebass); cadd_raw / cadd_phred come from VEP and are in the comparator table anyway.
 extra_tools: []
+
+# Indel-only mode (README.md): run | skip | auto. skip: the PERLoF table does not read the sources
+# that score SNVs only (AbSplice2/Pangolin, GPN-Star, CPT-1, ESM-C, VESM_3B, NMDetective); their
+# columns get the fill value and <col>_is_na = 1, as for every training indel. An SNV in
+# variant_metadata is then an error. auto: skip if variant_metadata has no SNVs.
+snv_only_sources: auto
+
+# Small runs: true | false | auto (true for at most small_run_max_variants variants). The steps
+# whose memory grows with the number of variants (VEP consolidation, steps 1, 3-5) then request
+# small_run_mem_mb x attempt (step 1: 32 GB x attempt); use --retries to let a job grow.
+small_run: auto
+small_run_max_variants: 100000
+small_run_mem_mb: 16000
 
 vep:
   lines_per_chunk: 500000
@@ -21,7 +35,7 @@ vep:
   loftee_data_dir: resources/loftee/GRCh38
   loftee_src_path: resources/loftee/src
   utr_annotator_file: resources/uORF_5UTR_GRCh38_PUBLIC.txt
-  conda_env: ""  # VEP 113 environment; empty: vep on PATH
+  conda_env: ""  # full path of the VEP 113 environment (vep/vep_v113_env.yml); empty: vep on PATH
 
 # tabix used by step2_alphagenome_avi
 tabix_bin:  # empty: tabix on PATH
@@ -35,10 +49,14 @@ gpn_star_models:
 input_files:
   fasta_path: resources/GRCh38.primary_assembly.genome.fa # needs to be dependent on  the genome build
   gtf_path: resources/gencode.v40.annotation.gtf.gz
+  # AbSplice2 model 27 + Pangolin, SNVs only: one <gene>_max_preds.parquet per gene (pangolin_score,
+  # AbSplice2_max), by hand. Public source: https://zenodo.org/records/15998820
+  # (AbSplice2_DNA_hg38_snvs.zip, one <gene>.tsv.gz per gene; AbSplice2_max = max over AbSplice_DNA_<tissue>)
   absp_dir: resources/absplice2/model_27
   scores_gpn_msa_file: resources/gpn_msa/
   am_tsv: resources/AlphaMissense_hg38.tsv.gz
-  gpn_star_dir: resources/gpn_star  # from annotate_AGavi_GPNstar.ipynb
+  # the files of the Hugging Face dataset songlab/gpn-star-scores (data/<model>/llr/llr_chr<N>.parquet), by hand
+  gpn_star_dir: resources/gpn_star
   alphagenome_avi_file: resources/alphagenome_variant_impact_score_snvs.tsv.gz  # tabix-indexed
   alphagenome_splicing_file: resources/combined_alphagenome_splicing_snvs.tsv.gz  # tabix-indexed
   # VESM (huggingface ntranoslab/vesm_scores): VESM_3B is MIT; VESM++ and VESM3 use ESM3-Open (non-commercial)
@@ -54,7 +72,7 @@ input_files:
   pai3_file: resources/primate_ai_3d_scores.parquet
   loftee2_file: resources/loftee2_scores.tsv
   # NMDetective stop-gain predictions (hg38), output column -> BED from
-  # https://github.com/Vejni/NMDetectiveAI/tree/main/manuscript/predictions
+  # https://github.com/Vejni/NMDetectiveAI/tree/3c04f010461de8dbc65a629a75dafdf06cae8ca1/manuscript/predictions
   nmdetective_files:
     nmdetective_ai: resources/NMDetectiveAI_stopgain_predictions.bed.gz
     nmdetective_bplus: resources/NMDetectiveBPlus_stopgain_predictions.bed.gz
@@ -66,25 +84,29 @@ input_files:
   misfit_file: resources/MisFit_V1.5_SNV.txt.gz  # MisFit v1.5
   rovher_file: resources/All_RovHer_Scores_final_80M.txt
   # uniprot_idmap_file: unset: downloaded from UniProt into tmp/
-  # Protein domain annotation files
+  # Protein domains, all downloaded (rules/download.smk, rules/sources.smk):
+  # genes of the Ensembl canonical transcripts with their UniProtKB ids, Ensembl 113 BioMart
   ginfo_file: resources/genes_info_biomart.parquet
-  mobi_db_file: resources/mobidb_search_2025-11-27-human_proteins.tsv
-  ted_file: resources/filtered_human_TED_entries.txt
-  lc_file: resources/LowComplexity_Cascarina2021_SuppT3.tsv
-  # CPT-1 annotation files
+  # TED domains (Zenodo 13908086) of the reviewed (Swiss-Prot) human proteins, all confidence levels
+  ted_file: resources/ted_human_proteome_domains.tsv
+  # low-complexity domains: Table S3 of LCD-Composer (Cascarina & Ross 2021)
+  lc_file: resources/LCD-Composer_TableS3.tsv
+  # CPT-1 (Zenodo 8140323): its three score zips, downloaded and unpacked here; any layout of
+  # <ENTRY>_HUMAN.csv.gz files below the directory works
   cpt1_dir: resources/cpt1
-  uniprot_map_file: resources/uniprot_df.csv
+  # uniprot_map_file: UniProt accession -> entry name (csv: id, gene); unset: built from the
+  # UniProt idmapping into tmp/
   # ESM-C LLRs per (canonical transcript, position, alt aa), built by
-  # utils/esmc/precompute_esmc_scores.py + prepare_esmc_scores.py
+  # utils/annotation/esmc/precompute_esmc_scores.py + prepare_esmc_scores.py
   esmc_file: resources/esmc_600m_canonical.parquet
-  # AlphaFold human proteome v6 (https://ftp.ebi.ac.uk/pub/databases/alphafold/latest/)
+  # AlphaFold human proteome v6 (https://ftp.ebi.ac.uk/pub/databases/alphafold/v6/)
   # and the per-residue pLDDT table extracted from it by extract_alphafold_plddt
   # (if alphafold_plddt_file is unset, it is built from the tar into tmp/)
   alphafold_tar: resources/UP000005640_9606_HUMAN_v6.tar
   # alphafold_plddt_file: unset: built from alphafold_tar into tmp/
   # ENCODE cCRE BED file – cCRE types in the BlockCount column (e.g. PLS, pELS, dELS, CA, ...)
   encode_bed_file: resources/ENCFF420VPZ.bed
-  blosum62_file: resources/blosum62.sij
+  blosum62_file: resources/blosum62.sij  # NCBI BLOSUM62, downloaded
 
 # ── The columns of the two tables (step 5 keeps these, plus consequence_* in the PERLoF table) ──
 

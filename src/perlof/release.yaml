@@ -1,0 +1,15 @@
+# The precomputed PERLoF scores and the model that scored them (perlof-variant-scoring).
+# Revisions are Hugging Face commits, so a score never changes under a user.
+release: perlof-v1
+model:
+  repo: slondhe/PERLoF
+  revision: 406bd9683268fb0d689c7d4bea5ccb540448ccec  # tag v1.0.0
+tables:
+  - name: coding_snvs
+    repo: gagneurlab/PERLoF-scores
+    revision: c59114a4ee2b7fba8e64a6e1b59c9ed85578f3f5
+    file: PERLoF_coding_SNVs_GENCODE47.parquet
+    classes: [snv]
+    genes: GENCODE 47 protein_coding, chr1-22, X, Y
+    # every SNV of these genes was annotated: an SNV that is absent is not coding for any of them
+    complete: true

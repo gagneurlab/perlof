@@ -15,6 +15,7 @@ classifiers = [
 ]
 dependencies = [
   "adjusttext>=1.4.0",
+  "huggingface-hub>=2.2",
   "numpy",
   "pandas",
   "polars>=1.30",
@@ -28,13 +29,14 @@ dependencies = [
 ]
 # sorted-nearest 0.0.41 ships no wheels (sdist only) and fails to build without Python headers
 optional-dependencies.annotation = [ "pybigwig", "pyfaidx", "pyranges<1", "snakemake==9.5.1", "snakemake-executor-plugin-slurm", "sorted-nearest==0.0.39" ]
-optional-dependencies.dev = [ "huggingface-hub>=2.2", "pre-commit", "pytest" ]
+optional-dependencies.dev = [ "pre-commit", "pytest" ]
 optional-dependencies.genebass = [ "hail>=0.2.130", "ipykernel" ]
 # scikit-misc: loess smoothing in plotnine; cairosvg (needs the system cairo library): the assembled figures
 # (paper_style.save_layout); nbconvert: run the notebooks headless
 optional-dependencies.notebooks = [ "cairosvg", "ipykernel", "nbconvert", "plotnine>=0.15", "scikit-misc", "scipy", "statsmodels" ]
 scripts.perlof-predict = "perlof.release:main"
 scripts.perlof-score = "perlof.scoring:main"
+scripts.perlof-variant-scoring = "perlof.variant_scoring:main"
 
 [tool.hatch.build.targets.wheel]
 packages = [ "src/perlof" ]
