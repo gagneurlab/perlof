@@ -1,5 +1,6 @@
 """The released PERLoF model as a portable bundle, and scoring new variants with it.
 
+    perlof-predict --annotations variants.parquet --output scores.parquet   # the released model, from Hugging Face
     perlof-predict --model perlof_model --annotations variants.parquet --output scores.parquet
 
 A bundle is a directory that needs nothing else: no training data, no config, no paths of the
@@ -28,6 +29,10 @@ every variant as one, so its scores of UTR, intronic or non-coding-transcript va
 nothing. `CODING_COLUMNS` defines the coding rows; `score` warns about the others and drops them
 with `coding_only`.
 
+Where the bundle comes from (`resolve_bundle`): a local directory, or a Hugging Face model repo
+`owner/name[@revision]` (also `hf://owner/name[@revision]`), downloaded once into the Hugging Face
+cache. The default is the released model, `DEFAULT_MODEL`.
+
 `export` writes a bundle from crossfit experiments (scripts/export_release.py);
 `scripts/sumstats_crossfit.py --apply` routes with the same `route`.
 """
@@ -36,6 +41,7 @@ import argparse
 import datetime
 import hashlib
 import logging
+import re
 import shutil
 import sys
 from dataclasses import dataclass
@@ -53,6 +59,9 @@ from perlof.vep_benchmarks import CODING_COLUMNS  # re-exported
 logger = logging.getLogger(__name__)
 
 FORMAT = "perlof-model/1"
+# the released bundle on Hugging Face; pin a revision with `@<tag or commit>`
+DEFAULT_MODEL = "slondhe/PERLoF"
+HF_REPO = re.compile(r"[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*")
 FULL = "full"
 KEY = ["id", "region"]
 # the output columns, as those of `sumstats_crossfit.py --apply`
@@ -343,10 +352,35 @@ class Bundle:
         return list(self.manifest["annotations"])
 
 
-def load_bundle(path, device=None, check=True) -> Bundle:
-    """The bundle at `path`, its models on `device` (default: the GPU if there is one) in eval mode.
-    With `check`, every file's checksum is compared with the manifest's."""
-    path = Path(path)
+def parse_hf_spec(spec: str):
+    """`(repo_id, revision)` of a Hugging Face spec `[hf://]owner/name[@revision]`, else None."""
+    repo, at, revision = str(spec).removeprefix("hf://").partition("@")
+    if not HF_REPO.fullmatch(repo) or (at and not revision):
+        return None
+    return repo, revision or None
+
+
+def resolve_bundle(spec=DEFAULT_MODEL) -> Path:
+    """The local directory of the bundle `spec`: a directory as it is, or a Hugging Face model repo
+    `[hf://]owner/name[@revision]` downloaded into (or found in) the Hugging Face cache."""
+    path = Path(spec)
+    if not str(spec).startswith("hf://") and path.is_dir():
+        return path
+    hf = parse_hf_spec(spec)
+    if hf is None:
+        raise FileNotFoundError(f"{spec}: neither a bundle directory nor a Hugging Face repo (owner/name[@revision])")
+    repo_id, revision = hf
+    from huggingface_hub import snapshot_download
+
+    logger.info("Model %s%s from Hugging Face", repo_id, f"@{revision}" if revision else "")
+    return Path(snapshot_download(repo_id=repo_id, revision=revision, repo_type="model"))
+
+
+def load_bundle(path=DEFAULT_MODEL, device=None, check=True) -> Bundle:
+    """The bundle at `path` (a directory or a Hugging Face repo, `resolve_bundle`), its models on
+    `device` (default: the GPU if there is one) in eval mode. With `check`, every file's checksum is
+    compared with the manifest's."""
+    path = resolve_bundle(path)
     with open(path / "manifest.yaml") as f:
         manifest = yaml.safe_load(f)
     if manifest.get("format") != FORMAT:
@@ -444,11 +478,13 @@ def score(bundle, annotations, coding_only=False, chunk_size=CHUNK_SIZE) -> pl.D
 def build_parser():
     p = argparse.ArgumentParser(
         prog="perlof-predict",
-        description="Score variants with the released PERLoF model (a bundle directory).",
+        description="Score variants with the released PERLoF model (a bundle directory or a Hugging Face repo).",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
-    p.add_argument("--model", required=True, help="the bundle directory (manifest.yaml, routing.parquet, seed*/)")
+    p.add_argument("--model", default=DEFAULT_MODEL,
+                   help="the bundle: a directory (manifest.yaml, routing.parquet, seed*/) or a Hugging Face repo "
+                        f"owner/name[@revision] (default: {DEFAULT_MODEL})")
     p.add_argument("--annotations", required=True,
                    help="parquet / csv / tsv with id, region and the raw annotation columns of manifest.yaml")
     p.add_argument("--output", required=True, help="output parquet (or .csv / .tsv)")
