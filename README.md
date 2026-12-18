@@ -84,19 +84,11 @@ answered), and how the row was scored (after the table); computed indels also ha
 A parquet output records the release, the revisions
 and the perlof version in its metadata.
 
-| `status` | `reason` | meaning |
-|---|---|---|
-| `scored` | | the PERLoF score of the (variant, gene) pair |
-| `not_scored` | `not_coding` | not coding for any protein-coding gene (absent from the precomputed SNVs) |
-| | `not_coding_for_gene` | coding, but not for the `gene_id` given |
-| | `invalid_allele` | not A/C/G/T (symbolic, `*`, `-`), REF = ALT, or REF not GRCh38 (with `--fasta`) |
-| | `unsupported_contig` | chrM, or not chr1–22, X, Y |
-| | `mnv_or_complex` | MNVs and complex substitutions |
-| | `indel_too_long` | more than 39 bp deleted or 41 bp inserted (the 99th percentile of the training indels) |
-| | `not_left_normalised` | the indel can be shifted to the left: left-align it first |
-| | `not_target_gene` | a computed indel, coding only for genes outside the target (not GENCODE 47 `protein_coding` on chr1–22, X, Y) |
-| | `no_gene` | a computed indel of no gene (intergenic) |
-| `pending` | `pending_annotation` | an indel that was not computed (`--no-compute`, or no annotation pipeline) |
+| `status` | meaning |
+|---|---|
+| `scored` | scored for this gene |
+| `not_scored` | no score; `reason` says why, e.g. `not_coding`, `mnv_or_complex`, `indel_too_long`, `not_left_normalised` |
+| `pending` | an indel that was not computed (`--no-compute`, or no annotation pipeline) |
 
 Training variants are scored by a model that did not train on them: variants of the 259 training
 genes by the cross-validation fold that held out their gene, all others by the model trained on all
