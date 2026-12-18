@@ -89,12 +89,13 @@ GINFO = pl.DataFrame({
     "gene_type": ["protein_coding", "protein_coding", "lncRNA"],
     "ensembl_canonical": [1, 1, 1],
 })
-# TED: the 21-column domain summary of Zenodo 13908086, human proteome rows
+# TED: the 21-column domain summary of Zenodo 13908086, rows of reviewed human proteins (any of
+# the human proteome ids proteome-tax_id-9606-<n>_v4)
 TED_ROWS = [
     ["AF-P38398-F1-model_v4_TED01", "md5", "high", "1-100", "100", "1", "90.1", "1", "1", "1", "1", "1",
      "proteome-tax_id-9606-0_v4", "3.30.40.10", "H", "foldseek", "11.0", "0.3", "-", "Homo_sapiens", "lineage"],
     ["AF-P04637-F1-model_v4_TED01", "md5", "medium", "94-150_200-290", "150", "2", "85.0", "1", "1", "1", "1", "1",
-     "proteome-tax_id-9606-0_v4", "-", "-", "-", "10.8", "0.4", "-", "Homo_sapiens", "lineage"],
+     "proteome-tax_id-9606-7_v4", "-", "-", "-", "10.8", "0.4", "-", "Homo_sapiens", "lineage"],
 ]
 LC_ROWS = (
     "Organism\tLCD Class\tProtein ID\tDomain Sequence\tDomain Boundaries\tAA Used in Search\t"
@@ -114,30 +115,17 @@ def _domain_inputs(tmp_path):
     return ginfo, ted, lc
 
 
-def test_protein_domains_without_mobidb(tmp_path):
+def test_protein_domains(tmp_path):
     ginfo, ted, lc = _domain_inputs(tmp_path)
     out = tmp_path / "domains.parquet"
-    prepare_protein_domains(ginfo, None, ted, lc, out)
+    prepare_protein_domains(ginfo, ted, lc, out)
     got = pl.read_parquet(out).sort("region", "domain_start")
-    assert {"mobi_full_disorder_priority", "mobi_curated_disorder_priority", "mobi_full_lip_priority"} <= set(got.columns)
-    assert not got.select(pl.col("^mobi_.*$").any()).row(0)[0]
+    assert got.columns == ["uniprot_id", "domain_start", "domain_end", "ted_domain", "region", "low_complexity_domain"]
     ted_rows = got.filter("ted_domain").select("region", "domain_start", "domain_end").rows()
     assert ted_rows == [("ENSG00000012048", 1, 100), ("ENSG00000141510", 94, 150), ("ENSG00000141510", 200, 290)]
     # only the human low-complexity domain, of a gene in ginfo
     assert got.filter("low_complexity_domain").select("region", "domain_start", "domain_end").rows() == [
         ("ENSG00000141510", 300, 320)]
-
-
-def test_protein_domains_with_mobidb(tmp_path):
-    ginfo, ted, lc = _domain_inputs(tmp_path)
-    mobi = tmp_path / "mobidb.tsv"
-    mobi.write_text("P38398\tcurated-disorder-priority\t10..20,30..40\t0.1\t2\t1863\n"
-                    "P04637\tprediction-lip-priority\t5..9\t0.01\t1\t393\n")
-    out = tmp_path / "domains.parquet"
-    prepare_protein_domains(ginfo, mobi, ted, lc, out)
-    got = pl.read_parquet(out)
-    assert got.filter("mobi_curated_disorder_priority").select("domain_start").to_series().sort().to_list() == [10, 30]
-    assert got.filter("mobi_full_lip_priority").height == 1
 
 
 class _Response:

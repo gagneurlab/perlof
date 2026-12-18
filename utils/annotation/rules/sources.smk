@@ -381,15 +381,11 @@ rule step2_abexp:
 # ── Step 2d: Protein domains ──────────────────────────────────────────────
 # Loads MobiDB, TED, low-complexity domain files – independent of step 1.
 
-# MobiDB (mobi_db_file) is optional: it feeds only the mobi_* columns, which are not PERLoF inputs.
-MOBI_DB = IN.get("mobi_db_file") or None
-
 rule step2_protein_domains:
     input:
         ginfo = IN["ginfo_file"],
         ted   = IN["ted_file"],
         lc    = IN["lc_file"],
-        mobi  = [MOBI_DB] if MOBI_DB else [],
     output:
         f"{TMP_DIR}/protein_domain_annotations.parquet"
     resources:
@@ -398,7 +394,6 @@ rule step2_protein_domains:
         from annotation_functions import prepare_protein_domains
         prepare_protein_domains(
             ginfo_file   = input.ginfo,
-            mobi_db_file = MOBI_DB,
             ted_file     = input.ted,
             lc_file      = input.lc,
             output_path  = output[0],

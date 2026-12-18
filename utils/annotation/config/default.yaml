@@ -73,13 +73,10 @@ input_files:
   # Protein domains, all downloaded (rules/download.smk, rules/sources.smk):
   # genes of the Ensembl canonical transcripts with their UniProtKB ids, Ensembl 113 BioMart
   ginfo_file: resources/genes_info_biomart.parquet
-  # TED domains of the human AlphaFold DB proteome (Zenodo 13908086, column 13 = proteome-tax_id-9606-0_v4)
+  # TED domains (Zenodo 13908086) of the reviewed (Swiss-Prot) human proteins, all confidence levels
   ted_file: resources/ted_human_proteome_domains.tsv
   # low-complexity domains: Table S3 of LCD-Composer (Cascarina & Ross 2021)
   lc_file: resources/LCD-Composer_TableS3.tsv
-  # MobiDB disorder / LIP regions (tsv: accession, feature, regions, content, count, length): optional,
-  # not a PERLoF input (only the mobi_* columns)
-  # mobi_db_file:
   # CPT-1 (Zenodo 8140323): its three score zips, downloaded and unpacked here; any layout of
   # <ENTRY>_HUMAN.csv.gz files below the directory works
   cpt1_dir: resources/cpt1

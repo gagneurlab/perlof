@@ -54,7 +54,6 @@ input_files:
   # uniprot_idmap_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/HUMAN_9606_idmapping.dat.gz
   # Protein domain annotation files
   ginfo_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/genes_info_biomart.parquet
-  mobi_db_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/mobidb_search_2025-11-27-human_proteins.tsv
   ted_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/filtered_human_TED_entries.txt
   lc_file: ${PERLOF_DATA}/project/g2p_shared_data_not_protected/annotation_data/LowComplexity_Cascarina2021_SuppT3.tsv
   # CPT-1 annotation files

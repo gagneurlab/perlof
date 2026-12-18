@@ -1915,99 +1915,14 @@ def download_biomart_genes(output_path, url=ENSEMBL_113_BIOMART):
     logger.info(f"BioMart: {genes.height:,} rows, {genes['gene_stable_id'].n_unique():,} genes -> {output_path}")
 
 
-def _read_mobidb(mobi_db_file, ginfo):
-    """MobiDB disorder and LIP regions of the ginfo proteins (prepare_protein_domains)."""
-    logger.info(f"Loading MobiDB from {mobi_db_file}")
-    mobi_df_raw = pl.read_csv(
-        mobi_db_file,
-        separator="\t",
-        has_header=False,
-        new_columns=[
-            "uniprot_id",
-            "feature",
-            "protein_regions",
-            "disorder_content",
-            "disorder_count",
-            "length",
-        ],
-    )
-    mobi_df = (
-        mobi_df_raw.join(
-            ginfo.select(["uniprot_id", "region"]).unique(),
-            on="uniprot_id",
-            how="inner",
-        )
-        .with_columns(pl.col("protein_regions").str.split(","))
-        .explode("protein_regions")
-        .with_columns(
-            pl.col("protein_regions")
-            .str.split_exact("..", 1)
-            .struct.rename_fields(["domain_start", "domain_end"])
-            .alias("protein_region_struct")
-        )
-        .unnest("protein_region_struct")
-        .with_columns(
-            [
-                pl.col("domain_start").cast(pl.Int64),
-                pl.col("domain_end").cast(pl.Int64),
-            ]
-        )
-        .with_columns(
-            mobi_feature_source=pl.col("feature").str.split("-").list.get(0),
-            mobi_feature_type=pl.col("feature").str.split("-").list.get(1),
-            mobi_feature_subtype=pl.col("feature").str.split("-").list.get(2),
-        )
-        .with_columns(
-            mobi_full_disorder_priority=(
-                (pl.col("mobi_feature_source") == "curated")
-                & (pl.col("mobi_feature_type") == "disorder")
-            ),
-            mobi_curated_disorder_priority=(
-                (pl.col("mobi_feature_source") == "curated")
-                & (pl.col("mobi_feature_type") == "disorder")
-                & (pl.col("mobi_feature_subtype") == "priority")
-            ),
-            mobi_full_lip_priority=(
-                (pl.col("mobi_feature_type") == "lip")
-                & (pl.col("mobi_feature_subtype") == "priority")
-            ),
-        )
-        .filter(
-            pl.col("mobi_full_disorder_priority")
-            | pl.col("mobi_curated_disorder_priority")
-            | pl.col("mobi_full_lip_priority")
-        )
-        .select(
-            [
-                "region",
-                "uniprot_id",
-                "domain_start",
-                "domain_end",
-                "mobi_full_disorder_priority",
-                "mobi_curated_disorder_priority",
-                "mobi_full_lip_priority",
-            ]
-        )
-        .unique()
-    )
-    return mobi_df
-
-
-MOBI_COLUMNS = ["mobi_full_disorder_priority", "mobi_curated_disorder_priority", "mobi_full_lip_priority"]
-
-
-def prepare_protein_domains(ginfo_file, mobi_db_file, ted_file, lc_file, output_path):
+def prepare_protein_domains(ginfo_file, ted_file, lc_file, output_path):
     """
     Load and process protein domain annotations from:
-      - MobiDB  (disorder regions, LIP regions; optional: not a PERLoF input. Without a file the
-        mobi_* columns are all False)
       - TED     (structural domain boundaries)
       - Low-complexity domains (Cascarina 2021)
 
     Output parquet columns:
-      region, uniprot_id, domain_start, domain_end,
-      mobi_full_disorder_priority, mobi_curated_disorder_priority,
-      mobi_full_lip_priority, ted_domain, low_complexity_domain
+      region, uniprot_id, domain_start, domain_end, ted_domain, low_complexity_domain
     """
     logger.info(f"Loading gene info from {ginfo_file}")
     ginfo = (
@@ -2030,17 +1945,6 @@ def prepare_protein_domains(ginfo_file, mobi_db_file, ted_file, lc_file, output_
         )
         .filter(pl.col("gene_type") == "protein_coding")
     )
-
-    # ── MobiDB ────────────────────────────────────────────────────────────
-    if not mobi_db_file:
-        logger.info("No MobiDB file: the mobi_* columns are all False")
-        mobi_df = pl.DataFrame(
-            schema={"region": pl.String, "uniprot_id": pl.String, "domain_start": pl.Int64,
-                    "domain_end": pl.Int64, **{c: pl.Boolean for c in MOBI_COLUMNS}}
-        )
-    else:
-        mobi_df = _read_mobidb(mobi_db_file, ginfo)
-    logger.info(f"  MobiDB: {len(mobi_df)} domain entries")
 
     # ── TED domains ───────────────────────────────────────────────────────
     logger.info(f"Loading TED domains from {ted_file}")
@@ -2110,7 +2014,7 @@ def prepare_protein_domains(ginfo_file, mobi_db_file, ted_file, lc_file, output_
 
     # ── Combine ───────────────────────────────────────────────────────────
     logger.info("Combining all domain annotations")
-    all_domains = pl.concat([mobi_df, ted_df, lc_df], how="diagonal").fill_null(False)
+    all_domains = pl.concat([ted_df, lc_df], how="diagonal").fill_null(False)
     logger.info(f"Total domain entries: {len(all_domains)}")
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
     all_domains.write_parquet(output_path)
@@ -2787,18 +2691,12 @@ def merge_all_pre_cadd(
             )
             .group_by(["id", "region", "aa_start", "aa_end"])
             .agg(
-                pl.col("mobi_full_disorder_priority").max(),
-                pl.col("mobi_curated_disorder_priority").max(),
-                pl.col("mobi_full_lip_priority").max(),
                 pl.col("ted_domain").max(),
                 pl.col("low_complexity_domain").max(),
             )
             # Collapse to unique (id, region) pairs
             .group_by(["id", "region"])
             .agg(
-                pl.col("mobi_full_disorder_priority").max(),
-                pl.col("mobi_curated_disorder_priority").max(),
-                pl.col("mobi_full_lip_priority").max(),
                 pl.col("ted_domain").max(),
                 pl.col("low_complexity_domain").max(),
             )
@@ -2810,9 +2708,6 @@ def merge_all_pre_cadd(
         annos = annos.join(
             overlap_df.lazy(), on=["id", "region"], how="left", validate="1:1"
         ).with_columns(
-            pl.col("mobi_full_disorder_priority").fill_null(False),
-            pl.col("mobi_curated_disorder_priority").fill_null(False),
-            pl.col("mobi_full_lip_priority").fill_null(False),
             pl.col("ted_domain").fill_null(False),
             pl.col("low_complexity_domain").fill_null(False),
         )

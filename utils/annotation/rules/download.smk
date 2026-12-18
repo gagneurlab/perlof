@@ -97,19 +97,44 @@ if _res(_cpt1_dir):
 
 # Protein domains (PERLoF's ted_domain, low_complexity_domain):
 # - TED (Lau et al. 2024, Zenodo 13908086, CC BY 4.0): the domain summary of all 365M AlphaFold DB
-#   v4 chains (19.9 GB gzipped), streamed and reduced to the human reference proteome
-#   (column 13 = proteome-tax_id-9606-0_v4); nothing else of it is stored.
+#   v4 chains (19.9 GB gzipped), reduced to the reviewed (Swiss-Prot) human proteins: rows whose
+#   proteome (column 13) is one of the human ones (proteome-tax_id-9606-<n>_v4) and whose UniProt
+#   accession is in UniProt's list of reviewed human proteins (UP000005640). All confidence levels
+#   are kept. The summary is downloaded to disk (a long stream breaks off; curl resumes it) and
+#   deleted after filtering, so ~20 GB of free space are needed while the rule runs.
 # - low-complexity domains: Table S3 of LCD-Composer (Cascarina & Ross 2021, NAR Genom Bioinform
 #   3:lqab048, CC BY), from the PMC open-access copy of its supplement.
 # The BioMart gene table (ginfo_file) is a query, not a file: rule download_ginfo in sources.smk.
 TED_SUMMARY = f"{ZENODO}/13908086/files/ted_365m.domain_summary.cath.globularity.taxid.tsv.gz/content"
-TED_PROTEOME = "proteome-tax_id-9606-0_v4"
+TED_HUMAN_PROTEOMES = "proteome-tax_id-9606-"
+UNIPROT_REVIEWED_HUMAN = "https://rest.uniprot.org/uniprotkb/stream?query=proteome:UP000005640+AND+reviewed:true&format=list"
 LCD_COMPOSER_SUPPLEMENT = "https://pmc-oa-opendata.s3.amazonaws.com/PMC8153834.1/lqab048_supplemental_files.zip"
+# keep a TED row if its proteome is human and its accession (AF-<accession>-F1-...) is reviewed;
+# the first file awk reads is the accession list
+TED_FILTER_AWK = (
+    "NR == FNR { reviewed[$1]; next } "
+    "index($13, \"" + TED_HUMAN_PROTEOMES + "\") == 1 { split($1, id, \"-\"); if (id[2] in reviewed) print }"
+)
+
+
+def _ted_command(out):
+    summary, reviewed = out + ".summary.tsv.gz", out + ".reviewed.list"
+    return " && ".join([
+        f"mkdir -p $(dirname {out})",
+        f"curl -fsSL --retry 5 -o {reviewed} '{UNIPROT_REVIEWED_HUMAN}'",
+        # resume the 20 GB download until complete (at most 20 tries), then check the gzip is whole
+        f"n=0; until curl -fsSL --retry 5 -C - -o {summary} '{TED_SUMMARY}'; do n=$((n + 1)); "
+        f"[ $n -lt 20 ] || exit 1; sleep 60; done",
+        f"gzip -t {summary}",
+        f"gunzip -c {summary} | awk -F '\\t' '{TED_FILTER_AWK}' {reviewed} - > {out}.part",
+        f"mv {out}.part {out}",
+        f"rm {summary} {reviewed}",
+    ])
+
+
 _ted = IN.get("ted_file")
 if _res(_ted):
-    DOWNLOADS.append(("ted_file", [_ted], (
-        f"mkdir -p $(dirname {_ted}) && curl -fsSL --retry 5 '{TED_SUMMARY}' | gunzip -c "
-        f"| awk -F '\\t' '$13 == \"{TED_PROTEOME}\"' > {_ted}.part && mv {_ted}.part {_ted}")))
+    DOWNLOADS.append(("ted_file", [_ted], _ted_command(_ted)))
 _lc = IN.get("lc_file")
 if _res(_lc):
     DOWNLOADS.append(("lc_file", [_lc], (
