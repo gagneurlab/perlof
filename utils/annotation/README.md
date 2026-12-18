@@ -81,6 +81,7 @@ without reading these sources, so an indel run does not need their input files.
 
 SNVs are not meant for this mode: look them up in the precomputed scores. The comparator table is
 not affected.
+`perlof-variant-scoring` runs the pipeline in this mode for the indels it is given (main README).
 
 `small_run` lowers the memory requests for small inputs (default `auto`: at most 100,000 variants,
 `small_run_max_variants`). The steps whose memory grows with the number of variants (VEP

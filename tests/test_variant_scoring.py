@@ -53,7 +53,9 @@ def release(tmp_path):
     return path, registry, tables
 
 
-def _run(tmp_path, release_path, rows, *args, columns=("chrom", "pos", "ref", "alt")):
+def _run(tmp_path, release_path, rows, *args, columns=("chrom", "pos", "ref", "alt"), compute=False):
+    """main() on `rows`; without `compute`, with --no-compute (the pipeline is never started)."""
+    args = args if compute else (*args, "--no-compute")
     inp, out = tmp_path / "in.tsv", tmp_path / "out.parquet"
     inp.write_text("\t".join(columns) + "\n" + "".join("\t".join(map(str, r)) + "\n" for r in rows))
     vs.main(["--variants", str(inp), "--output", str(out), "--registry", str(release_path), *args])
@@ -152,7 +154,7 @@ def test_vcf_input_and_tsv_output(tmp_path, release):
         f.write("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
                 "chr1\t1003\t.\tT\tA,G\t.\t.\t.\n1\t1001\trs1\tC\tT\t.\t.\t.\n")
     out = tmp_path / "out.tsv"
-    vs.main(["--variants", str(vcf), "--output", str(out), "--registry", str(path)])
+    vs.main(["--variants", str(vcf), "--output", str(out), "--registry", str(path), "--no-compute"])
     got = pl.read_csv(out, separator="\t")
     assert got.select("input_index", "alt", "status").rows() == [
         (0, "A", "scored"), (0, "G", "not_scored"), (1, "T", "scored"), (1, "T", "scored")]
@@ -199,8 +201,135 @@ def test_real_release(tmp_path):
     """The released coding-SNV table and the model's routing, at the pinned revisions."""
     inp, out = tmp_path / "in.tsv", tmp_path / "out.tsv"
     inp.write_text("chrom\tpos\tref\talt\nchr17\t43045713\tA\tC\nchr17\t43045713\tA\tG\nchr1\t100000\tA\tC\n")
-    vs.main(["--variants", str(inp), "--output", str(out), "--remote"])
+    vs.main(["--variants", str(inp), "--output", str(out), "--remote", "--no-compute"])
     got = pl.read_csv(out, separator="\t")
     assert got.select("gene_id", "status", "model").rows() == [
         ("ENSG00000012048", "scored", "full"), ("ENSG00000012048", "scored", "full"), (None, "not_scored", None)]
     assert got["perlof_score"].to_list()[:2] == pytest.approx([0.686513, 0.294014], abs=1e-6)
+
+
+# --------------------------------------------------------------------------
+# computing indels (PR 6b): the pipeline and the model replaced by fakes
+# --------------------------------------------------------------------------
+GENE_X = "ENSG00000000099"  # not in the SNV table: not a target gene
+# what the fake pipeline "annotates": id -> [(gene, coding consequence?, consequence column)]
+PIPELINE_ROWS = {
+    "chr1:1004:A:AC": [(GENE_A, "consequence_frameshift_variant"), (GENE_B, "consequence_intron_variant")],
+    "chr1:2000:GA:G": [(GENE_X, "consequence_frameshift_variant")],
+    "chr1:3000:CT:C": [(GENE_A, "consequence_intron_variant")],
+    # chr1:4000:T:TG: no gene (intergenic), no row
+}
+
+
+class FakeRunner:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, cmd, cwd, check):
+        self.calls.append((cmd, cwd))
+        ids = set(pl.read_parquet(cwd / "variant_metadata.parquet")["id"].to_list())
+        cols = ["consequence_frameshift_variant", "consequence_intron_variant"]
+        rows = [{"id": i, "region": g, "loftee_hc": 0, **{c: int(c == cons) for c in cols}}
+                for i, genes in PIPELINE_ROWS.items() if i in ids for g, cons in genes]
+        pl.DataFrame(rows).write_parquet(cwd / vs.PIPELINE_OUTPUT)
+
+
+def fake_scorer(annotations):
+    return annotations.select("id", "region", score=pl.lit(0.6, dtype=pl.Float32))
+
+
+@pytest.fixture
+def computer(tmp_path, release, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    _, registry, _ = release
+    pipeline = tmp_path / "pipeline"
+    pipeline.mkdir()
+    (pipeline / "Snakefile").write_text("")
+    runner = FakeRunner()
+    c = vs.Computer(registry, pipeline, configfiles=[], cores=2, profile="slurm", runner=runner,
+                    scorer=fake_scorer)
+    return c, runner, registry
+
+
+INDEL_ROWS = [("chr1", 1004, "A", "AC"), ("chr1", 2000, "GA", "G"), ("chr1", 3000, "CT", "C"),
+              ("chr1", 4000, "T", "TG"), ("chr1", 1001, "C", "T")]
+
+
+def _score(rows, registry, computer, columns=("chrom", "pos", "ref", "alt")):
+    df = pl.DataFrame(rows, schema=list(columns), orient="row")
+    return vs.score_variants(vs.read_variants_frame(df), registry, computer=computer)
+
+
+def test_indels_computed_then_cached(computer):
+    c, runner, registry = computer
+    got = _score(INDEL_ROWS, registry, c)
+    assert got.select("id", "gene_id", "perlof_score", "status", "reason", "source", "consequence").rows() == [
+        ("chr1:1004:A:AC", GENE_A, pytest.approx(0.6), "scored", None, "computed", "frameshift_variant"),
+        ("chr1:2000:GA:G", None, None, "not_scored", "not_target_gene", "computed", "frameshift_variant"),
+        ("chr1:3000:CT:C", None, None, "not_scored", "not_coding", "computed", "intron_variant"),
+        ("chr1:4000:T:TG", None, None, "not_scored", "no_gene", "computed", None),
+        ("chr1:1001:C:T", GENE_A, pytest.approx(0.5), "scored", None, "coding_snvs", None),
+        ("chr1:1001:C:T", GENE_B, pytest.approx(0.25), "scored", None, "coding_snvs", None),
+    ]
+    assert got.filter(source="computed", status="scored")["model"].to_list() == ["full"]
+
+    (cmd, run_dir), = runner.calls
+    assert cmd[-1] == "perlof" and "--workflow-profile" in cmd and str(run_dir / "run.yaml") in cmd
+    assert yaml.safe_load((run_dir / "run.yaml").read_text())["snv_only_sources"] == "skip"
+    assert sorted(pl.read_parquet(run_dir / "variant_metadata.parquet")["id"].to_list()) == sorted(
+        r for r in ["chr1:1004:A:AC", "chr1:2000:GA:G", "chr1:3000:CT:C", "chr1:4000:T:TG"])
+    assert (run_dir / "resources").is_symlink()
+
+    # a second run finds every indel in the cache and runs nothing
+    again = _score(INDEL_ROWS, registry, c)
+    assert len(runner.calls) == 1
+    assert again.drop("source").equals(got.drop("source"))
+    assert set(again.filter(pl.col("variant_type").cast(pl.String) != "snv")["source"].to_list()) == {"cache"}
+
+
+def test_computed_gene_id_given(computer):
+    c, _, registry = computer
+    got = _score([("chr1", 1004, "A", "AC", GENE_B)], registry, c,
+                 columns=("chrom", "pos", "ref", "alt", "gene_id"))
+    assert got.select("gene_id", "status", "reason").rows() == [(GENE_B, "not_scored", "not_coding_for_gene")]
+
+
+def test_no_compute_and_missing_pipeline(tmp_path, release, monkeypatch):
+    path, _, _ = release
+    got = _run(tmp_path, path, [("chr1", 1004, "A", "AC")])
+    assert got.select("status", "reason").rows() == [("pending", "pending_annotation")]
+    monkeypatch.setattr(vs.importlib.util, "find_spec", lambda name: None)
+    assert "snakemake is not installed" in vs.pipeline_problem(tmp_path)
+    got = _run(tmp_path, path, [("chr1", 1004, "A", "AC")], compute=True)
+    assert got.select("status", "reason").rows() == [("pending", "pending_annotation")]
+
+
+def test_snakemake_command_without_profile(computer, tmp_path):
+    c, _, _ = computer
+    c.profile, c.configfiles, c.snakemake_args = None, ["/x/local.yaml"], ["--retries", "2"]
+    cmd = c.snakemake_command(tmp_path)
+    assert cmd[1:3] == ["-m", "snakemake"] and "--workflow-profile" not in cmd
+    assert cmd[cmd.index("--configfile") + 1:cmd.index("--configfile") + 3] == ["/x/local.yaml", str(tmp_path / "run.yaml")]
+    assert cmd[-3:] == ["--retries", "2", "perlof"]
+
+
+def test_run_dir_dry_run(tmp_path, release, monkeypatch):
+    """The run dir and command the CLI writes, dry-run by the real pipeline: indel-only mode, none
+    of the SNV-only sources."""
+    pytest.importorskip("snakemake")
+    pytest.importorskip("pyranges")
+    import subprocess
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    _, registry, _ = release
+    c = vs.Computer(registry, vs.find_pipeline(), work_dir=tmp_path / "runs")
+    variants = vs.normalise(vs.read_variants_frame(pl.DataFrame(
+        {"chrom": ["chr17", "chr13"], "pos": [43045705, 32340300], "ref": ["AT", "GA"], "alt": ["A", "G"]})))
+    run_dir = c.write_run_dir(variants.select("chrom", "pos", "ref", "alt", "id"))
+    r = subprocess.run(c.snakemake_command(run_dir)[:-1] + ["-n", "perlof"], cwd=run_dir, capture_output=True,
+                       text=True, timeout=600)
+    log = r.stdout + r.stderr
+    assert r.returncode == 0, log[-3000:]
+    assert "SNV-only sources: skipped" in log
+    for rule in ["step2_absplice2", "step2_gpn_star", "step2_cpt1", "step2_esmc", "step1b_vesm", "step2_nmdetective"]:
+        assert f"rule {rule}" not in log, rule

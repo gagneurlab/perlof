@@ -58,6 +58,22 @@ Hugging Face cache); `--remote` queries them over the network instead, which is 
 variants. `--fasta` checks every REF against GRCh38. The model and the scores are pinned to fixed
 Hugging Face revisions (`src/perlof/release.yaml`), so a score does not change between runs.
 
+Indels are computed: the CLI runs the annotation pipeline (`utils/annotation/`, Snakemake) on them
+in indel-only mode, scores its output with the model at the pinned revision, and caches the result
+in `$XDG_CACHE_HOME/perlof/computed/`, so a second run only looks them up. This needs a checkout of
+this repository with the `annotation` extra (`uv sync --extra annotation`) and VEP 113 on `PATH` (or
+`vep.conda_env` in a config passed with `--annotation-config`). The pipeline downloads what it needs
+once into `--resources-dir` (default `$XDG_CACHE_HOME/perlof/annotation`; the VEP cache alone is
+~25 GB) and runs in `--work-dir`; `--cores`, `--profile` (a Snakemake workflow profile, e.g. for a
+cluster) and `--snakemake-args` are passed to Snakemake. Without the pipeline, or with
+`--no-compute`, indels are `pending`. As for SNVs, an indel is scored only for the genes of the
+precomputed table (GENCODE 47 `protein_coding`, chr1–22, X, Y) it is coding for.
+
+```bash
+perlof-variant-scoring --variants my_indels.vcf.gz --output scores.tsv --cores 8 \
+    --annotation-config vep.yaml   # vep: {conda_env: vep_v113}
+```
+
 Variants are normalised without a reference: `chr` prefix, upper case, multi-allelic records split,
 extra shared bases trimmed. Indels must be left-aligned (`bcftools norm -f GRCh38.fa -m -any`): an
 indel that can be shifted to the left is reported, not shifted.
@@ -65,7 +81,8 @@ indel that can be shifted to the left is reported, not shifted.
 The output has one row per (input variant, gene), in input order: the input and normalised
 alleles, `variant_type`, `gene_id`, `perlof_score`, `status`, `reason`, `source` (the table that
 answered), and the routing columns of `perlof-predict` (`model`, `is_training_row`,
-`in_training_gene`, `id_in_training_data`). A parquet output records the release, the revisions
+`in_training_gene`, `id_in_training_data`); computed indels also have their VEP `consequence`.
+A parquet output records the release, the revisions
 and the perlof version in its metadata.
 
 | `status` | `reason` | meaning |
@@ -78,7 +95,9 @@ and the perlof version in its metadata.
 | | `mnv_or_complex` | MNVs and complex substitutions |
 | | `indel_too_long` | more than 39 bp deleted or 41 bp inserted (the 99th percentile of the training indels) |
 | | `not_left_normalised` | the indel can be shifted to the left: left-align it first |
-| `pending` | `pending_annotation` | an indel: needs the annotation pipeline |
+| | `not_target_gene` | a computed indel, coding only for genes outside the target (not GENCODE 47 `protein_coding` on chr1–22, X, Y) |
+| | `no_gene` | a computed indel of no gene (intergenic) |
+| `pending` | `pending_annotation` | an indel that was not computed (`--no-compute`, or no annotation pipeline) |
 
 ### What PERLoF scores
 

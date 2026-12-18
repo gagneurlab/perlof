@@ -14,8 +14,14 @@ pos, ref, alt and optionally gene_id, on GRCh38. Every input variant gets at lea
 Precomputed scores are looked up first (the tables of `release.yaml`, downloaded once into the
 Hugging Face cache at pinned revisions, or with --remote queried over the network). SNVs are always
 answered by the lookup: the coding-SNV table holds every coding SNV of every protein-coding gene, so
-an absent SNV is not coding. Indels are not precomputed: they need the annotation pipeline
-(utils/annotation) and are `pending` here.
+an absent SNV is not coding. Indels are not precomputed: they are annotated by the pipeline in
+utils/annotation (Snakemake, in indel-only mode; VEP 113 must be installed) and scored with the
+model, at the revision the registry pins. Computed scores are cached
+($XDG_CACHE_HOME/perlof/computed/), so a second run only looks them up. Without the pipeline
+(perlof[annotation] and a perlof checkout), or with --no-compute, indels are `pending`.
+
+As for SNVs, an indel is scored for the genes it is coding for, among the genes of the SNV table
+(GENCODE 47 protein_coding, chr1-22, X, Y); a coding indel of another gene is not_target_gene.
 
 Variants are normalised without a reference: `chr` prefix, upper case, multi-allelic records
 split, extra shared bases trimmed (keeping the VCF anchor base). Indels must be left-aligned
@@ -30,7 +36,12 @@ the variant or its gene was in the training data.
 import argparse
 import datetime
 import gzip
+import hashlib
+import importlib.util
 import logging
+import os
+import shlex
+import subprocess
 import sys
 from importlib import metadata, resources
 from pathlib import Path
@@ -67,10 +78,12 @@ OUTPUT_SCHEMA = {
     "source": pl.String,
     "model": pl.String, "is_training_row": pl.Boolean, "in_training_gene": pl.Boolean,
     "id_in_training_data": pl.Boolean,
+    "consequence": pl.String,
 }
+INDEL_TYPES = ["insertion", "deletion"]
 HINTS = {
     "not_left_normalised": "left-align indels first: bcftools norm -f GRCh38.fa -m -any",
-    "pending_annotation": "indels need the annotation pipeline (utils/annotation/README.md)",
+    "pending_annotation": "indels need the annotation pipeline: install perlof[annotation], run without --no-compute",
     "unverified_ref": "pass --fasta GRCh38.fa to check REF",
 }
 
@@ -315,6 +328,243 @@ def lookup(variants: pl.DataFrame, source: str) -> pl.DataFrame:
 
 
 # --------------------------------------------------------------------------
+# computing indels: the annotation pipeline, then the model
+# --------------------------------------------------------------------------
+PIPELINE_OUTPUT = "vep_annotations_processed_cadd_fill_na.parquet"
+COMPUTED_SCHEMA = {"id": pl.String, "gene_id": pl.String, "perlof_score": pl.Float32, "is_coding": pl.Boolean,
+                   "consequence": pl.String}
+
+
+def cache_root() -> Path:
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "perlof"
+
+
+def find_pipeline(path=None):
+    """The annotation pipeline's directory (with its Snakefile): `path`, $PERLOF_ANNOTATION_PIPELINE,
+    or utils/annotation of the perlof checkout this module runs from; None if there is none."""
+    candidates = [path, os.environ.get("PERLOF_ANNOTATION_PIPELINE"),
+                  Path(__file__).resolve().parents[2] / "utils" / "annotation"]
+    for c in candidates:
+        if c and (Path(c) / "Snakefile").is_file():
+            return Path(c).resolve()
+    if path:
+        raise FileNotFoundError(f"{path}: no Snakefile (--pipeline must be utils/annotation of a perlof checkout)")
+    return None
+
+
+def pipeline_problem(pipeline):
+    """Why the annotation pipeline cannot run here, or None if it can."""
+    if importlib.util.find_spec("snakemake") is None:
+        return "snakemake is not installed: pip install 'perlof[annotation]'"
+    if pipeline is None:
+        return ("the annotation pipeline (utils/annotation) was not found: run from a perlof checkout, "
+                "or pass --pipeline / set PERLOF_ANNOTATION_PIPELINE")
+    return None
+
+
+def model_spec(model: dict) -> str:
+    """The bundle of a registry's model entry, for load_bundle."""
+    if model.get("path"):
+        return str(model["path"])
+    return f"{model['repo']}@{model['revision']}" if model.get("revision") else model["repo"]
+
+
+def consequence_string(columns) -> pl.Expr:
+    """The consequences of a row of the pipeline's table, from its one-hot consequence_* columns."""
+    cols = [c for c in columns if c.startswith("consequence_") and not c.endswith("_is_na")]
+    if not cols:
+        return pl.lit(None, dtype=pl.String)
+    return pl.concat_str(
+        [pl.when(pl.col(c) == 1).then(pl.lit(c.removeprefix("consequence_"))) for c in cols],
+        separator="&", ignore_nulls=True,
+    )
+
+
+class Computer:
+    """Computes the scores of indels: looks them up in the local cache of earlier computed scores
+    (one parquet per model revision), runs the annotation pipeline in indel-only mode on the rest
+    (Snakemake, as a subprocess), scores its output with the model and adds it to the cache.
+
+    `runner` runs the Snakemake command (default subprocess.run) and `scorer` scores an annotation
+    table (default: release.score with the registry's model); both are replaceable for tests."""
+
+    def __init__(self, registry, pipeline, work_dir=None, resources_dir=None, configfiles=(), cores=1,
+                 profile=None, snakemake_args=(), device=None, cache_dir=None, runner=None, scorer=None):
+        self.model = registry["model"]
+        self.pipeline = Path(pipeline)
+        root = cache_root()
+        self.work_dir = Path(work_dir or root / "runs")
+        self.resources_dir = Path(resources_dir or root / "annotation")
+        self.configfiles = [str(Path(c).resolve()) for c in configfiles]
+        self.cores, self.profile, self.snakemake_args = cores, profile, list(snakemake_args)
+        self.device = device
+        revision = self.model.get("revision") or Path(model_spec(self.model)).name
+        self.cache = Path(cache_dir or root / "computed") / f"{revision}.parquet"
+        self.runner = runner or subprocess.run
+        self.scorer = scorer or self._score_with_bundle
+
+    # -- cache --------------------------------------------------------------
+    def cached(self) -> pl.LazyFrame:
+        """The cache, scanned (it grows with every run: only the rows asked for are read)."""
+        if not self.cache.exists():
+            return pl.LazyFrame(schema=COMPUTED_SCHEMA)
+        return pl.scan_parquet(self.cache)
+
+    def _add_to_cache(self, rows: pl.DataFrame):
+        self.cache.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.cache.with_suffix(f".{os.getpid()}.tmp")
+        (
+            pl.concat([self.cached(), rows.lazy().select(list(COMPUTED_SCHEMA))])
+            .unique(["id", "gene_id"], keep="last", maintain_order=True)
+            .sink_parquet(tmp)
+        )
+        tmp.replace(self.cache)
+
+    # -- pipeline -----------------------------------------------------------
+    def run_dir(self, ids: pl.Series) -> Path:
+        digest = hashlib.sha1("\n".join(ids.sort()).encode()).hexdigest()[:16]
+        return self.work_dir / digest
+
+    def write_run_dir(self, variants: pl.DataFrame) -> Path:
+        """variant_metadata.parquet and run.yaml of an indel-only run, with resources/ linked to the
+        shared resources directory (so the VEP cache etc. are downloaded once)."""
+        run_dir = self.run_dir(variants["id"])
+        run_dir.mkdir(parents=True, exist_ok=True)
+        variants.select("chrom", "pos", "ref", "alt", "id").sort("chrom", "pos").write_parquet(
+            run_dir / "variant_metadata.parquet")
+        (run_dir / "run.yaml").write_text(yaml.safe_dump(
+            {"annotation_dir": str(run_dir), "snv_only_sources": "skip"}, sort_keys=False))
+        self.resources_dir.mkdir(parents=True, exist_ok=True)
+        link = run_dir / "resources"
+        if not link.exists() and not link.is_symlink():
+            link.symlink_to(self.resources_dir.resolve(), target_is_directory=True)
+        return run_dir
+
+    def snakemake_command(self, run_dir: Path) -> list:
+        cmd = [sys.executable, "-m", "snakemake", "-s", str(self.pipeline / "Snakefile"),
+               "--configfile", *self.configfiles, str(run_dir / "run.yaml"),
+               "--cores", str(self.cores), "--rerun-incomplete"]
+        if self.profile:
+            cmd += ["--workflow-profile", str(self.profile)]
+        return cmd + self.snakemake_args + ["perlof"]
+
+    def annotate(self, variants: pl.DataFrame) -> Path:
+        run_dir = self.write_run_dir(variants)
+        cmd = self.snakemake_command(run_dir)
+        logger.info("Annotating %d indels in %s:\n  %s", variants.height, run_dir, " ".join(cmd))
+        self.runner(cmd, cwd=run_dir, check=True)
+        out = run_dir / PIPELINE_OUTPUT
+        if not out.exists():
+            raise FileNotFoundError(f"the annotation pipeline wrote no {out}")
+        return out
+
+    # -- scoring ------------------------------------------------------------
+    def _score_with_bundle(self, annotations: pl.DataFrame) -> pl.DataFrame:
+        from perlof.release import load_bundle, score
+
+        return score(load_bundle(model_spec(self.model), device=self.device), annotations)
+
+    def score_table(self, table, ids) -> pl.DataFrame:
+        """COMPUTED_SCHEMA rows of the pipeline's table: every (variant, gene), coding or not, and one
+        row with gene_id null for each of `ids` (a frame with id) of no gene, so that the cache
+        answers every one."""
+        from perlof.release import is_coding
+
+        lf = pl.scan_parquet(table)
+        columns = lf.collect_schema().names()
+        annotated = lf.with_columns(_coding=is_coding(columns), consequence=consequence_string(columns))
+        rows = annotated.select(
+            pl.col("id").cast(pl.String), pl.col("region").cast(pl.String).alias("gene_id"),
+            pl.col("_coding").alias("is_coding"), "consequence",
+        ).collect()
+        to_score = annotated.filter(pl.col("_coding") & pl.col("region").is_not_null()).drop("_coding",
+                                                                                                "consequence").collect()
+        if to_score.height:
+            scores = self.scorer(to_score).select(
+                pl.col("id").cast(pl.String), pl.col("region").cast(pl.String).alias("gene_id"),
+                pl.col("score").cast(pl.Float32).alias("perlof_score"))
+            rows = rows.join(scores, on=["id", "gene_id"], how="left")
+        else:
+            rows = rows.with_columns(perlof_score=pl.lit(None, dtype=pl.Float32))
+        rows = rows.filter(pl.col("gene_id").is_not_null())
+        no_gene = ids.select(pl.col("id").cast(pl.String)).unique().join(rows.select("id"), on="id", how="anti")
+        return pl.concat([rows.select(list(COMPUTED_SCHEMA)), no_gene], how="diagonal_relaxed").cast(
+            COMPUTED_SCHEMA)
+
+    def rows(self, variants: pl.DataFrame) -> pl.DataFrame:
+        """COMPUTED_SCHEMA rows (plus source: cache or computed) of `variants` (chrom, pos, ref, alt,
+        id): from the cache, the rest computed."""
+        cached = self.cached().join(variants.lazy().select("id"), on="id", how="semi").collect()
+        todo = variants.join(cached.select("id").unique(), on="id", how="anti")
+        logger.info("%d indels in the cache of computed scores (%s), %d to compute",
+                    variants.height - todo.height, self.cache, todo.height)
+        parts = [cached.with_columns(source=pl.lit("cache"))]
+        if todo.height:
+            computed = self.score_table(self.annotate(todo), todo.select("id"))
+            self._add_to_cache(computed)
+            parts.append(computed.with_columns(source=pl.lit("computed")))
+        return pl.concat(parts)
+
+
+def target_genes(registry: dict, remote=False) -> pl.Series:
+    """The genes PERLoF scores: those of the complete SNV table (GENCODE 47 protein_coding genes on
+    chr1-22, X, Y; every one of them has coding SNVs). Cached per table revision."""
+    table = next((t for t in registry["tables"] if "snv" in t["classes"] and t.get("complete")), None)
+    if table is None:
+        raise ValueError("the registry has no complete SNV table to take the target genes from")
+    cached = cache_root() / "target_genes" / f"{table['name']}-{table.get('revision') or 'local'}.parquet"
+    if table.get("revision") and cached.exists():
+        return pl.read_parquet(cached)["gene_id"]
+    genes = (
+        pl.scan_parquet(table_source(table, remote=remote))
+        .select(pl.col("gene_id").cast(pl.String).unique())
+        .collect()
+        .sort("gene_id")
+    )
+    if table.get("revision"):
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        genes.write_parquet(cached)
+    return genes["gene_id"]
+
+
+def resolve_computed(pending: pl.DataFrame, computed: pl.DataFrame, targets: pl.Series):
+    """For the `pending` variants (_row, id, _wanted = the gene asked for), from their `computed`
+    rows: the scored (variant, gene) rows (coding, of a target gene, of the gene asked for if any),
+    and the reason of every computed variant that has none."""
+    rows = (
+        pending.lazy().select("_row", "id", "_wanted")
+        .join(computed.lazy(), on="id", how="inner")
+        .join(targets.to_frame("gene_id").lazy().with_columns(_target=pl.lit(True)), on="gene_id", how="left")
+        .with_columns(pl.col("_target").fill_null(False))
+        .with_columns(_ok=pl.col("is_coding").fill_null(False) & pl.col("_target"))
+        .collect()
+    )
+    found = rows.filter(pl.col("_ok") & (pl.col("_wanted").is_null() | (pl.col("_wanted") == pl.col("gene_id"))))
+    reasons = (
+        rows.join(found.select("_row").unique(), on="_row", how="anti")
+        .group_by("_row", maintain_order=True)
+        .agg(
+            pl.col("_ok").any().alias("any_ok"),
+            (pl.col("is_coding").fill_null(False) & ~pl.col("_target") & pl.col("gene_id").is_not_null())
+            .any().alias("any_other_gene"),
+            pl.col("gene_id").is_not_null().any().alias("any_gene"),
+            pl.col("consequence").drop_nulls().unique(maintain_order=True).str.join(",").alias("consequence"),
+            pl.col("source").first().alias("_source"),
+        )
+        .select(
+            "_row", "consequence", "_source",
+            reason=pl.when("any_ok").then(pl.lit("not_coding_for_gene"))
+            .when("any_other_gene").then(pl.lit("not_target_gene"))
+            .when(~pl.col("any_gene")).then(pl.lit("no_gene"))
+            .otherwise(pl.lit("not_coding"))
+            .cast(pl.Enum(REASONS)),
+        )
+        .with_columns(pl.when(pl.col("consequence") != "").then("consequence").alias("consequence"))
+    )
+    return found.select("_row", "gene_id", "perlof_score", "source", "consequence"), reasons
+
+
+# --------------------------------------------------------------------------
 # scoring
 # --------------------------------------------------------------------------
 KEYS = ["chrom", "pos", "ref", "alt"]
@@ -324,8 +574,10 @@ def _rows(schema=None) -> pl.DataFrame:
     return pl.DataFrame(schema=schema or {"_row": pl.UInt32})
 
 
-def score_variants(variants: pl.DataFrame, registry: dict, remote=False, fasta=None) -> pl.DataFrame:
-    """One row per (input variant, gene), in input order, with OUTPUT_SCHEMA's columns."""
+def score_variants(variants: pl.DataFrame, registry: dict, remote=False, fasta=None, computer=None) -> pl.DataFrame:
+    """One row per (input variant, gene), in input order, with OUTPUT_SCHEMA's columns. With a
+    `computer` (Computer), the indels no table answers are computed (or found in its cache);
+    without, they are pending."""
     norm = normalise(variants, fasta=fasta).with_row_index("_row")
     if "gene_id" not in norm.columns:
         norm = norm.with_columns(gene_id=pl.lit(None, dtype=pl.String))
@@ -333,7 +585,10 @@ def score_variants(variants: pl.DataFrame, registry: dict, remote=False, fasta=N
     todo = norm.filter(pl.col("reason").is_null()).select("_row", *KEYS, "variant_type",
                                                          pl.col("gene_id").alias("_wanted"))
 
-    scored = [_rows({"_row": pl.UInt32, "gene_id": pl.String, "perlof_score": pl.Float32, "source": pl.String})]
+    scored = [_rows({"_row": pl.UInt32, "gene_id": pl.String, "perlof_score": pl.Float32, "source": pl.String,
+                     "consequence": pl.String})]
+    # consequence and source of a computed variant that is not scored
+    computed_info = _rows({"_row": pl.UInt32, "consequence": pl.String, "_source": pl.String})
     answers = [_rows({"_row": pl.UInt32, "_answer": pl.Enum(REASONS)})]  # misses a complete table answers
     for table in registry["tables"]:
         answered = pl.concat([f.select("_row") for f in scored + answers])
@@ -344,7 +599,8 @@ def score_variants(variants: pl.DataFrame, registry: dict, remote=False, fasta=N
         hits = mine.join(lookup(mine, table_source(table, remote=remote)), on=KEYS, how="inner")
         found = hits.filter(pl.col("_wanted").is_null() | (pl.col("_wanted") == pl.col("gene_id")))
         logger.info("%s: %d of %d variants found", table["name"], found["_row"].n_unique(), mine.height)
-        scored.append(found.select("_row", "gene_id", "perlof_score", source=pl.lit(table["name"])))
+        scored.append(found.select("_row", "gene_id", "perlof_score", source=pl.lit(table["name"]),
+                                   consequence=pl.lit(None, dtype=pl.String)))
         if table.get("complete"):
             # inside a complete table's coverage a miss is an answer too (an indel without a FASTA
             # may only miss for a wrong REF: not judged not_coding)
@@ -360,6 +616,22 @@ def score_variants(variants: pl.DataFrame, registry: dict, remote=False, fasta=N
                     .cast(pl.Enum(REASONS)),
                 )
             )
+
+    # the indels no table answered: computed with the annotation pipeline (or found in its cache)
+    if computer is not None:
+        answered = pl.concat([f.select("_row") for f in scored + answers])
+        pending = (
+            todo.join(answered, on="_row", how="anti")
+            .filter(pl.col("variant_type").cast(pl.String).is_in(INDEL_TYPES))
+            .join(norm.select("_row", "id"), on="_row")
+        )
+        if not pending.is_empty():
+            computed = computer.rows(pending.select(*KEYS, "id").unique("id"))
+            found, reasons = resolve_computed(pending, computed, target_genes(registry, remote))
+            scored.append(found)
+            answers.append(reasons.select("_row", _answer="reason"))
+            computed_info = reasons.select("_row", "consequence", "_source")
+
     hits = pl.concat(scored).lazy()
     answer = pl.concat(answers).lazy()
 
@@ -370,10 +642,12 @@ def score_variants(variants: pl.DataFrame, registry: dict, remote=False, fasta=N
     rows_other = (
         norm.join(hits.select("_row").unique(), on="_row", how="anti")
         .join(answer, on="_row", how="left")
+        .drop("consequence", strict=False)
+        .join(computed_info.lazy(), on="_row", how="left")
         .with_columns(reason=pl.coalesce("reason", "_answer", pl.lit("pending_annotation", dtype=pl.Enum(REASONS))))
         .with_columns(
             perlof_score=pl.lit(None, dtype=pl.Float32),
-            source=pl.lit(None, dtype=pl.String),
+            source=pl.col("_source"),
             status=pl.when(pl.col("reason").cast(pl.String).is_in(["pending_annotation", "unverified_ref"]))
             .then(pl.lit("pending")).otherwise(pl.lit("not_scored")),
         )
@@ -468,6 +742,23 @@ def build_parser():
                         "(925 MB, once); fast for a few variants")
     p.add_argument("--registry", default=None,
                    help="a release registry (yaml) instead of the one shipped with perlof")
+    g = p.add_argument_group("computing indels (the annotation pipeline, utils/annotation; needs perlof[annotation])")
+    g.add_argument("--no-compute", action="store_true",
+                   help="look up only: indels that need the pipeline are reported as pending")
+    g.add_argument("--cores", type=int, default=4, help="cores for Snakemake (default: 4)")
+    g.add_argument("--profile", default=None, help="a Snakemake workflow profile (e.g. for a cluster)")
+    g.add_argument("--annotation-config", action="append", default=[], metavar="YAML",
+                   help="extra pipeline config(s), e.g. with vep.conda_env or your own input paths "
+                        "(utils/annotation/config/default.yaml lists the keys); repeatable")
+    g.add_argument("--resources-dir", default=None,
+                   help="where the pipeline's downloads go, shared by all runs (default: "
+                        "$XDG_CACHE_HOME/perlof/annotation; the VEP cache alone is ~25 GB)")
+    g.add_argument("--work-dir", default=None,
+                   help="where the pipeline runs (default: $XDG_CACHE_HOME/perlof/runs)")
+    g.add_argument("--pipeline", default=None,
+                   help="utils/annotation of a perlof checkout (default: the one perlof runs from)")
+    g.add_argument("--snakemake-args", default="", help="more Snakemake arguments, as one string")
+    g.add_argument("--device", default=None, help="torch device for the model (default: cuda if available)")
     return p
 
 
@@ -481,7 +772,19 @@ def main(argv=None):
     variants = read_variants(args.variants)
     logger.info("Read %d variants (%d records) from %s", variants.height, variants["input_index"].n_unique(),
                 args.variants)
-    scores = score_variants(variants, registry, remote=args.remote, fasta=args.fasta)
+    computer = None
+    if not args.no_compute:
+        pipeline = find_pipeline(args.pipeline)
+        problem = pipeline_problem(pipeline)
+        if problem:
+            logger.warning("Indels cannot be computed here (%s): they are reported as pending", problem)
+        else:
+            computer = Computer(
+                registry, pipeline, work_dir=args.work_dir, resources_dir=args.resources_dir,
+                configfiles=args.annotation_config, cores=args.cores, profile=args.profile,
+                snakemake_args=shlex.split(args.snakemake_args), device=args.device,
+            )
+    scores = score_variants(variants, registry, remote=args.remote, fasta=args.fasta, computer=computer)
     write_output(scores, args.output, registry)
     summarise(scores)
     logger.info("Wrote %s: %d rows", args.output, scores.height)
