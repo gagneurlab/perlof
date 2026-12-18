@@ -95,6 +95,29 @@ if _res(_cpt1_dir):
         + [f"touch {flag}"])))
     CPT1_READY.append(flag)
 
+# Protein domains (PERLoF's ted_domain, low_complexity_domain):
+# - TED (Lau et al. 2024, Zenodo 13908086, CC BY 4.0): the domain summary of all 365M AlphaFold DB
+#   v4 chains (19.9 GB gzipped), streamed and reduced to the human reference proteome
+#   (column 13 = proteome-tax_id-9606-0_v4); nothing else of it is stored.
+# - low-complexity domains: Table S3 of LCD-Composer (Cascarina & Ross 2021, NAR Genom Bioinform
+#   3:lqab048, CC BY), from the PMC open-access copy of its supplement.
+# The BioMart gene table (ginfo_file) is a query, not a file: rule download_ginfo in sources.smk.
+TED_SUMMARY = f"{ZENODO}/13908086/files/ted_365m.domain_summary.cath.globularity.taxid.tsv.gz/content"
+TED_PROTEOME = "proteome-tax_id-9606-0_v4"
+LCD_COMPOSER_SUPPLEMENT = "https://pmc-oa-opendata.s3.amazonaws.com/PMC8153834.1/lqab048_supplemental_files.zip"
+_ted = IN.get("ted_file")
+if _res(_ted):
+    DOWNLOADS.append(("ted_file", [_ted], (
+        f"mkdir -p $(dirname {_ted}) && curl -fsSL --retry 5 '{TED_SUMMARY}' | gunzip -c "
+        f"| awk -F '\\t' '$13 == \"{TED_PROTEOME}\"' > {_ted}.part && mv {_ted}.part {_ted}")))
+_lc = IN.get("lc_file")
+if _res(_lc):
+    DOWNLOADS.append(("lc_file", [_lc], (
+        f"mkdir -p $(dirname {_lc}) && {_curl(LCD_COMPOSER_SUPPLEMENT, _lc + '.zip')} && "
+        f"unzip -p {_lc}.zip 'Supplementary Tables_NARGAB Final.zip' > {_lc}.tables.zip && "
+        f"unzip -p {_lc}.tables.zip TableS3.tsv > {_lc}.part && mv {_lc}.part {_lc} && "
+        f"rm {_lc}.zip {_lc}.tables.zip")))
+
 # VEP: cache, plugins, LOFTEE, UTRannotator, and CADD's files for its plugin (if set). A directory
 # is marked done by a flag file in it.
 VEP_READY = []

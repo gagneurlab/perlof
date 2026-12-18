@@ -1863,42 +1863,60 @@ def merge_abexp(vep_processed_path, abexp_dir, output_path):
 
 # ── Step 2d: Protein domains ───────────────────────────────────────────────
 
+# Ensembl 113 (= GENCODE 47, the VEP 113 cache) BioMart; www.ensembl.org always serves the latest release
+ENSEMBL_113_BIOMART = "https://oct2024.archive.ensembl.org/biomart/martservice"
+# BioMart attribute -> column of ginfo_file (BioMart's header, in snake case)
+BIOMART_GENE_COLUMNS = {
+    "ensembl_gene_id": "gene_stable_id",
+    "external_gene_name": "gene_name",
+    "uniprot_gn_id": "uniprotkb_gene_name_id",
+    "uniprot_gn_symbol": "uniprotkb_gene_name_symbol",
+    "gene_biotype": "gene_type",
+    "transcript_is_canonical": "ensembl_canonical",
+}
 
-def prepare_protein_domains(ginfo_file, mobi_db_file, ted_file, lc_file, output_path):
-    """
-    Load and process protein domain annotations from:
-      - MobiDB  (disorder regions, LIP regions)
-      - TED     (structural domain boundaries)
-      - Low-complexity domains (Cascarina 2021)
 
-    Output parquet columns:
-      region, uniprot_id, domain_start, domain_end,
-      mobi_full_disorder_priority, mobi_curated_disorder_priority,
-      mobi_full_lip_priority, ted_domain, low_complexity_domain
-    """
-    logger.info(f"Loading gene info from {ginfo_file}")
-    ginfo = (
-        pl.read_parquet(ginfo_file)
-        .filter(pl.col("ensembl_canonical") == 1)
-        .select(
-            [
-                "gene_stable_id",
-                "gene_name",
-                "uniprotkb_gene_name_id",
-                "uniprotkb_gene_name_symbol",
-                "gene_type",
-            ]
-        )
-        .rename(
-            {
-                "gene_stable_id": "region",
-                "uniprotkb_gene_name_id": "uniprot_id",
-            }
-        )
-        .filter(pl.col("gene_type") == "protein_coding")
+def download_biomart_genes(output_path, url=ENSEMBL_113_BIOMART):
+    """ginfo_file from Ensembl BioMart: one row per (gene, UniProtKB gene-name id) of every gene's
+    Ensembl canonical transcript, with the columns BIOMART_GENE_COLUMNS (the ones
+    prepare_protein_domains and merge_cpt1 read). BioMart can end a response early without an
+    error, so the query asks for its completion stamp and fails without it."""
+    import urllib.parse
+    import urllib.request
+
+    attributes = "".join(f'<Attribute name="{a}"/>' for a in BIOMART_GENE_COLUMNS)
+    query = (
+        '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE Query>'
+        '<Query virtualSchemaName="default" formatter="TSV" header="0" uniqueRows="1" completionStamp="1">'
+        '<Dataset name="hsapiens_gene_ensembl" interface="default">'
+        f'<Filter name="transcript_is_canonical" excluded="0"/>{attributes}</Dataset></Query>'
     )
+    data = urllib.parse.urlencode({"query": query}).encode()
+    logger.info(f"BioMart query to {url}")
+    with urllib.request.urlopen(urllib.request.Request(url, data=data), timeout=1800) as r:
+        text = r.read().decode()
+    lines = text.rstrip("\n").split("\n")
+    if not lines or lines[-1] != "[success]":
+        raise RuntimeError(f"BioMart response incomplete (no [success] stamp): {text[-300:]!r}")
+    rows = [line.split("\t") for line in lines[:-1]]
+    names = list(BIOMART_GENE_COLUMNS.values())
+    bad = [r for r in rows if len(r) != len(names)]
+    if bad:
+        raise RuntimeError(f"BioMart rows with {len(bad[0])} fields, not {len(names)}: {bad[0]}")
+    genes = (
+        pl.DataFrame(rows, schema=names, orient="row")
+        .with_columns(pl.col(pl.String).replace("", None))
+        .with_columns(pl.col("ensembl_canonical").cast(pl.Int64))
+        .unique()
+        .sort("gene_stable_id", "uniprotkb_gene_name_id", nulls_last=True)
+    )
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    genes.write_parquet(output_path)
+    logger.info(f"BioMart: {genes.height:,} rows, {genes['gene_stable_id'].n_unique():,} genes -> {output_path}")
 
-    # ── MobiDB ────────────────────────────────────────────────────────────
+
+def _read_mobidb(mobi_db_file, ginfo):
+    """MobiDB disorder and LIP regions of the ginfo proteins (prepare_protein_domains)."""
     logger.info(f"Loading MobiDB from {mobi_db_file}")
     mobi_df_raw = pl.read_csv(
         mobi_db_file,
@@ -1972,6 +1990,56 @@ def prepare_protein_domains(ginfo_file, mobi_db_file, ted_file, lc_file, output_
         )
         .unique()
     )
+    return mobi_df
+
+
+MOBI_COLUMNS = ["mobi_full_disorder_priority", "mobi_curated_disorder_priority", "mobi_full_lip_priority"]
+
+
+def prepare_protein_domains(ginfo_file, mobi_db_file, ted_file, lc_file, output_path):
+    """
+    Load and process protein domain annotations from:
+      - MobiDB  (disorder regions, LIP regions; optional: not a PERLoF input. Without a file the
+        mobi_* columns are all False)
+      - TED     (structural domain boundaries)
+      - Low-complexity domains (Cascarina 2021)
+
+    Output parquet columns:
+      region, uniprot_id, domain_start, domain_end,
+      mobi_full_disorder_priority, mobi_curated_disorder_priority,
+      mobi_full_lip_priority, ted_domain, low_complexity_domain
+    """
+    logger.info(f"Loading gene info from {ginfo_file}")
+    ginfo = (
+        pl.read_parquet(ginfo_file)
+        .filter(pl.col("ensembl_canonical") == 1)
+        .select(
+            [
+                "gene_stable_id",
+                "gene_name",
+                "uniprotkb_gene_name_id",
+                "uniprotkb_gene_name_symbol",
+                "gene_type",
+            ]
+        )
+        .rename(
+            {
+                "gene_stable_id": "region",
+                "uniprotkb_gene_name_id": "uniprot_id",
+            }
+        )
+        .filter(pl.col("gene_type") == "protein_coding")
+    )
+
+    # ── MobiDB ────────────────────────────────────────────────────────────
+    if not mobi_db_file:
+        logger.info("No MobiDB file: the mobi_* columns are all False")
+        mobi_df = pl.DataFrame(
+            schema={"region": pl.String, "uniprot_id": pl.String, "domain_start": pl.Int64,
+                    "domain_end": pl.Int64, **{c: pl.Boolean for c in MOBI_COLUMNS}}
+        )
+    else:
+        mobi_df = _read_mobidb(mobi_db_file, ginfo)
     logger.info(f"  MobiDB: {len(mobi_df)} domain entries")
 
     # ── TED domains ───────────────────────────────────────────────────────

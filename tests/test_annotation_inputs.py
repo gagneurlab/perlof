@@ -75,3 +75,109 @@ def test_merge_cpt1_with_the_zenodo_layout(tmp_path):
         ("ENSG00000012048", "R/W", "1699", 0.9),
         ("ENSG00000119772", "R/H", "882", 0.7),
     ]
+
+
+# --- protein domains from public sources (PR 4) ---------------------------------------------
+
+from annotation_functions import BIOMART_GENE_COLUMNS, download_biomart_genes, prepare_protein_domains  # noqa: E402
+
+GINFO = pl.DataFrame({
+    "gene_stable_id": ["ENSG00000012048", "ENSG00000141510", "ENSG00000000001"],
+    "gene_name": ["BRCA1", "TP53", "LNC1"],
+    "uniprotkb_gene_name_id": ["P38398", "P04637", None],
+    "uniprotkb_gene_name_symbol": ["BRCA1", "TP53", None],
+    "gene_type": ["protein_coding", "protein_coding", "lncRNA"],
+    "ensembl_canonical": [1, 1, 1],
+})
+# TED: the 21-column domain summary of Zenodo 13908086, human proteome rows
+TED_ROWS = [
+    ["AF-P38398-F1-model_v4_TED01", "md5", "high", "1-100", "100", "1", "90.1", "1", "1", "1", "1", "1",
+     "proteome-tax_id-9606-0_v4", "3.30.40.10", "H", "foldseek", "11.0", "0.3", "-", "Homo_sapiens", "lineage"],
+    ["AF-P04637-F1-model_v4_TED01", "md5", "medium", "94-150_200-290", "150", "2", "85.0", "1", "1", "1", "1", "1",
+     "proteome-tax_id-9606-0_v4", "-", "-", "-", "10.8", "0.4", "-", "Homo_sapiens", "lineage"],
+]
+LC_ROWS = (
+    "Organism\tLCD Class\tProtein ID\tDomain Sequence\tDomain Boundaries\tAA Used in Search\t"
+    "Final Comp of Search AA\tFinal Dispersion of Search AA\n"
+    "H. sapiens\tS\tP04637\tSSSS\t(300-320)\tS\t40\t0.5\n"
+    "M. musculus\tS\tP02340\tSSSS\t(1-20)\tS\t40\t0.5\n"
+)
+
+
+def _domain_inputs(tmp_path):
+    ginfo = tmp_path / "genes_info_biomart.parquet"
+    GINFO.write_parquet(ginfo)
+    ted = tmp_path / "ted_human_proteome_domains.tsv"
+    ted.write_text("".join("\t".join(r) + "\n" for r in TED_ROWS))
+    lc = tmp_path / "LCD-Composer_TableS3.tsv"
+    lc.write_text(LC_ROWS)
+    return ginfo, ted, lc
+
+
+def test_protein_domains_without_mobidb(tmp_path):
+    ginfo, ted, lc = _domain_inputs(tmp_path)
+    out = tmp_path / "domains.parquet"
+    prepare_protein_domains(ginfo, None, ted, lc, out)
+    got = pl.read_parquet(out).sort("region", "domain_start")
+    assert {"mobi_full_disorder_priority", "mobi_curated_disorder_priority", "mobi_full_lip_priority"} <= set(got.columns)
+    assert not got.select(pl.col("^mobi_.*$").any()).row(0)[0]
+    ted_rows = got.filter("ted_domain").select("region", "domain_start", "domain_end").rows()
+    assert ted_rows == [("ENSG00000012048", 1, 100), ("ENSG00000141510", 94, 150), ("ENSG00000141510", 200, 290)]
+    # only the human low-complexity domain, of a gene in ginfo
+    assert got.filter("low_complexity_domain").select("region", "domain_start", "domain_end").rows() == [
+        ("ENSG00000141510", 300, 320)]
+
+
+def test_protein_domains_with_mobidb(tmp_path):
+    ginfo, ted, lc = _domain_inputs(tmp_path)
+    mobi = tmp_path / "mobidb.tsv"
+    mobi.write_text("P38398\tcurated-disorder-priority\t10..20,30..40\t0.1\t2\t1863\n"
+                    "P04637\tprediction-lip-priority\t5..9\t0.01\t1\t393\n")
+    out = tmp_path / "domains.parquet"
+    prepare_protein_domains(ginfo, mobi, ted, lc, out)
+    got = pl.read_parquet(out)
+    assert got.filter("mobi_curated_disorder_priority").select("domain_start").to_series().sort().to_list() == [10, 30]
+    assert got.filter("mobi_full_lip_priority").height == 1
+
+
+class _Response:
+    def __init__(self, text):
+        self.text = text
+
+    def read(self):
+        return self.text.encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def test_download_biomart_genes(tmp_path, monkeypatch):
+    import urllib.request
+
+    body = ("ENSG00000012048\tBRCA1\tP38398\tBRCA1\tprotein_coding\t1\n"
+            "ENSG00000000001\tLNC1\t\t\tlncRNA\t1\n"
+            "ENSG00000012048\tBRCA1\tP38398\tBRCA1\tprotein_coding\t1\n")
+    seen = {}
+
+    def urlopen(req, timeout=None):
+        seen["query"] = req.data.decode()
+        return _Response(body + "[success]\n")
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    out = tmp_path / "genes_info_biomart.parquet"
+    download_biomart_genes(out)
+    got = pl.read_parquet(out)
+    assert got.columns == list(BIOMART_GENE_COLUMNS.values())
+    assert got.schema["ensembl_canonical"] == pl.Int64
+    assert got.rows() == [("ENSG00000000001", "LNC1", None, None, "lncRNA", 1),
+                          ("ENSG00000012048", "BRCA1", "P38398", "BRCA1", "protein_coding", 1)]
+    assert "transcript_is_canonical" in seen["query"] and "completionStamp" in seen["query"]
+
+    # a response BioMart cut short (no completion stamp) is an error, not a smaller table
+    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: _Response(body))
+    with pytest.raises(RuntimeError, match="incomplete"):
+        download_biomart_genes(tmp_path / "cut.parquet")
+    assert not (tmp_path / "cut.parquet").exists()

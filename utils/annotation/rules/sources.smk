@@ -27,6 +27,21 @@ if not IN.get("uniprot_idmap_file"):
             "curl -fsSL --retry 5 -o {output}.part {params.url} && mv {output}.part {output}"
 
 
+# ginfo_file under resources/: Ensembl 113 BioMart (= GENCODE 47), the canonical transcripts' genes
+# and their UniProtKB gene-name ids. A query on the submitting machine (compute nodes may be offline).
+if _res(IN["ginfo_file"]):
+
+    rule download_ginfo:
+        output:
+            IN["ginfo_file"]
+        localrule: True
+        resources:
+            mem_mb = 4_000,
+        run:
+            from annotation_functions import download_biomart_genes
+            download_biomart_genes(output[0])
+
+
 # CPT-1's UniProt accession -> entry name map: input_files.uniprot_map_file if set, otherwise
 # built from the idmapping into TMP_DIR.
 UNIPROT_MAP = IN.get("uniprot_map_file") or f"{TMP_DIR}/uniprot_entry_names.csv"
@@ -366,12 +381,15 @@ rule step2_abexp:
 # ── Step 2d: Protein domains ──────────────────────────────────────────────
 # Loads MobiDB, TED, low-complexity domain files – independent of step 1.
 
+# MobiDB (mobi_db_file) is optional: it feeds only the mobi_* columns, which are not PERLoF inputs.
+MOBI_DB = IN.get("mobi_db_file") or None
+
 rule step2_protein_domains:
     input:
         ginfo = IN["ginfo_file"],
-        mobi  = IN["mobi_db_file"],
         ted   = IN["ted_file"],
         lc    = IN["lc_file"],
+        mobi  = [MOBI_DB] if MOBI_DB else [],
     output:
         f"{TMP_DIR}/protein_domain_annotations.parquet"
     resources:
@@ -380,7 +398,7 @@ rule step2_protein_domains:
         from annotation_functions import prepare_protein_domains
         prepare_protein_domains(
             ginfo_file   = input.ginfo,
-            mobi_db_file = input.mobi,
+            mobi_db_file = MOBI_DB,
             ted_file     = input.ted,
             lc_file      = input.lc,
             output_path  = output[0],
