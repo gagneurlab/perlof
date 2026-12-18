@@ -34,7 +34,7 @@ vep:
   loftee_data_dir: resources/loftee/GRCh38
   loftee_src_path: resources/loftee/src
   utr_annotator_file: resources/uORF_5UTR_GRCh38_PUBLIC.txt
-  conda_env: ""  # VEP 113 environment; empty: vep on PATH
+  conda_env: ""  # full path of the VEP 113 environment (vep/vep_v113_env.yml); empty: vep on PATH
 
 # tabix used by step2_alphagenome_avi
 tabix_bin:  # empty: tabix on PATH
