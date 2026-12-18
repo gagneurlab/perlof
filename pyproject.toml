@@ -36,6 +36,7 @@ optional-dependencies.genebass = [ "hail>=0.2.130", "ipykernel" ]
 optional-dependencies.notebooks = [ "cairosvg", "ipykernel", "nbconvert", "plotnine>=0.15", "scikit-misc", "scipy", "statsmodels" ]
 scripts.perlof-predict = "perlof.release:main"
 scripts.perlof-score = "perlof.scoring:main"
+scripts.perlof-variant-scoring = "perlof.variant_scoring:main"
 
 [tool.hatch.build.targets.wheel]
 packages = [ "src/perlof" ]
