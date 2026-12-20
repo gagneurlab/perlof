@@ -1,4 +1,4 @@
-"""The tracked files name no paths of our machines: data paths go through the data root
+"""The tracked files name no paths of the authors' machines: data paths go through the data root
 (PERLOF_DATA, `perlof.paths`), so the repository can be published as it is."""
 
 import json
@@ -10,7 +10,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 
-# paths and host names of our machines
+# paths and host names of the authors' machines
 PATTERN = re.compile(
     r"/s/(project|raw|genomes|databases|public_webshare)\b"
     r"|/opt/modules\b"
@@ -19,8 +19,8 @@ PATTERN = re.compile(
     r"|~/git/"
     r"|\bouga\d"
 )
-# our local config (removed before publication), generated metadata
-EXEMPT = {"utils/annotation/config/local.yaml", "tests/test_public_paths.py"}
+# this test itself (it names the patterns)
+EXEMPT = {"tests/test_public_paths.py"}
 EXEMPT_PREFIXES = ("analysis/data/",)
 TEXT_SUFFIXES = {".py", ".sh", ".sbatch", ".yaml", ".yml", ".md", ".toml", ".cfg", ".txt", ".smk", ".ipynb", ""}
 

@@ -438,6 +438,77 @@ def concat_parts(parts, output_path):
     _concat_aligned(sorted(parts), output_path)
 
 
+def add_next_in_frame(annos: pl.LazyFrame, fasta_path) -> pl.LazyFrame:
+    """`annos` with next_in_frame_relative: for a start_lost SNV, the distance to the next in-frame
+    ATG relative to the CDS length (1 if there is none); null for every other row. The column is
+    always added, also when no variant is start_lost (a small run, e.g. indels only): fill_nulls then
+    gives it its fill value and next_in_frame_relative_is_na = 1, as the model saw for those rows."""
+    logger.info("Processing start_lost variants for next in-frame ATG")
+    no_value = annos.with_columns(pl.lit(None, dtype=pl.Float64).alias("next_in_frame_relative"))
+    if "consequence_start_lost" not in annos.collect_schema().names():
+        logger.info("No start_lost variants: next_in_frame_relative is null")
+        return no_value
+    vep_start_lost = (
+        annos.filter(pl.col("consequence_start_lost") == 1)
+        .select(
+            [
+                "pos",
+                "chrom",
+                "gene",
+                "id",
+                "cds_position",
+                "codons",
+                "strand",
+                "allele",
+            ]
+        )
+        .collect()
+        .to_pandas()
+    )
+    vep_start_lost_snv = vep_start_lost[
+        vep_start_lost["allele"].str.len() == 1
+    ].copy()
+    if vep_start_lost_snv.empty:
+        logger.info("No start_lost SNVs: next_in_frame_relative is null")
+        return no_value
+    vep_start_lost_snv[["variant_pos_cds", "cds_length"]] = vep_start_lost_snv[
+        "cds_position"
+    ].str.split("/", expand=True)
+    vep_start_lost_snv = vep_start_lost_snv[
+        vep_start_lost_snv["variant_pos_cds"].str.len() == 1
+    ]
+    if vep_start_lost_snv.empty:
+        logger.info("No start_lost SNVs in the first codon: next_in_frame_relative is null")
+        return no_value
+    vep_start_lost_snv["variant_pos_cds"] = vep_start_lost_snv[
+        "variant_pos_cds"
+    ].astype(int)
+    vep_start_lost_snv["cds_length"] = vep_start_lost_snv["cds_length"].astype(int)
+    vep_start_lost_snv["Chromosome"] = vep_start_lost_snv["chrom"].str.replace(
+        r"^(?!chr)", "chr", regex=True
+    )
+
+    logger.info(f"Processing {len(vep_start_lost_snv)} start_lost SNVs")
+    strands_pos = get_regions_positive_strand(vep_start_lost_snv, fasta_path)
+    strands_neg = get_regions_negative_strand(vep_start_lost_snv, fasta_path)
+    start_lost_df = pd.concat([strands_pos, strands_neg])
+    start_lost_df["next_in_frame"] = start_lost_df.apply(
+        lambda x: next_inframe_start_codon_distance(x["seq"], search_init=3), axis=1
+    )
+    start_lost_df["next_in_frame_relative"] = (
+        start_lost_df["next_in_frame"] / start_lost_df["cds_length"]
+    )
+    start_lost_df.loc[
+        start_lost_df["next_in_frame_relative"] < 0, "next_in_frame_relative"
+    ] = 1
+    start_lost_pl = pl.DataFrame(
+        start_lost_df[["gene", "id", "next_in_frame_relative"]]
+    )
+    return annos.join(
+        start_lost_pl.lazy(), on=["id", "gene"], how="left", validate="1:1"
+    )
+
+
 def process_vep(
     annotation_file,
     variant_metadata_file,
@@ -605,62 +676,7 @@ def process_vep(
     annos = annos.join(cds_merged, on=["id", "gene"], how="left", validate="1:1")
 
     # ── Start-lost: next in-frame ATG ─────────────────────────────────────
-    logger.info("Processing start_lost variants for next in-frame ATG")
-    schema_names = annos.collect_schema().names()
-    if "consequence_start_lost" in schema_names:
-        vep_start_lost = (
-            annos.filter(pl.col("consequence_start_lost") == 1)
-            .select(
-                [
-                    "pos",
-                    "chrom",
-                    "gene",
-                    "id",
-                    "cds_position",
-                    "codons",
-                    "strand",
-                    "allele",
-                ]
-            )
-            .collect()
-            .to_pandas()
-        )
-        vep_start_lost_snv = vep_start_lost[
-            vep_start_lost["allele"].str.len() == 1
-        ].copy()
-        vep_start_lost_snv[["variant_pos_cds", "cds_length"]] = vep_start_lost_snv[
-            "cds_position"
-        ].str.split("/", expand=True)
-        vep_start_lost_snv = vep_start_lost_snv[
-            vep_start_lost_snv["variant_pos_cds"].str.len() == 1
-        ]
-        vep_start_lost_snv["variant_pos_cds"] = vep_start_lost_snv[
-            "variant_pos_cds"
-        ].astype(int)
-        vep_start_lost_snv["cds_length"] = vep_start_lost_snv["cds_length"].astype(int)
-        vep_start_lost_snv["Chromosome"] = vep_start_lost_snv["chrom"].str.replace(
-            r"^(?!chr)", "chr", regex=True
-        )
-
-        logger.info(f"Processing {len(vep_start_lost_snv)} start_lost SNVs")
-        strands_pos = get_regions_positive_strand(vep_start_lost_snv, fasta_path)
-        strands_neg = get_regions_negative_strand(vep_start_lost_snv, fasta_path)
-        start_lost_df = pd.concat([strands_pos, strands_neg])
-        start_lost_df["next_in_frame"] = start_lost_df.apply(
-            lambda x: next_inframe_start_codon_distance(x["seq"], search_init=3), axis=1
-        )
-        start_lost_df["next_in_frame_relative"] = (
-            start_lost_df["next_in_frame"] / start_lost_df["cds_length"]
-        )
-        start_lost_df.loc[
-            start_lost_df["next_in_frame_relative"] < 0, "next_in_frame_relative"
-        ] = 1
-        start_lost_pl = pl.DataFrame(
-            start_lost_df[["gene", "id", "next_in_frame_relative"]]
-        )
-        annos = annos.join(
-            start_lost_pl.lazy(), on=["id", "gene"], how="left", validate="1:1"
-        )
+    annos = add_next_in_frame(annos, fasta_path)
 
     # ── SpliceAI max delta score ───────────────────────────────────────────
     logger.info("Processing SpliceAI predictions")
@@ -757,7 +773,7 @@ def process_vep(
 
 # ── Step 1a: AlphaMissense ─────────────────────────────────────────────────
 # Replaces the VEP AlphaMissense plugin, which misses variants. Ported from
-# ukbbgym utils/annotations/add_more_annotations.py (_build_am_id_maps,
+# ukbbgym utils/annotations/add_more_annotations.py (not in this repository) (_build_am_id_maps,
 # step1a_alphamissense), restricted to the dataset's variants and written to a
 # file so merge_all_pre_cadd can join it like the other step-2 outputs.
 
@@ -1056,8 +1072,8 @@ def merge_gpn_msa(variant_metadata_path, scores_gpn_msa_file, output_path):
 
 
 # ── Step 2g/2h: AlphaGenome AVI, GPN-Star ──────────────────────────────────
-# From utils/annotation/annotate_AGavi_GPNstar.ipynb. The tabix helpers are
-# ported from ukbbgym utils/annotations/add_more_annotations.py
+# From annotate_AGavi_GPNstar.ipynb (not in this repository). The tabix helpers are
+# ported from ukbbgym utils/annotations/add_more_annotations.py (not in this repository)
 # (_find_tabix, _tabix_bin, _tabix_fetch_scores). Changes: the directory for
 # the temporary position files is a parameter instead of the module-level
 # WORK_DIR; the tabix binary can be passed in; tabix reads merged regions
@@ -1660,7 +1676,7 @@ def prepare_revel(vep_processed_path, revel_path, gtf_path, output_path):
     REVEL is per transcript: its transcripts are mapped to genes through the GTF and the
     max is taken per (variant, gene). A variant none of whose REVEL transcripts maps to
     the gene (retired transcripts) gets the max over all its transcripts, as ukbbgym's
-    master table (add_more_annotations.py, step1b_revel) does.
+    master table (add_more_annotations.py, step1b_revel; not in this repository) does.
     Writes (id, gene, revel_score); merge_all_pre_cadd left-joins it on (id, gene).
     """
     snvs = _dataset_snvs(vep_processed_path).collect()
@@ -1863,18 +1879,66 @@ def merge_abexp(vep_processed_path, abexp_dir, output_path):
 
 # ── Step 2d: Protein domains ───────────────────────────────────────────────
 
+# Ensembl 113 (= GENCODE 47, the VEP 113 cache) BioMart; www.ensembl.org always serves the latest release
+ENSEMBL_113_BIOMART = "https://oct2024.archive.ensembl.org/biomart/martservice"
+# BioMart attribute -> column of ginfo_file (BioMart's header, in snake case)
+BIOMART_GENE_COLUMNS = {
+    "ensembl_gene_id": "gene_stable_id",
+    "external_gene_name": "gene_name",
+    "uniprot_gn_id": "uniprotkb_gene_name_id",
+    "uniprot_gn_symbol": "uniprotkb_gene_name_symbol",
+    "gene_biotype": "gene_type",
+    "transcript_is_canonical": "ensembl_canonical",
+}
 
-def prepare_protein_domains(ginfo_file, mobi_db_file, ted_file, lc_file, output_path):
+
+def download_biomart_genes(output_path, url=ENSEMBL_113_BIOMART):
+    """ginfo_file from Ensembl BioMart: one row per (gene, UniProtKB gene-name id) of every gene's
+    Ensembl canonical transcript, with the columns BIOMART_GENE_COLUMNS (the ones
+    prepare_protein_domains and merge_cpt1 read). BioMart can end a response early without an
+    error, so the query asks for its completion stamp and fails without it."""
+    import urllib.parse
+    import urllib.request
+
+    attributes = "".join(f'<Attribute name="{a}"/>' for a in BIOMART_GENE_COLUMNS)
+    query = (
+        '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE Query>'
+        '<Query virtualSchemaName="default" formatter="TSV" header="0" uniqueRows="1" completionStamp="1">'
+        '<Dataset name="hsapiens_gene_ensembl" interface="default">'
+        f'<Filter name="transcript_is_canonical" excluded="0"/>{attributes}</Dataset></Query>'
+    )
+    data = urllib.parse.urlencode({"query": query}).encode()
+    logger.info(f"BioMart query to {url}")
+    with urllib.request.urlopen(urllib.request.Request(url, data=data), timeout=1800) as r:
+        text = r.read().decode()
+    lines = text.rstrip("\n").split("\n")
+    if not lines or lines[-1] != "[success]":
+        raise RuntimeError(f"BioMart response incomplete (no [success] stamp): {text[-300:]!r}")
+    rows = [line.split("\t") for line in lines[:-1]]
+    names = list(BIOMART_GENE_COLUMNS.values())
+    bad = [r for r in rows if len(r) != len(names)]
+    if bad:
+        raise RuntimeError(f"BioMart rows with {len(bad[0])} fields, not {len(names)}: {bad[0]}")
+    genes = (
+        pl.DataFrame(rows, schema=names, orient="row")
+        .with_columns(pl.col(pl.String).replace("", None))
+        .with_columns(pl.col("ensembl_canonical").cast(pl.Int64))
+        .unique()
+        .sort("gene_stable_id", "uniprotkb_gene_name_id", nulls_last=True)
+    )
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    genes.write_parquet(output_path)
+    logger.info(f"BioMart: {genes.height:,} rows, {genes['gene_stable_id'].n_unique():,} genes -> {output_path}")
+
+
+def prepare_protein_domains(ginfo_file, ted_file, lc_file, output_path):
     """
     Load and process protein domain annotations from:
-      - MobiDB  (disorder regions, LIP regions)
       - TED     (structural domain boundaries)
       - Low-complexity domains (Cascarina 2021)
 
     Output parquet columns:
-      region, uniprot_id, domain_start, domain_end,
-      mobi_full_disorder_priority, mobi_curated_disorder_priority,
-      mobi_full_lip_priority, ted_domain, low_complexity_domain
+      region, uniprot_id, domain_start, domain_end, ted_domain, low_complexity_domain
     """
     logger.info(f"Loading gene info from {ginfo_file}")
     ginfo = (
@@ -1897,82 +1961,6 @@ def prepare_protein_domains(ginfo_file, mobi_db_file, ted_file, lc_file, output_
         )
         .filter(pl.col("gene_type") == "protein_coding")
     )
-
-    # ── MobiDB ────────────────────────────────────────────────────────────
-    logger.info(f"Loading MobiDB from {mobi_db_file}")
-    mobi_df_raw = pl.read_csv(
-        mobi_db_file,
-        separator="\t",
-        has_header=False,
-        new_columns=[
-            "uniprot_id",
-            "feature",
-            "protein_regions",
-            "disorder_content",
-            "disorder_count",
-            "length",
-        ],
-    )
-    mobi_df = (
-        mobi_df_raw.join(
-            ginfo.select(["uniprot_id", "region"]).unique(),
-            on="uniprot_id",
-            how="inner",
-        )
-        .with_columns(pl.col("protein_regions").str.split(","))
-        .explode("protein_regions")
-        .with_columns(
-            pl.col("protein_regions")
-            .str.split_exact("..", 1)
-            .struct.rename_fields(["domain_start", "domain_end"])
-            .alias("protein_region_struct")
-        )
-        .unnest("protein_region_struct")
-        .with_columns(
-            [
-                pl.col("domain_start").cast(pl.Int64),
-                pl.col("domain_end").cast(pl.Int64),
-            ]
-        )
-        .with_columns(
-            mobi_feature_source=pl.col("feature").str.split("-").list.get(0),
-            mobi_feature_type=pl.col("feature").str.split("-").list.get(1),
-            mobi_feature_subtype=pl.col("feature").str.split("-").list.get(2),
-        )
-        .with_columns(
-            mobi_full_disorder_priority=(
-                (pl.col("mobi_feature_source") == "curated")
-                & (pl.col("mobi_feature_type") == "disorder")
-            ),
-            mobi_curated_disorder_priority=(
-                (pl.col("mobi_feature_source") == "curated")
-                & (pl.col("mobi_feature_type") == "disorder")
-                & (pl.col("mobi_feature_subtype") == "priority")
-            ),
-            mobi_full_lip_priority=(
-                (pl.col("mobi_feature_type") == "lip")
-                & (pl.col("mobi_feature_subtype") == "priority")
-            ),
-        )
-        .filter(
-            pl.col("mobi_full_disorder_priority")
-            | pl.col("mobi_curated_disorder_priority")
-            | pl.col("mobi_full_lip_priority")
-        )
-        .select(
-            [
-                "region",
-                "uniprot_id",
-                "domain_start",
-                "domain_end",
-                "mobi_full_disorder_priority",
-                "mobi_curated_disorder_priority",
-                "mobi_full_lip_priority",
-            ]
-        )
-        .unique()
-    )
-    logger.info(f"  MobiDB: {len(mobi_df)} domain entries")
 
     # ── TED domains ───────────────────────────────────────────────────────
     logger.info(f"Loading TED domains from {ted_file}")
@@ -2042,7 +2030,7 @@ def prepare_protein_domains(ginfo_file, mobi_db_file, ted_file, lc_file, output_
 
     # ── Combine ───────────────────────────────────────────────────────────
     logger.info("Combining all domain annotations")
-    all_domains = pl.concat([mobi_df, ted_df, lc_df], how="diagonal").fill_null(False)
+    all_domains = pl.concat([ted_df, lc_df], how="diagonal").fill_null(False)
     logger.info(f"Total domain entries: {len(all_domains)}")
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
     all_domains.write_parquet(output_path)
@@ -2150,6 +2138,40 @@ def prepare_encode(variant_metadata_path, encode_bed_file, output_path):
 # ── Step 2f: CPT-1 ────────────────────────────────────────────────────────
 
 
+def build_uniprot_entry_map(idmap_path, output_path):
+    """UniProt accession -> entry name without its `_HUMAN` suffix (csv: id, gene), from the
+    UniProt idmapping (HUMAN_9606_idmapping.dat.gz: accession, id type, value). CPT-1 names its
+    files by entry name (`<gene>_HUMAN.csv.gz`); merge_cpt1 reads this map."""
+    import gzip
+
+    ids, genes = [], []
+    opener = gzip.open if str(idmap_path).endswith(".gz") else open
+    with opener(idmap_path, "rt") as fh:
+        for line in fh:
+            acc, kind, value = line.rstrip("\n").split("\t", 2)
+            if kind == "UniProtKB-ID" and value.endswith("_HUMAN"):
+                ids.append(acc)
+                genes.append(value.removesuffix("_HUMAN"))
+    out = pl.DataFrame({"id": ids, "gene": genes}).unique().sort("id")
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    out.write_csv(output_path)
+    logger.info(f"UniProt entry names: {out.height:,} accessions written to {output_path}")
+
+
+def cpt1_files(cpt1_dir) -> dict:
+    """entry name (without `_HUMAN`) -> path of its CPT-1 file, for every `<ENTRY>_HUMAN.csv.gz`
+    anywhere below cpt1_dir: in one folder (CPT1_all_proteins/) or in the three folders of the
+    Zenodo zips."""
+    files = {}
+    for path in sorted(Path(cpt1_dir).rglob("*_HUMAN.csv.gz")):
+        entry = path.name.removesuffix("_HUMAN.csv.gz")
+        if entry in files:
+            logger.warning(f"CPT-1: {entry} in {files[entry]} and {path}; using the first")
+            continue
+        files[entry] = path
+    return files
+
+
 def merge_cpt1(vep_processed_path, cpt1_dir, uniprot_map_file, ginfo_file, output_path):
     """
     Load CPT-1 per-protein CSV files and build a (region, amino_acids, prot_pos,
@@ -2185,13 +2207,13 @@ def merge_cpt1(vep_processed_path, cpt1_dir, uniprot_map_file, ginfo_file, outpu
         present_regions, on="region", how="semi"
     )
     needed_entries = set(cpt1_entry_to_region["entry_name"].to_list())
-    logger.info(f"Loading CPT-1 scores for {len(needed_entries)} proteins")
+    files = cpt1_files(cpt1_dir)
+    logger.info(f"Loading CPT-1 scores for {len(needed_entries & files.keys())} of {len(needed_entries)} "
+                f"proteins ({len(files)} CPT-1 files under {cpt1_dir})")
 
     cpt1_dfs = []
-    for entry_name in tqdm(sorted(needed_entries)):
-        path = f"{cpt1_dir}/CPT1_all_proteins/{entry_name}_HUMAN.csv.gz"
-        if not os.path.exists(path):
-            continue
+    for entry_name in tqdm(sorted(needed_entries & files.keys())):
+        path = files[entry_name]
         df = (
             pl.read_csv(path)
             .rename({"CPT1_score": "cpt1_llr"})
@@ -2230,7 +2252,7 @@ def merge_cpt1(vep_processed_path, cpt1_dir, uniprot_map_file, ginfo_file, outpu
 
 # ── Step 2l: ESM-C ─────────────────────────────────────────────────────────
 # Precomputed per (transcript, protein position, alt aa) by
-# utils/esmc/precompute_esmc_scores.py + prepare_esmc_scores.py, for GENCODE
+# utils/annotation/esmc/precompute_esmc_scores.py + prepare_esmc_scores.py, for GENCODE
 # v40 canonical transcripts. Joined on the transcript VEP picked for the gene
 # (`feature`), the protein position and both residues: a gene-level join would
 # also hit variants on a different picked isoform, whose numbering does not
@@ -2287,7 +2309,8 @@ def prepare_esmc(vep_processed_path, esmc_file, output_path):
 
 
 # ── Step 2m: AlphaFold pLDDT ───────────────────────────────────────────────
-# Adapted from ukbbgym utils/annotations/add_more_annotations.py (step3a_plddt),
+# Adapted from ukbbgym utils/annotations/add_more_annotations.py (step3a_plddt;
+# not in this repository),
 # split into a dataset-independent extraction (once per AlphaFold release) and
 # a per-dataset lookup. Two changes: proteins longer than 2,700 aa come as
 # overlapping fragments (F1, F2, ...) whose residue numbers restart at 1, so
@@ -2437,6 +2460,55 @@ def snv_rows(vep_processed_path, output_path):
         .filter((pl.col("ref").str.len_chars() == 1) & (pl.col("alt").str.len_chars() == 1))
         .sink_parquet(output_path)
     )
+
+
+# ── Indel-only mode ────────────────────────────────────────────────────────
+# Sources that score SNVs only: no training indel had a value from them, so for an indel their
+# columns are null, then filled with the fill value and flagged (<col>_is_na = 1) by fill_nulls.
+# In indel-only mode (config snv_only_sources) these sources are not read at all; fill_nulls adds
+# their PERLoF columns as nulls instead.
+SNV_ONLY_SOURCE_COLUMNS = {
+    "absplice2":   ["pangolin_score", "absplice2_max"],
+    "gpn_star":    ["gpn-star-hg38-m447-200m", "abs_gpn-star-hg38-m447-200m"],
+    "cpt1":        ["cpt1_llr"],
+    "esmc":        ["esmc_llr"],
+    "vesm3b":      ["vesm3b"],
+    "nmdetective": ["nmdetective_ai", "nmdetective_bplus"],
+}
+
+
+def _is_snv():
+    return (pl.col("ref").str.len_chars() == 1) & (pl.col("alt").str.len_chars() == 1)
+
+
+def count_variants(variant_metadata_path):
+    """The number of rows of variant_metadata.parquet (from the parquet metadata: cheap, as the
+    Snakefile calls it on every parse, i.e. for every cluster job)."""
+    return pl.scan_parquet(variant_metadata_path).select(pl.len()).collect().item()
+
+
+def has_snvs(table_path):
+    """Whether the table (columns ref, alt) has an SNV; stops at the first one."""
+    return pl.scan_parquet(table_path).filter(_is_snv()).select("ref").head(1).collect().height > 0
+
+
+def assert_no_snvs(table_path, what="indel-only mode (snv_only_sources: skip)"):
+    """Fail if the table (variant_metadata or vep_processed) has an SNV: in indel-only mode the
+    SNV-only sources are not read, so an SNV would be scored without them."""
+    snvs = (
+        pl.scan_parquet(table_path)
+        .filter(_is_snv())
+        .select("chrom", "pos", "ref", "alt")
+        .unique()
+        .head(5)
+        .collect()
+    )
+    if snvs.height:
+        examples = ", ".join(f"{c}:{p}:{r}:{a}" for c, p, r, a in snvs.iter_rows())
+        raise ValueError(
+            f"{table_path} has SNVs ({examples}, ...), but {what} is for indels only: "
+            "look SNVs up in the precomputed scores, or run with snv_only_sources: run"
+        )
 
 
 # ── Step 3: Merge all pre-CADD ─────────────────────────────────────────────
@@ -2684,18 +2756,12 @@ def merge_all_pre_cadd(
             )
             .group_by(["id", "region", "aa_start", "aa_end"])
             .agg(
-                pl.col("mobi_full_disorder_priority").max(),
-                pl.col("mobi_curated_disorder_priority").max(),
-                pl.col("mobi_full_lip_priority").max(),
                 pl.col("ted_domain").max(),
                 pl.col("low_complexity_domain").max(),
             )
             # Collapse to unique (id, region) pairs
             .group_by(["id", "region"])
             .agg(
-                pl.col("mobi_full_disorder_priority").max(),
-                pl.col("mobi_curated_disorder_priority").max(),
-                pl.col("mobi_full_lip_priority").max(),
                 pl.col("ted_domain").max(),
                 pl.col("low_complexity_domain").max(),
             )
@@ -2707,9 +2773,6 @@ def merge_all_pre_cadd(
         annos = annos.join(
             overlap_df.lazy(), on=["id", "region"], how="left", validate="1:1"
         ).with_columns(
-            pl.col("mobi_full_disorder_priority").fill_null(False),
-            pl.col("mobi_curated_disorder_priority").fill_null(False),
-            pl.col("mobi_full_lip_priority").fill_null(False),
             pl.col("ted_domain").fill_null(False),
             pl.col("low_complexity_domain").fill_null(False),
         )
@@ -2913,7 +2976,10 @@ def finalize_annotations(nocadd_path, cadd_file, annotation_columns, output_path
 # ── Step 5: Fill nulls ──────────────────────────────────────────────────────
 
 
-def fill_nulls(input_path, annotation_specs, cols_to_keep, output_path, keep_consequences=True):
+def fill_nulls(
+    input_path, annotation_specs, cols_to_keep, output_path, keep_consequences=True,
+    null_columns=None,
+):
     """
     Fill missing values, add per-column _is_na indicators, and select the
     final output schema.
@@ -2925,11 +2991,28 @@ def fill_nulls(input_path, annotation_specs, cols_to_keep, output_path, keep_con
     cols_to_keep: list of columns to keep in the output
     Consequence columns (consequence_*) are kept (with keep_consequences) and filled
     with 0; no _is_na indicator is added for them.
+    null_columns: columns of sources that were not read (indel-only mode). They must be absent
+        from the input; they are added as nulls (Float32), so they get the fill value and
+        <col>_is_na = 1, as a variant the source does not score.
     """
     fill_value_mapping = {col: vals[0] for col, vals in annotation_specs.items()}
 
     logger.info(f"Reading annotations from {input_path}")
     annos = pl.scan_parquet(input_path)
+    if null_columns:
+        present = sorted(set(null_columns) & set(annos.collect_schema().names()))
+        if present:
+            raise ValueError(f"null_columns {present} are already in {input_path}")
+        # a data-dependent fill ("min" / "max") has no value on an all-null column
+        unspecified = sorted(
+            c for c in null_columns if fill_value_mapping.get(c) in (None, "min", "max")
+        )
+        if unspecified:
+            raise ValueError(f"null_columns {unspecified} need a constant fill value in annotation_specs")
+        logger.info(f"Adding {len(null_columns)} columns of sources not read, as nulls: {null_columns}")
+        annos = annos.with_columns(
+            [pl.lit(None, dtype=pl.Float32).alias(c) for c in null_columns]
+        )
 
     logger.info("Filling consequence columns with 0")
     consequence_cols = [

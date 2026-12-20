@@ -29,9 +29,11 @@ rule step3_merge_all_pre_cadd:
     resources:
         # genebass (7.6M variants, 19 sources) peaked at 53 GB; a 15M-row exonic part
         # 43 GB (PromoterAI / PrimateAI-3D pre-filtered to the part's variants)
-        mem_mb = lambda wildcards, attempt: 64_000 + (32_000 * attempt)
+        mem_mb = scaled_mem(lambda wildcards, attempt: 64_000 + (32_000 * attempt))
     run:
-        from annotation_functions import merge_all_pre_cadd
+        from annotation_functions import merge_all_pre_cadd, assert_no_snvs
+        if target_of(wildcards.stem)["null_columns"]:  # indel-only mode
+            assert_no_snvs(input.vep_processed_path)
         merge_all_pre_cadd(
             output_path = output[0],
             **{name: getattr(input, name) for name in input.keys()},
@@ -56,6 +58,7 @@ rule step4_finalize:
         # genebass (7.6M variants) peaked at 167 GB with CADD
         mem_mb = lambda wildcards, attempt: (
             (160_000 if uses_cadd(wildcards.stem) else 64_000) + (64_000 * attempt)
+            if uses_cadd(wildcards.stem) or not SMALL_RUN else SMALL_RUN_MEM_MB * attempt
         )
     run:
         from annotation_functions import finalize_annotations
@@ -79,8 +82,9 @@ rule step5_fill_nulls:
     params:
         columns = lambda wc: target_of(wc.stem)["columns"],
         consequences = lambda wc: target_of(wc.stem)["consequences"],
+        null_columns = lambda wc: target_of(wc.stem)["null_columns"],
     resources:
-        mem_mb = 64_000,
+        mem_mb = scaled_mem(64_000),
     run:
         from annotation_functions import fill_nulls
         fill_nulls(
@@ -89,6 +93,7 @@ rule step5_fill_nulls:
             cols_to_keep      = params.columns,
             output_path       = output[0],
             keep_consequences = params.consequences,
+            null_columns      = params.null_columns,
         )
 
 

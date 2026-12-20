@@ -418,3 +418,27 @@ def test_non_coding_rows(experiments, bundle, tmp_path, caplog):
     assert all_rows.height == d.height and "1 rows are not coding" in caplog.text
     coding = score(b, d, coding_only=True)
     assert coding.height == d.height - 1 and 999_998 not in coding["id"]
+
+
+def test_bundle_from_hugging_face(experiments, bundle, tmp_path, monkeypatch):
+    """`load_bundle` and `perlof-predict` take a Hugging Face repo; the default `--model` is the released
+    one. The download is faked: it returns the local bundle."""
+    from types import SimpleNamespace
+
+    from perlof.release import DEFAULT_MODEL, load_bundle, main, score
+
+    calls = []
+
+    def snapshot_download(**kwargs):
+        calls.append(kwargs)
+        return str(bundle)
+
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(snapshot_download=snapshot_download))
+    path, _ = _new_variants(experiments.table, tmp_path)
+    b = load_bundle("owner/perlof@v1.0")
+    assert b.path == bundle
+    np.testing.assert_allclose(score(b, path)["score"], score(load_bundle(bundle), path)["score"], rtol=1e-6)
+    main(["--annotations", str(path), "--output", str(tmp_path / "out.parquet")])
+    assert pl.read_parquet(tmp_path / "out.parquet").height == 6
+    assert [c["repo_id"] for c in calls] == ["owner/perlof", DEFAULT_MODEL]
+    assert [c["revision"] for c in calls] == ["v1.0", None]

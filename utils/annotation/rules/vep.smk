@@ -130,7 +130,7 @@ if not skip_vep:
             vcf_dir       = f"{TMP_DIR}/vep_chunks/vcf",
             annotated_dir = f"{TMP_DIR}/vep_chunks/annotated",
         resources:
-            mem_mb  = 256_000,
+            mem_mb  = scaled_mem(256_000),
         run:
             from annotation_functions import consolidate_vep
             consolidate_vep(
@@ -158,9 +158,9 @@ rule step1_process_vep:
     resources:
         # generous memory for loading VEP + metadata + FASTA + GTF; a part of 15M rows
         # needs a fraction (2.8M rows peaked at ~14 GB)
-        mem_mb  = lambda wildcards, attempt: (
+        mem_mb  = scaled_mem(lambda wildcards, attempt: (
             128_000 * attempt if PARTITION_ROWS else 256_000 + 128_000
-        ),
+        ), small=32_000),  # in a small run: the GTF and the FASTA index dominate
     run:
         from annotation_functions import process_vep
         process_vep(

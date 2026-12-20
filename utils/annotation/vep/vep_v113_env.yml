@@ -1,11 +1,13 @@
+# VEP 113 for the annotation pipeline (rules/vep.smk), with the Perl modules LOFTEE needs and tabix.
+# The version must match the VEP cache and plugins the pipeline downloads (release 113).
+#   conda env create -f utils/annotation/vep/vep_v113_env.yml
 name: vep_v113
 channels:
   - conda-forge
   - bioconda
-  - plotly
 dependencies:
   - python=3.9
-  - bioconda::ensembl-vep
+  - bioconda::ensembl-vep=113
   - bioconda::bcftools
   - bioconda::perl-dbd-sqlite
   - bioconda::perl-bio-bigfile
