@@ -12,6 +12,10 @@ weighted loss. Its inputs are 35 variant annotations (VEP consequences, LOFTEE, 
 protein language model scores, protein structure), and the score is monotone in the variant effect
 scores among them.
 
+📄 Holtkamp, E., Londhe, S., Starovoit, A., Back, M. Z., Bechtler, T., Clarke, B., Stegle, O.,
+Gagneur, J. **Learning from phenotypic effects improves variant scoring.** *medRxiv* (2026).
+<https://doi.org/10.64898/2026.12.17.26370755>
+
 ## Install
 
 With [uv](https://docs.astral.sh/uv/), from a clone of the repository:
@@ -243,6 +247,25 @@ tests/               tests on synthetic data
 ```bash
 uv run pre-commit install
 uv run pytest        # synthetic data, CPU only
+```
+
+## Citation
+
+If you use PERLoF, please cite:
+
+> Holtkamp, E., Londhe, S., Starovoit, A., Back, M. Z., Bechtler, T., Clarke, B., Stegle, O.,
+> Gagneur, J. Learning from phenotypic effects improves variant scoring. *medRxiv* (2026).
+> <https://doi.org/10.64898/2026.12.17.26370755>
+
+```bibtex
+@article{holtkamp2026perlof,
+  title   = {Learning from phenotypic effects improves variant scoring},
+  author  = {Holtkamp, Eva and Londhe, Shubhankar and Starovoit, A. and Back, M. Z.
+             and Bechtler, T. and Clarke, Brian and Stegle, Oliver and Gagneur, Julien},
+  journal = {medRxiv},
+  year    = {2026},
+  doi     = {10.64898/2026.12.17.26370755}
+}
 ```
 
 ## License
