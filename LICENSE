@@ -1,4 +1,6 @@
-The source code of PERLoF is under MIT license. The pre-trained PERLoF models are under the CC BY NC 4.0 license for academic and commercial use.
+The source code of PERLoF and the pre-trained PERLoF models are under the MIT license, with one
+exception: the model trained on the CADD objective (`slondhe/PERLoF-CADD-objective`) is under the
+CC BY-NC 4.0 license. The precomputed scores (`gagneurlab/PERLoF-scores`) are under CC BY 4.0.
 
 ## MIT License
 

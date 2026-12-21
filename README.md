@@ -247,5 +247,6 @@ uv run pytest        # synthetic data, CPU only
 
 ## License
 
-The source code is under the MIT license and the pre-trained models under CC BY-NC 4.0; see
-[LICENSE](LICENSE).
+The source code and the released models are under the MIT license, except the model trained on the
+CADD objective (`slondhe/PERLoF-CADD-objective`), which is under CC BY-NC 4.0. The precomputed
+scores (`gagneurlab/PERLoF-scores`) are under CC BY 4.0. See [LICENSE](LICENSE).
